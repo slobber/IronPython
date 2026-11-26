@@ -82,7 +82,7 @@ namespace IronPython.Runtime.Exceptions {
         private object _traceObject;
         internal int _lineNo;
         private readonly PythonDebuggingPayload _debugProperties;
-        private readonly Func<IDictionary<object, object>> _scopeCallback;
+        private Func<IDictionary<object, object>> _scopeCallback;
 
         private readonly PythonDictionary _globals;
         private readonly object _locals;
@@ -110,6 +110,22 @@ namespace IronPython.Runtime.Exceptions {
             _code = code;
             _back = back;
             _debugProperties = debugProperties;
+            _scopeCallback = scopeCallback;
+        }
+
+        /// <summary>
+        ///   True if the frame stack entry of this frame was pushed, and is popped, by the caller of the code rather than the trace listener.
+        /// </summary>
+        /// <remarks>
+        ///   This is the case for module code run by <c>exec</c> or a script runner, which push the entry for it since module code has
+        ///   no frame push of its own (see <see cref="PythonTracebackListener"/>).
+        /// </remarks>
+        internal bool PushedByCaller { get; }
+
+        internal void UpdateTraceFrame(
+            TraceBackFrame back,
+            Func<IDictionary<object, object>> scopeCallback) {
+            _back = back;
             _scopeCallback = scopeCallback;
         }
 

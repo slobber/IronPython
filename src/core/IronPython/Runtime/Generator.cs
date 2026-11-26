@@ -29,6 +29,7 @@ namespace IronPython.Runtime {
         private GeneratorFlags _flags;                              // Flags capturing various state for the generator
 
         private GeneratorFinalizer? _finalizer;                     // finalizer object
+        private TraceBackFrame? _tracedFrame;
 
         private ExceptionState _state = new ExceptionState();
 
@@ -39,6 +40,22 @@ namespace IronPython.Runtime {
         /// the load on the GC's finalizer queue.
         /// </summary>
         private static GeneratorFinalizer? _LastFinalizer;
+
+        [ThreadStatic]
+        private static Stack<PythonGenerator>? _activeGenerators;
+
+        internal static PythonGenerator? Current
+            => _activeGenerators is { Count: > 0 }
+                ? _activeGenerators.Peek()
+                : null;
+
+        internal bool IsFinished => Closed;
+        internal bool IsActive => Active;
+
+        internal TraceBackFrame? TracedFrame {
+            get => _tracedFrame;
+            set => _tracedFrame = value;
+        }
 
         /// <summary>
         /// Fields set by Throw() to communicate an exception to the yield point.
