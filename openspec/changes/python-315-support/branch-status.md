@@ -59,6 +59,9 @@ Do not reuse:
   document for the active method mapping.
 - [x] 15.15 Arbitrary decorator expressions.
 - [x] 15.21 Starred unpacking in `for` iterables.
+- [x] 14.1-14.5 Matrix-multiplication parsing, dispatch, reflected/in-place
+  operators, `operator` functions, and unsupported-operand diagnostics are
+  covered by the restored runtime test.
 
 ## Superseded
 
