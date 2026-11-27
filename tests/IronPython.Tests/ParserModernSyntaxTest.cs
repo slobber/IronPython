@@ -76,5 +76,17 @@ namespace IronPython.Tests {
                 scope.GetVariable<bool>("for_ok"),
                 Is.True);
         }
+
+        [Test]
+        public void ParsesSameQuoteStringInsideFStringExpression() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "nested = f'{str('nested')}'\n" +
+                "nested_ok = nested == 'nested'\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("nested_ok"), Is.True);
+        }
     }
 }

@@ -592,6 +592,10 @@ namespace IronPython.Compiler {
 
             int endAdd = 0;
             int eol_size = 0;
+            int formatNesting = 0;
+            bool inNestedString = false;
+            bool inNestedTripleString = false;
+            char nestedQuote = default;
 
             for (; ; ) {
                 int ch = NextChar();
@@ -616,6 +620,44 @@ namespace IronPython.Compiler {
 
                     _state.IncompleteString = new IncompleteString(quote == '\'', isRaw, isUnicode, isTriple);
                     return new IncompleteStringErrorToken(Resources.EofInString, incompleteContents);
+                } else if (isFormatted && inNestedString) {
+                    if (ch == '\\') {
+                        if (NextChar() == EOF) {
+                            BufferBack();
+                        }
+                    } else if (ch == nestedQuote) {
+                        if (!inNestedTripleString) {
+                            inNestedString = false;
+                        } else if (NextChar(nestedQuote)) {
+                            if (NextChar(nestedQuote)) {
+                                inNestedString = false;
+                                inNestedTripleString = false;
+                            } else {
+                                BufferBack();
+                            }
+                        }
+                    }
+                } else if (isFormatted && formatNesting > 0 && (ch == '\'' || ch == '"')) {
+                    inNestedString = true;
+                    nestedQuote = (char)ch;
+                    if (NextChar(nestedQuote)) {
+                        if (NextChar(nestedQuote)) {
+                            inNestedTripleString = true;
+                        } else {
+                            BufferBack();
+                        }
+                    } else {
+                        BufferBack();
+                    }
+                } else if (isFormatted && ch == '{') {
+                    if (formatNesting == 0 && NextChar('{')) {
+                        continue;
+                    }
+                    formatNesting++;
+                } else if (isFormatted && ch == '}' && formatNesting > 0) {
+                    formatNesting--;
+                } else if (isFormatted && ch == '}' && NextChar('}')) {
+                    continue;
                 } else if (ch == quote) {
 
                     if (isTriple) {
