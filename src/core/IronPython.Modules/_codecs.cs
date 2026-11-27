@@ -34,6 +34,23 @@ namespace IronPython.Modules {
         public static PythonTuple lookup(CodeContext/*!*/ context, [NotNone] string encoding)
             => PythonOps.LookupEncoding(context, encoding);
 
+        public static string _normalize_encoding([NotNone] string encoding) {
+            StringBuilder normalized = new(encoding.Length);
+            bool punctuation = false;
+            foreach (char ch in encoding) {
+                if (IsAsciiAlphaNumeric(ch) || ch == '.') {
+                    if (punctuation && normalized.Length > 0) {
+                        normalized.Append('_');
+                    }
+                    punctuation = false;
+                    normalized.Append(ch);
+                } else {
+                    punctuation = true;
+                }
+            }
+            return normalized.ToString();
+        }
+
         [LightThrowing]
         public static object lookup_error(CodeContext/*!*/ context, [NotNone] string name)
             => PythonOps.LookupEncodingError(context, name);
@@ -616,6 +633,11 @@ namespace IronPython.Modules {
             var res = StringOps.DoEncode(context, input, errors, encodingName, encoding, includePreamble);
             return Tuple.Create(res, input.Length);
         }
+
+        private static bool IsAsciiAlphaNumeric(char ch)
+            => ch is >= '0' and <= '9'
+                or >= 'A' and <= 'Z'
+                or >= 'a' and <= 'z';
 
         #endregion
     }

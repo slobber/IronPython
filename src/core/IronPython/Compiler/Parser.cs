@@ -502,6 +502,10 @@ namespace IronPython.Compiler {
         yield_stmt: yield_expr
         */
         private Statement ParseSmallStmt() {
+            if (IsTypeAliasStatementStart()) {
+                return ParseTypeAliasStmt();
+            }
+
             if (_lookahead.Token is NameToken { Name: "lazy" }
                 && PeekLookahead(1).Token.Kind
                     is TokenKind.KeywordImport or TokenKind.KeywordFrom) {
@@ -726,10 +730,12 @@ namespace IronPython.Compiler {
                 if (MaybeEat(TokenKind.Assign)) {
                     var right = ParseTest();
                     var assign = new AnnotatedAssignStatement(ret, annotation, right, ret is NameExpression);
+                    assign.AnnotationSource = GetSourceText(annotation.IndexSpan);
                     assign.SetLoc(_globalParent, ret.StartIndex, right.EndIndex);
                     return assign;
                 } else {
                     var assign = new AnnotatedAssignStatement(ret, annotation, null, ret is NameExpression);
+                    assign.AnnotationSource = GetSourceText(annotation.IndexSpan);
                     assign.SetLoc(_globalParent, ret.IndexSpan);
                     return assign;
                 }
@@ -1086,6 +1092,11 @@ namespace IronPython.Compiler {
                 return new ClassDefinition(string.Empty, null, null, ErrorStmt());
             }
 
+            IReadOnlyList<TypeParameterExpression> typeParameters =
+                PeekToken(TokenKind.LeftBracket)
+                    ? ParseTypeParameterList()
+                    : Array.Empty<TypeParameterExpression>();
+
             List<Expression> bases = null;
             List<Keyword> keywords = null;
             if (MaybeEat(TokenKind.LeftParenthesis)) {
@@ -1097,7 +1108,11 @@ namespace IronPython.Compiler {
             // Save private prefix
             string savedPrefix = SetPrivatePrefix(name);
 
-            var ret = new ClassDefinition(name, bases, keywords);
+            var ret = new ClassDefinition(
+                name,
+                bases,
+                keywords,
+                typeParameters: typeParameters);
             PushClass(ret);
 
             // Parse the class body
@@ -1175,6 +1190,11 @@ namespace IronPython.Compiler {
             var start = asyncStart ?? GetStart();   // like in CPython, an async function starts at its 'async' keyword
             string name = ReadName();
 
+            IReadOnlyList<TypeParameterExpression> typeParameters =
+                PeekToken(TokenKind.LeftBracket)
+                    ? ParseTypeParameterList()
+                    : Array.Empty<TypeParameterExpression>();
+
             Eat(TokenKind.LeftParenthesis);
 
             var lStart = GetStart();
@@ -1185,7 +1205,11 @@ namespace IronPython.Compiler {
             FunctionDefinition ret;
             if (parameters == null) {
                 // error in parameters
-                ret = new FunctionDefinition(name, Array.Empty<Parameter>(), isAsync);
+                ret = new FunctionDefinition(
+                    name,
+                    Array.Empty<Parameter>(),
+                    isAsync,
+                    typeParameters);
                 ret.SetLoc(_globalParent, start, lEnd);
                 return ret;
             }
@@ -1198,7 +1222,11 @@ namespace IronPython.Compiler {
             var rStart = GetStart();
             var rEnd = GetEnd();
 
-            ret = new FunctionDefinition(name, parameters, isAsync);
+            ret = new FunctionDefinition(
+                name,
+                parameters,
+                isAsync,
+                typeParameters);
             PushFunction(ret);
 
             Statement body = ParseClassOrFuncBody();
@@ -1357,13 +1385,13 @@ namespace IronPython.Compiler {
         private Expression ParseAnnotationExpression() {
             // Pyright: _parseTypeAnnotation(allowUnpack = true).
             if (!MaybeEat(TokenKind.Multiply)) {
-                return ParseTest();
+                return DeferClassAnnotation(ParseTest());
             }
 
             int start = GetStart();
             var starred = new StarredExpression(ParseTest());
             starred.SetLoc(_globalParent, start, GetEnd());
-            return starred;
+            return DeferClassAnnotation(starred);
         }
 
         private void CompleteParameterName(Node node, string name, HashSet<string> names) {

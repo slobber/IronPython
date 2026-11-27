@@ -219,5 +219,156 @@ namespace IronPython.Tests {
                 scope.GetVariable<bool>("dictionary_order_ok"),
                 Is.True);
         }
+
+        [Test]
+        public void NormalizesEncodingNames() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "from _codecs import _normalize_encoding\n" +
+                "normalize_ok = (\n" +
+                "    _normalize_encoding('utf_8') == 'utf_8'\n" +
+                "    and _normalize_encoding('  UTF -- 8  ') == 'UTF_8'\n" +
+                "    and _normalize_encoding('utf.8') == 'utf.8'\n" +
+                "    and _normalize_encoding('utf...8') == 'utf...8'\n" +
+                "    and _normalize_encoding('utf\u00e9\u20ac\\U0010ffff-8') == 'utf_8'\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("normalize_ok"), Is.True);
+        }
+
+        [Test]
+        public void ExposesSubprocessStartupFlags() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import sys\n" +
+                "if sys.platform == 'win32':\n" +
+                "    import subprocess\n" +
+                "    subprocess_flags_ok = (\n" +
+                "        subprocess.STARTF_FORCEONFEEDBACK == 0x40\n" +
+                "        and subprocess.STARTF_FORCEOFFFEEDBACK == 0x80\n" +
+                "    )\n" +
+                "else:\n" +
+                "    subprocess_flags_ok = True\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("subprocess_flags_ok"),
+                Is.True);
+        }
+
+        [Test]
+        public void ExposesCurrentException() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import sys\n" +
+                "no_exception = sys.exception() is None\n" +
+                "try:\n" +
+                "    raise ValueError('handled')\n" +
+                "except ValueError as error:\n" +
+                "    current_exception = sys.exception() is error\n" +
+                "restored_exception = sys.exception() is None\n",
+                scope);
+
+            Assert.Multiple(() => {
+                Assert.That(
+                    scope.GetVariable<bool>("no_exception"),
+                    Is.True);
+                Assert.That(
+                    scope.GetVariable<bool>("current_exception"),
+                    Is.True);
+                Assert.That(
+                    scope.GetVariable<bool>("restored_exception"),
+                    Is.True);
+            });
+        }
+
+        [Test]
+        public void ResolvesLocalePseudoEncoding() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import io\n" +
+                "stream = io.TextIOWrapper(io.BytesIO(b'abc'), encoding='locale')\n" +
+                "locale_encoding_ok = stream.encoding != 'locale' and stream.read() == 'abc'\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("locale_encoding_ok"),
+                Is.True);
+        }
+
+        [Test]
+        public void ImportsClrNamespacesThroughMetaPath() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import System\n" +
+                "clr_import_ok = (\n" +
+                "    System.Environment.Version.Major >= 10\n" +
+                "    and System.String is not None\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("clr_import_ok"), Is.True);
+        }
+
+        [Test]
+        public void SupportsPep695TypeParametersAndAliases() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "class Box[T: int = bool]:\n" +
+                "    value: T\n" +
+                "type Pair[T] = tuple[T, T]\n" +
+                "def identity[T](value: T) -> T:\n" +
+                "    return value\n" +
+                "class_parameter = Box.__type_params__[0]\n" +
+                "type_parameters_ok = (\n" +
+                "    class_parameter.__name__ == 'T'\n" +
+                "    and class_parameter.__bound__ is int\n" +
+                "    and class_parameter.__default__ is bool\n" +
+                "    and repr(Box[int]) == 'Box[int]'\n" +
+                "    and 'T' not in Box.__dict__\n" +
+                "    and Pair.__type_params__[0].__name__ == 'T'\n" +
+                "    and repr(Pair[int]) == 'Pair[int]'\n" +
+                "    and Pair.__value__.__origin__ is tuple\n" +
+                "    and identity.__type_params__[0].__name__ == 'T'\n" +
+                "    and identity.__annotations__['return'] is identity.__type_params__[0]\n" +
+                "    and identity(3) == 3\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("type_parameters_ok"),
+                Is.True);
+        }
+
+        [Test]
+        public void PopulatesClassAnnotationsForDataclasses() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "from dataclasses import dataclass, fields\n" +
+                "@dataclass(frozen=True, kw_only=True)\n" +
+                "class Point:\n" +
+                "    x: int = 0\n" +
+                "    y: int = 0\n" +
+                "point = Point(x=1, y=2)\n" +
+                "dataclass_ok = (\n" +
+                "    point.x == 1\n" +
+                "    and point.y == 2\n" +
+                "    and Point.__annotations__ == {'x': int, 'y': int}\n" +
+                "    and [field.name for field in fields(Point)] == ['x', 'y']\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("dataclass_ok"),
+                Is.True);
+        }
     }
 }

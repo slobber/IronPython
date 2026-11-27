@@ -391,6 +391,10 @@ namespace IronPython.Compiler.Ast {
             } else {
                 // analyze the class definition itself (it is visited while analyzing parent scope):
                 Define(node.Name);
+                foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                    typeParameter.Bound?.Walk(this);
+                    typeParameter.DefaultValue?.Walk(this);
+                }
                 foreach (var e in node.Bases) {
                     e.Walk(this);
                 }
@@ -465,6 +469,10 @@ namespace IronPython.Compiler.Ast {
             } else {
                 // analyze the function definition itself (it is visited while analyzing parent scope):
                 Define(node.Name);
+                foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                    typeParameter.Bound?.Walk(this);
+                    typeParameter.DefaultValue?.Walk(this);
+                }
                 foreach (Parameter p in node.Parameters) {
                     p.DefaultValue?.Walk(this);
                     p.Annotation?.Walk(this);
@@ -472,6 +480,17 @@ namespace IronPython.Compiler.Ast {
                 node.ReturnAnnotation?.Walk(this);
                 return false;
             }
+        }
+
+        // TypeAliasStatement
+        public override bool Walk(TypeAliasStatement node) {
+            Define(node.Name);
+            foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                typeParameter.Bound?.Walk(this);
+                typeParameter.DefaultValue?.Walk(this);
+            }
+            node.Value.Walk(this);
+            return false;
         }
 
         // IfStmt

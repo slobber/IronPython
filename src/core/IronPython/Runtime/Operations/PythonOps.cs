@@ -1559,6 +1559,11 @@ namespace IronPython.Runtime.Operations {
                 }
             }
 
+            PythonTuple originalBases = bases;
+            bool hasCustomBases = bases.Any(
+                static baseObject => baseObject is not PythonType);
+            bases = PythonType.ResolveMroEntries(parentContext, bases);
+
             // Discover metaclass
             object? metaclass = null;
             if (keywords is not null && keywords.TryGetValueNoMissing("metaclass", out metaclass)) {
@@ -1587,18 +1592,25 @@ namespace IronPython.Runtime.Operations {
             // Call class body lambda
             CodeContext localContext = func(classContext);
             PythonDictionary vars = localContext.Dict;
+            if (hasCustomBases) {
+                vars["__orig_bases__"] = originalBases;
+            }
 
             // Fasttrack for metaclass == `type`
             if (metaclass is null) {
-                if (keywords != null && keywords.Count > 0) {
-                    throw TypeError("type() takes no keyword arguments");
-                }
                 // this makes sure that object is a base
                 if (bases.Count == 0) {
                     bases = PythonTuple.MakeTuple(TypeCache.Object);
                 }
 
-                return PythonType.__new__(parentContext, TypeCache.PythonType, name, bases, vars, selfNames)!;
+                return PythonType.__new__(
+                    parentContext,
+                    TypeCache.PythonType,
+                    name,
+                    bases,
+                    vars,
+                    selfNames,
+                    keywords)!;
             }
 
             // Dispatch to the metaclass to do class creation and initialization
@@ -2644,6 +2656,13 @@ namespace IronPython.Runtime.Operations {
         }
 
         private static Exception? GetCurrentException() => GetCurrentHandledException()?.Exception;
+
+        internal static object? GetCurrentExceptionObject() {
+            HandledException? handled = GetCurrentHandledException();
+            return handled is null
+                ? null
+                : PythonExceptions.ToPython(handled.Exception);
+        }
 
         // Clear the current exception. Most callers should restore the exception.
         public static void ClearCurrentException() {
@@ -3697,7 +3716,9 @@ namespace IronPython.Runtime.Operations {
             CodeContext context,
             string kind,
             string name,
+            bool hasBound,
             object? bound,
+            bool hasDefault,
             object? defaultValue) {
             object typeParameters = Importer.ImportModule(
                 context,
@@ -3711,11 +3732,11 @@ namespace IronPython.Runtime.Operations {
                 kind);
             List<object?> arguments = new() { name };
             List<string> keywordNames = new();
-            if (bound is not null) {
+            if (hasBound) {
                 keywordNames.Add("bound");
                 arguments.Add(bound);
             }
-            if (defaultValue is not null) {
+            if (hasDefault) {
                 keywordNames.Add("default");
                 arguments.Add(defaultValue);
             }
@@ -3728,6 +3749,58 @@ namespace IronPython.Runtime.Operations {
                 constructor,
                 arguments.ToArray(),
                 keywordNames.ToArray())!;
+        }
+
+        public static object MakeTypeAlias(
+            CodeContext context,
+            string name,
+            object value,
+            object[] typeParameters) {
+            object typing = Importer.ImportModule(
+                context,
+                null,
+                "_typing",
+                false,
+                0);
+            object constructor = GetBoundAttr(context, typing, "TypeAliasType");
+            return PythonCalls.CallWithKeywordArgs(
+                context,
+                constructor,
+                new object[]
+                {
+                    name,
+                    value,
+                    PythonTuple.MakeTuple(typeParameters)
+                },
+                new[] { "type_params" })!;
+        }
+
+        public static object SetFunctionTypeParameters(
+            CodeContext context,
+            object function,
+            PythonTuple typeParameters) {
+            SetAttr(
+                context,
+                function,
+                "__type_params__",
+                typeParameters);
+            return function;
+        }
+
+        public static void AddAnnotation(
+            CodeContext context,
+            string name,
+            object annotation) {
+            if (!context.Dict.TryGetValue("__annotations__", out object annotations)
+                || annotations is null) {
+                annotations = new PythonDictionary();
+                context.Dict["__annotations__"] = annotations;
+            }
+            if (annotations is not PythonDictionary annotationDictionary) {
+                throw PythonOps.TypeError(
+                    "__annotations__ must be set to a dict object");
+            }
+            annotationDictionary[name] = annotation;
         }
 
         public static FunctionCode MakeFunctionCode(CodeContext/*!*/ context, string name, string documentation, string[] parameterNames, int argCount, FunctionAttributes flags, int startIndex, int endIndex, string path, Delegate code, string[] freeVars, string[] names, string[] cellVars, string[] varNames, int localCount) {

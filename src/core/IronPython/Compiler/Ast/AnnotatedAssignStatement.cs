@@ -4,11 +4,14 @@
 
 #nullable enable
 
+using IronPython.Runtime;
 using IronPython.Runtime.Binding;
 
 using MSAst = System.Linq.Expressions;
 
 namespace IronPython.Compiler.Ast {
+    using Ast = MSAst.Expression;
+    using AstUtils = Microsoft.Scripting.Ast.Utils;
 
     public class AnnotatedAssignStatement : Statement {
         public AnnotatedAssignStatement(Expression target, Expression annotation, Expression? value, bool simple) {
@@ -26,12 +29,40 @@ namespace IronPython.Compiler.Ast {
 
         public bool Simple { get; }
 
+        internal string? AnnotationSource { get; set; }
+
         public override MSAst.Expression Reduce() {
-            if (Value is null) {
-                return Empty();
-            } else {
-                return Target.TransformSet(Span, Value, PythonOperationKind.None);
+            MSAst.Expression assignment = Value is null
+                ? Empty()
+                : Target.TransformSet(
+                    Span,
+                    Value,
+                    PythonOperationKind.None);
+
+            if (!Simple
+                || Target is not NameExpression name
+                || Parent is not (PythonAst or ClassDefinition)) {
+                return assignment;
             }
+
+            MSAst.Expression addAnnotation = Ast.Call(
+                AstMethods.AddAnnotation,
+                Parent.LocalContext,
+                Ast.Constant(name.Name),
+                AstUtils.Convert(Annotation, typeof(object)));
+            if (AnnotationSource is not null) {
+                addAnnotation = Ast.TryCatch(
+                    addAnnotation,
+                    Ast.Catch(
+                        typeof(UnboundNameException),
+                        Ast.Call(
+                            AstMethods.AddAnnotation,
+                            Parent.LocalContext,
+                            Ast.Constant(name.Name),
+                            Ast.Constant(AnnotationSource))));
+            }
+
+            return Ast.Block(addAnnotation, assignment);
         }
 
         public override void Walk(PythonWalker walker) {

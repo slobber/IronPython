@@ -231,6 +231,13 @@ namespace IronPython.Compiler.Ast {
 
             node.ModuleNameVariable = _globalScope.EnsureGlobalVariable("__name__");
 
+            foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                typeParameter.Parent = _currentScope;
+                typeParameter.PythonVariable = DefineName(typeParameter.Name);
+                typeParameter.Bound?.Walk(this);
+                typeParameter.DefaultValue?.Walk(this);
+            }
+
             // define the __doc__ and the __module__
             if (node.Body.Documentation != null) {
                 node.DocVariable = DefineName("__doc__");
@@ -425,6 +432,26 @@ namespace IronPython.Compiler.Ast {
 
         // TemplateStringExpression
         public override bool Walk(TemplateStringExpression node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+
+        // TypeAliasStatement
+        public override bool Walk(TypeAliasStatement node) {
+            node.Parent = _currentScope;
+            node.PythonVariable = DefineName(node.Name);
+            foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                typeParameter.Parent = _currentScope;
+                typeParameter.PythonVariable = DefineName(typeParameter.Name);
+                typeParameter.Bound?.Walk(this);
+                typeParameter.DefaultValue?.Walk(this);
+            }
+            node.Value.Walk(this);
+            return false;
+        }
+
+        // TypeParameterExpression
+        public override bool Walk(TypeParameterExpression node) {
             node.Parent = _currentScope;
             return base.Walk(node);
         }
@@ -751,6 +778,13 @@ namespace IronPython.Compiler.Ast {
             // Name is defined in the enclosing context
             if (!node.IsLambda) {
                 node.PythonVariable = DefineName(node.Name);
+            }
+
+            foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                typeParameter.Parent = _currentScope;
+                typeParameter.PythonVariable = DefineName(typeParameter.Name);
+                typeParameter.Bound?.Walk(this);
+                typeParameter.DefaultValue?.Walk(this);
             }
 
             // process the default arg values in the outer context

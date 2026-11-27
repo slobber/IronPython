@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
@@ -27,6 +28,7 @@ namespace IronPython.Compiler.Ast {
     public class FunctionDefinition : ScopeStatement, IInstructionProvider {
         private readonly string _name;
         private readonly Parameter[] _parameters;
+        private readonly TypeParameterExpression[] _typeParameters;
         internal PythonVariable _nameVariable;        // the variable that refers to the global __name__
         private LightLambdaExpression _dlrBody;       // the transformed body including all of our initialization, etc...
         internal bool _hasReturn;
@@ -36,11 +38,20 @@ namespace IronPython.Compiler.Ast {
         private static readonly MSAst.Expression _parentContext = new GetParentContextFromFunctionExpression();
         internal static readonly MSAst.LabelTarget _returnLabel = MSAst.Expression.Label(typeof(object), "return");
 
-        public FunctionDefinition(string name, Parameter[] parameters, bool isAsync = false)
-            : this(name, parameters, (Statement)null, isAsync) {
+        public FunctionDefinition(
+            string name,
+            Parameter[] parameters,
+            bool isAsync = false,
+            IReadOnlyList<TypeParameterExpression> typeParameters = null)
+            : this(name, parameters, (Statement)null, isAsync, typeParameters) {
         }
 
-        public FunctionDefinition(string name, Parameter[] parameters, Statement body, bool isAsync = false) {
+        public FunctionDefinition(
+            string name,
+            Parameter[] parameters,
+            Statement body,
+            bool isAsync = false,
+            IReadOnlyList<TypeParameterExpression> typeParameters = null) {
             ContractUtils.RequiresNotNullItems(parameters, nameof(parameters));
 
             if (name == null) {
@@ -51,6 +62,8 @@ namespace IronPython.Compiler.Ast {
             }
 
             _parameters = parameters;
+            _typeParameters = typeParameters?.ToArray()
+                ?? Array.Empty<TypeParameterExpression>();
             Body = body;
             IsAsync = isAsync;
         }
@@ -79,6 +92,9 @@ namespace IronPython.Compiler.Ast {
         public bool IsAsync { get; }
 
         public IList<Parameter> Parameters => _parameters;
+
+        public IReadOnlyList<TypeParameterExpression> TypeParameters
+            => _typeParameters;
 
         private string[] _parameterNames = null;
 
@@ -424,13 +440,61 @@ namespace IronPython.Compiler.Ast {
                 );
             }
 
-            return AddDecorators(ret, Decorators);
+            if (_typeParameters.Length == 0) {
+                return AddDecorators(ret, Decorators);
+            }
+
+            List<MSAst.Expression> expressions = new(_typeParameters.Length + 3);
+            foreach (TypeParameterExpression typeParameter in _typeParameters) {
+                expressions.Add(
+                    AssignValue(
+                        Parent.GetVariableExpression(typeParameter.PythonVariable!),
+                        AstUtils.Convert(
+                            typeParameter.Reduce(),
+                            typeof(object))));
+            }
+
+            MSAst.ParameterExpression functionVariable =
+                Ast.Variable(typeof(object), "$genericFunction");
+            expressions.Add(Ast.Assign(functionVariable, ret));
+
+            MSAst.Expression[] typeParameterValues =
+                new MSAst.Expression[_typeParameters.Length];
+            for (int i = 0; i < _typeParameters.Length; i++) {
+                typeParameterValues[i] = Parent.GetVariableExpression(
+                    _typeParameters[i].PythonVariable!);
+            }
+
+            expressions.Add(
+                Ast.Call(
+                    AstMethods.SetFunctionTypeParameters,
+                    Parent.LocalContext,
+                    functionVariable,
+                    Ast.Call(
+                        AstMethods.MakeTuple,
+                        Ast.NewArrayInit(
+                            typeof(object),
+                            typeParameterValues))));
+
+            for (int i = _typeParameters.Length - 1; i >= 0; i--) {
+                expressions.Add(
+                    Ast.Call(
+                        AstMethods.RemoveName,
+                        Parent.LocalContext,
+                        Ast.Constant(_typeParameters[i].Name)));
+            }
+            expressions.Add(AddDecorators(functionVariable, Decorators));
+
+            return Ast.Block(
+                typeof(object),
+                new[] { functionVariable },
+                expressions);
         }
 
         #region IInstructionProvider Members
 
         void IInstructionProvider.AddInstructions(LightCompiler compiler) {
-            if (Decorators != null) {
+            if (Decorators != null || _typeParameters.Length != 0) {
                 // decorators aren't supported, skip using the optimized instruction.
                 compiler.Compile(Reduce());
                 return;
@@ -932,6 +996,9 @@ namespace IronPython.Compiler.Ast {
 
         public override void Walk(PythonWalker walker) {
             if (walker.Walk(this)) {
+                foreach (TypeParameterExpression typeParameter in _typeParameters) {
+                    typeParameter.Walk(walker);
+                }
                 if (_parameters != null) {
                     foreach (Parameter p in _parameters) {
                         p.Walk(walker);

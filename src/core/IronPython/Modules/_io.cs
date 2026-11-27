@@ -2058,7 +2058,13 @@ namespace IronPython.Modules {
                         throw PythonOps.ValueError("illegal newline value: {0}", newline);
                 }
 
-                encoding ??= context.LanguageContext.PythonOptions.Utf8Mode ? "UTF-8" : PythonLocale.PreferredEncoding;
+                string localeEncoding = context.LanguageContext.PythonOptions.Utf8Mode
+                    ? "UTF-8"
+                    : PythonLocale.PreferredEncoding;
+                encoding ??= localeEncoding;
+                if (encoding.Equals("locale", StringComparison.OrdinalIgnoreCase)) {
+                    encoding = localeEncoding;
+                }
 
                 if (errors == null) {
                     errors = "strict";

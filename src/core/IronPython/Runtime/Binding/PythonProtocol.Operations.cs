@@ -443,7 +443,18 @@ namespace IronPython.Runtime.Binding {
         }
 
         private static DynamicMetaObject MakeEnumeratorOperation(PythonOperationBinder operation, DynamicMetaObject self) {
-            if (self.GetLimitType() == typeof(string)) {
+            PythonContext state = PythonContext.GetPythonContext(operation);
+            if (self.Value is PythonType
+                || typeof(PythonType).IsAssignableFrom(self.GetLimitType())) {
+                self = self.Restrict(self.GetLimitType());
+                return new DynamicMetaObject(
+                    Expression.Call(
+                        typeof(PythonOps).GetMethod(
+                            nameof(PythonOps.GetEnumeratorFromObject)),
+                        AstUtils.Constant(state.SharedContext),
+                        AstUtils.Convert(self.Expression, typeof(object))),
+                    self.Restrictions);
+            } else if (self.GetLimitType() == typeof(string)) {
                 self = self.Restrict(self.GetLimitType());
 
                 return new DynamicMetaObject(

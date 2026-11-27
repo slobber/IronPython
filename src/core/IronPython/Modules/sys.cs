@@ -87,6 +87,18 @@ namespace IronPython.Modules {
 
         public const int dllhandle = 0;
         public static string pycache_prefix;
+        public const string platlibdir = "lib";
+        public const string _vpath = "";
+        public static readonly JitInfo _jit = new();
+
+        [PythonType("_JitInfo")]
+        public sealed class JitInfo {
+            public bool is_available() => false;
+
+            public bool is_enabled() => false;
+
+            public bool is_active() => false;
+        }
 
         private sealed class LazyImportState {
             public string Mode = "normal";
@@ -251,6 +263,10 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
 
         public static PythonTuple exc_info(CodeContext/*!*/ context) {
             return PythonOps.GetExceptionInfo(context);
+        }
+
+        public static object exception() {
+            return PythonOps.GetCurrentExceptionObject();
         }
 
         // exec_prefix and executable are set by PythonContext and updated on each reload

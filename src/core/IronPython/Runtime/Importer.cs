@@ -1145,9 +1145,9 @@ namespace IronPython.Runtime {
                 // deferring, which would run the path finder a second time
                 if (FindPathSpec(context, fullname, path, target) is object spec) return spec;
 
-                // we return "this" as the loader for the module, which uses the legacy load_module
-                // rather than exec_module since types and namespaces don't support setting
-                // the module attributes (__name__, etc.)
+                // We return "this" as the loader for the module. create_module supplies the
+                // existing CLR namespace or type object and exec_module completes the
+                // importlib protocol.
                 return PythonCalls.CallWithKeywordArgs(context, context.LanguageContext.ImportLibModuleSpec, [fullname, this, member is NamespaceTracker], ["is_package"]);
             }
 
@@ -1155,6 +1155,16 @@ namespace IronPython.Runtime {
                 object? spec = find_spec(context, fullname, path);
                 if (spec is null) return null;
                 return PythonOps.GetBoundAttr(context, spec, "loader");
+            }
+
+            public object? create_module(CodeContext/*!*/ context, [NotNone] object spec) {
+                string fullname = PythonOps.GetBoundAttr(context, spec, "name") as string
+                    ?? throw PythonOps.ImportError("CLR module spec has no name");
+                return FindMember(context, fullname)
+                    ?? throw PythonOps.ImportError("No module named {0}", fullname);
+            }
+
+            public void exec_module([NotNone] object module) {
             }
 
             /// <summary>

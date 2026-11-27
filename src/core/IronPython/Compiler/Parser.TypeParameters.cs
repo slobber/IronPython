@@ -1,0 +1,173 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the Apache 2.0 License.
+// See the LICENSE file in the project root for more information.
+
+#nullable enable
+
+using System.Collections.Generic;
+
+using IronPython.Compiler.Ast;
+using Microsoft.Scripting;
+
+namespace IronPython.Compiler {
+    public partial class Parser {
+        private bool IsTypeAliasStatementStart() {
+            return _lookahead.Token is NameToken { Name: "type" }
+                && PeekLookahead(1).Token.Kind == TokenKind.Name
+                && PeekLookahead(2).Token.Kind
+                    is TokenKind.LeftBracket or TokenKind.Assign;
+        }
+
+        // type_alias_stmt: "type" NAME [type_param_seq] "=" expression
+        private Statement ParseTypeAliasStmt() {
+            int start = _lookahead.Span.Start;
+            NextToken();
+
+            string name = ReadName();
+            IReadOnlyList<TypeParameterExpression> typeParameters =
+                PeekToken(TokenKind.LeftBracket)
+                    ? ParseTypeParameterList()
+                    : System.Array.Empty<TypeParameterExpression>();
+
+            Eat(TokenKind.Assign);
+            Expression value = ParseTest();
+
+            TypeAliasStatement result = new(
+                name ?? string.Empty,
+                typeParameters,
+                value);
+            result.SetLoc(_globalParent, start, GetEnd());
+            return result;
+        }
+
+        // type_param_seq: "[" (type_param ",")+ "]"
+        private IReadOnlyList<TypeParameterExpression> ParseTypeParameterList() {
+            Eat(TokenKind.LeftBracket);
+            List<TypeParameterExpression> result = new();
+            HashSet<string> names = new(System.StringComparer.Ordinal);
+
+            while (!PeekToken(TokenKind.RightBracket)
+                && !PeekToken(TokenKind.EndOfFile)) {
+                TypeParameterExpression typeParameter = ParseTypeParameter();
+                if (typeParameter.Name.Length > 0) {
+                    if (!names.Add(typeParameter.Name)) {
+                        ReportSyntaxError(
+                            $"duplicate type parameter '{typeParameter.Name}'");
+                    }
+                }
+                result.Add(typeParameter);
+
+                if (!MaybeEat(TokenKind.Comma)) {
+                    break;
+                }
+            }
+
+            if (result.Count == 0) {
+                ReportSyntaxError("type parameter list cannot be empty");
+            }
+            Eat(TokenKind.RightBracket);
+            return result;
+        }
+
+        // type_param: ["*" | "**"] NAME [":" bound] ["=" default]
+        private TypeParameterExpression ParseTypeParameter() {
+            int start = GetStart();
+            string kind = "TypeVar";
+            if (MaybeEat(TokenKind.Multiply)) {
+                kind = "TypeVarTuple";
+            } else if (MaybeEat(TokenKind.Power)) {
+                kind = "ParamSpec";
+            }
+
+            string name = ReadName() ?? string.Empty;
+
+            Expression? bound = null;
+            if (MaybeEat(TokenKind.Colon)) {
+                bound = ParseTest();
+                if (kind != "TypeVar") {
+                    ReportSyntaxError(
+                        "only type variables may have bounds");
+                }
+            }
+
+            Expression? defaultValue = null;
+            if (MaybeEat(TokenKind.Assign)) {
+                defaultValue = kind == "TypeVarTuple"
+                    && PeekToken(TokenKind.Multiply)
+                        ? new StarredExpression(ParseTestAfterStar())
+                        : ParseTest();
+            }
+
+            TypeParameterExpression result = new(
+                kind,
+                name,
+                bound,
+                defaultValue);
+            result.SetLoc(_globalParent, start, GetEnd());
+            return result;
+        }
+
+        private Expression ParseTestAfterStar() {
+            Eat(TokenKind.Multiply);
+            return ParseTest();
+        }
+
+        private Expression DeferClassAnnotation(Expression expression) {
+            if (_classes is null
+                || _classes.Count == 0) {
+                return expression;
+            }
+
+            string source = _sourceUnit.GetCode();
+            if (expression.StartIndex < 0
+                || expression.EndIndex > source.Length
+                || expression.EndIndex <= expression.StartIndex) {
+                return expression;
+            }
+
+            string annotation = source.Substring(
+                expression.StartIndex,
+                expression.EndIndex - expression.StartIndex);
+            ClassDefinition currentClass = _classes.Peek();
+            if (currentClass.TypeParameters.Count == 0
+                && !ContainsIdentifier(annotation, currentClass.Name)) {
+                return expression;
+            }
+
+            ConstantExpression deferred = new(annotation);
+            deferred.SetLoc(_globalParent, expression.IndexSpan);
+            return deferred;
+        }
+
+        private string GetSourceText(IndexSpan span) {
+            string source = _sourceUnit.GetCode();
+            if (span.Start < 0
+                || span.End > source.Length
+                || span.End <= span.Start) {
+                return string.Empty;
+            }
+            return source.Substring(span.Start, span.Length);
+        }
+
+        private static bool ContainsIdentifier(
+            string source,
+            string identifier) {
+            int index = 0;
+            while ((index = source.IndexOf(identifier, index, System.StringComparison.Ordinal)) >= 0) {
+                bool startsIdentifier = index == 0
+                    || !IsIdentifierPart(source[index - 1]);
+                int end = index + identifier.Length;
+                bool endsIdentifier = end == source.Length
+                    || !IsIdentifierPart(source[end]);
+                if (startsIdentifier && endsIdentifier) {
+                    return true;
+                }
+                index = end;
+            }
+            return false;
+        }
+
+        private static bool IsIdentifierPart(char value)
+            => char.IsLetterOrDigit(value) || value == '_';
+    }
+}

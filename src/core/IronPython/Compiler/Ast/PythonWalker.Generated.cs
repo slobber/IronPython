@@ -124,6 +124,14 @@ namespace IronPython.Compiler.Ast {
         public virtual bool Walk(TemplateStringExpression node) { return true; }
         public virtual void PostWalk(TemplateStringExpression node) { }
 
+        // TypeParameterExpression
+        public virtual bool Walk(TypeParameterExpression node) { return true; }
+        public virtual void PostWalk(TypeParameterExpression node) { }
+
+        // TypeAliasStatement
+        public virtual bool Walk(TypeAliasStatement node) { return true; }
+        public virtual void PostWalk(TypeAliasStatement node) { }
+
         // UnaryExpression
         public virtual bool Walk(UnaryExpression node) { return true; }
         public virtual void PostWalk(UnaryExpression node) { }
@@ -438,6 +446,14 @@ namespace IronPython.Compiler.Ast {
         // TemplateStringExpression
         public override bool Walk(TemplateStringExpression node) { return false; }
         public override void PostWalk(TemplateStringExpression node) { }
+
+        // TypeParameterExpression
+        public override bool Walk(TypeParameterExpression node) { return false; }
+        public override void PostWalk(TypeParameterExpression node) { }
+
+        // TypeAliasStatement
+        public override bool Walk(TypeAliasStatement node) { return false; }
+        public override void PostWalk(TypeAliasStatement node) { }
 
         // UnaryExpression
         public override bool Walk(UnaryExpression node) { return false; }

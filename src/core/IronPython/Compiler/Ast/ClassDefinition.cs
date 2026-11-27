@@ -28,6 +28,7 @@ namespace IronPython.Compiler.Ast {
         private readonly string _name;
         private readonly Expression[] _bases;
         private readonly Keyword[] _keywords;
+        private readonly TypeParameterExpression[] _typeParameters;
 
         private LightLambdaExpression? _dlrBody;       // the transformed body including all of our initialization, etc...
 
@@ -36,10 +37,17 @@ namespace IronPython.Compiler.Ast {
         private static readonly MSAst.ParameterExpression _outerContextParam = Ast.Parameter(typeof(CodeContext), "$outerContext");
         private static readonly MSAst.Expression _tupleExpression = MSAst.Expression.Call(AstMethods.GetClosureTupleFromContext, _outerContextParam);
 
-        public ClassDefinition(string name, IReadOnlyList<Expression>? bases, IReadOnlyList<Keyword>? keywords, Statement? body = null) {
+        public ClassDefinition(
+            string name,
+            IReadOnlyList<Expression>? bases,
+            IReadOnlyList<Keyword>? keywords,
+            Statement? body = null,
+            IReadOnlyList<TypeParameterExpression>? typeParameters = null) {
             _name = name;
             _bases = bases?.ToArray() ?? Array.Empty<Expression>();
             _keywords = keywords?.ToArray() ?? Array.Empty<Keyword>();
+            _typeParameters = typeParameters?.ToArray()
+                ?? Array.Empty<TypeParameterExpression>();
             Body = body ?? EmptyStatement.PreCompiledInstance;
         }
 
@@ -52,6 +60,9 @@ namespace IronPython.Compiler.Ast {
         public IReadOnlyList<Expression> Bases => _bases;
 
         public IReadOnlyList<Keyword> Keywords => _keywords;
+
+        public IReadOnlyList<TypeParameterExpression> TypeParameters
+            => _typeParameters;
 
         public Statement Body { get; set; }
 
@@ -289,6 +300,29 @@ namespace IronPython.Compiler.Ast {
 
             init.Add(Ast.Assign(LocalCodeContextVariable, createLocal));
 
+            if (_typeParameters.Length > 0) {
+                MSAst.ParameterExpression[] typeParameterLocals =
+                    new MSAst.ParameterExpression[_typeParameters.Length];
+                for (int i = 0; i < _typeParameters.Length; i++) {
+                    TypeParameterExpression typeParameter = _typeParameters[i];
+                    MSAst.ParameterExpression local =
+                        Ast.Variable(typeof(object), $"$typeParam{i}");
+                    locals.Add(local);
+                    typeParameterLocals[i] = local;
+                    init.Add(
+                        Ast.Assign(
+                            local,
+                            AstUtils.Convert(
+                                typeParameter.Reduce(),
+                                typeof(object))));
+                    init.Add(SetLocalName(typeParameter.Name, local));
+                }
+                init.Add(
+                    SetLocalName(
+                        "__type_params__",
+                        MakeTypeParameterTuple(typeParameterLocals)));
+            }
+
             // __module__ = __name__
             MSAst.Expression modStmt = SetLocalName("__module__", AstUtils.Convert(GetVariableExpression(ModuleNameVariable!), typeof(object)));
 
@@ -317,6 +351,18 @@ namespace IronPython.Compiler.Ast {
                 assignClassCellStmt = AssignValue(GetVariableExpression(ClassCellVariable!), exp.ClosureCell);
             }
 
+            MSAst.Expression typeParameterCleanupStmt = AstUtils.Empty();
+            if (_typeParameters.Length > 0) {
+                typeParameterCleanupStmt = Ast.Block(
+                    _typeParameters.Select(
+                        typeParameter =>
+                            (MSAst.Expression)Ast.Call(
+                                AstMethods.RemoveName,
+                                LocalContext,
+                                Ast.Constant(typeParameter.Name)))
+                        .ToArray());
+            }
+
             bodyStmt = WrapScopeStatements(
                 Ast.Block(
                     Ast.Block(init),
@@ -325,6 +371,7 @@ namespace IronPython.Compiler.Ast {
                     docStmt is not null ? docStmt : AstUtils.Empty(),
                     bodyStmt,
                     assignClassCellStmt is not null ? assignClassCellStmt : AstUtils.Empty(),
+                    typeParameterCleanupStmt,
                     LocalContext
                 ),
                 Body.CanThrow
@@ -372,9 +419,24 @@ namespace IronPython.Compiler.Ast {
                 foreach (var b in _keywords) {
                     b.Walk(walker);
                 }
+                foreach (TypeParameterExpression typeParameter in _typeParameters) {
+                    typeParameter.Walk(walker);
+                }
                 Body.Walk(walker);
             }
             walker.PostWalk(this);
+        }
+
+        private static MSAst.Expression MakeTypeParameterTuple(
+            IReadOnlyList<MSAst.Expression> typeParameters) {
+            MSAst.Expression[] values =
+                new MSAst.Expression[typeParameters.Count];
+            for (int i = 0; i < typeParameters.Count; i++) {
+                values[i] = typeParameters[i];
+            }
+            return Ast.Call(
+                AstMethods.MakeTuple,
+                Ast.NewArrayInit(typeof(object), values));
         }
 
         private string FindSelfNames() {
