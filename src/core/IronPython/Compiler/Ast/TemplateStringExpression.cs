@@ -16,10 +16,12 @@ namespace IronPython.Compiler.Ast {
     public sealed class TemplateStringExpression : Expression {
         private readonly string[] _strings;
         private readonly TemplateInterpolation[] _interpolations;
+        private readonly int[] _stringStarts;
 
         public TemplateStringExpression(
             string[] strings,
-            TemplateInterpolation[] interpolations) {
+            TemplateInterpolation[] interpolations,
+            int[]? stringStarts = null) {
             _strings = strings ?? throw new ArgumentNullException(nameof(strings));
             _interpolations = interpolations
                 ?? throw new ArgumentNullException(nameof(interpolations));
@@ -27,10 +29,13 @@ namespace IronPython.Compiler.Ast {
                 throw new ArgumentException(
                     "Template strings must contain one more item than interpolations.");
             }
+            _stringStarts = stringStarts
+                ?? new int[_strings.Length];
         }
 
         internal string[] Strings => _strings;
         internal TemplateInterpolation[] Interpolations => _interpolations;
+        internal int[] StringStarts => _stringStarts;
 
         public override MSAst.Expression Reduce() {
             MSAst.Expression strings = Ast.NewArrayInit(
@@ -67,16 +72,28 @@ namespace IronPython.Compiler.Ast {
             Expression value,
             string expression,
             string? conversion,
-            Expression? formatSpec) {
+            Expression? formatSpec,
+            int startIndex = -1,
+            int endIndex = -1,
+            int formatStartIndex = -1,
+            int formatEndIndex = -1) {
             Value = value ?? throw new ArgumentNullException(nameof(value));
             Expression = expression ?? throw new ArgumentNullException(nameof(expression));
             Conversion = conversion;
             FormatSpec = formatSpec;
+            StartIndex = startIndex;
+            EndIndex = endIndex;
+            FormatStartIndex = formatStartIndex;
+            FormatEndIndex = formatEndIndex;
         }
 
         public Expression Value { get; }
         public string Expression { get; }
         public string? Conversion { get; }
         public Expression? FormatSpec { get; }
+        public int StartIndex { get; }
+        public int EndIndex { get; }
+        public int FormatStartIndex { get; }
+        public int FormatEndIndex { get; }
     }
 }

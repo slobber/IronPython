@@ -408,7 +408,15 @@ namespace IronPython.Runtime {
             }
         }
 
-        private static bool TryParseFString(Parser parser, ReadOnlySpan<char> data, bool isRaw, int depth, out int consumed, [NotNullWhen(true)] out JoinedStringExpression? joinedStringExpression, [NotNullWhen(false)] out string? error) {
+        private static bool TryParseFString(
+            Parser parser,
+            ReadOnlySpan<char> data,
+            bool isRaw,
+            int depth,
+            int baseOffset,
+            out int consumed,
+            [NotNullWhen(true)] out JoinedStringExpression? joinedStringExpression,
+            [NotNullWhen(false)] out string? error) {
             string str;
 
             var expressions = new List<Expression>();
@@ -440,6 +448,7 @@ namespace IronPython.Runtime {
                         buf.Clear();
                     }
 
+                    int valueOffset = baseOffset + i;
                     if (!TryReadFStringValue(
                         parser,
                         data.Slice(i),
@@ -448,6 +457,7 @@ namespace IronPython.Runtime {
                         out string? debugText,
                         out error)) return false;
                     i += consumed;
+                    int valueEndOffset = baseOffset + i;
                     ch = data[i++];
 
                     char conversion = default;
@@ -458,8 +468,20 @@ namespace IronPython.Runtime {
                     }
 
                     JoinedStringExpression? formatSpecExpression = default;
+                    int formatOffset = -1;
+                    int formatEndOffset = -1;
                     if (ch == ':') {
-                        if (!TryParseFString(parser, data.Slice(i), isRaw, depth: depth + 1, out consumed, out formatSpecExpression, out error)) return false;
+                        formatOffset = baseOffset + i;
+                        if (!TryParseFString(
+                            parser,
+                            data.Slice(i),
+                            isRaw,
+                            depth: depth + 1,
+                            baseOffset: formatOffset,
+                            out consumed,
+                            out formatSpecExpression,
+                            out error)) return false;
+                        formatEndOffset = formatOffset + consumed - 1;
                         i += consumed - 1;
                         ch = data[i++];
                     }
@@ -473,14 +495,20 @@ namespace IronPython.Runtime {
                         ConstantExpression debug = new(debugText);
                         parser.AttachExpression(debug);
                         expressions.Add(debug);
-                        if (conversion == default) {
+                        if (conversion == default
+                            && formatSpecExpression is null) {
                             conversion = 'r';
                         }
                     }
                     FormattedValueExpression formattedValue = new(
                         expression,
                         conversion == default ? null : conversion,
-                        formatSpecExpression);
+                        formatSpecExpression,
+                        valueOffset,
+                        valueEndOffset,
+                        formatOffset,
+                        formatEndOffset,
+                        debugText);
                     parser.AttachExpression(formattedValue);
                     expressions.Add(formattedValue);
                     continue;
@@ -530,7 +558,15 @@ namespace IronPython.Runtime {
         }
 
         internal static JoinedStringExpression DoParseFString(this Parser parser, ReadOnlySpan<char> data, bool isRaw) {
-            if (TryParseFString(parser, data, isRaw, depth: 0, out int consumed, out JoinedStringExpression? joinedStringExpression, out string? error)) {
+            if (TryParseFString(
+                parser,
+                data,
+                isRaw,
+                depth: 0,
+                baseOffset: 0,
+                out int consumed,
+                out JoinedStringExpression? joinedStringExpression,
+                out string? error)) {
                 Debug.Assert(consumed == data.Length);
                 return joinedStringExpression;
             } else {

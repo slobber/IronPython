@@ -31,6 +31,10 @@ namespace IronPython.Compiler.Ast {
 
         public Expression Value { get; }
 
+        internal int NameStartIndex { get; set; } = -1;
+
+        internal int NameEndIndex { get; set; } = -1;
+
         internal PythonVariable? PythonVariable { get; set; }
 
         public override MSAst.Expression Reduce() {

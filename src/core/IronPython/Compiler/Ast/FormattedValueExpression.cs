@@ -9,12 +9,25 @@ using System.Diagnostics;
 
 namespace IronPython.Compiler.Ast {
     public class FormattedValueExpression : Expression {
-        public FormattedValueExpression(Expression value, char? conversion, JoinedStringExpression? formatSpec) {
+        public FormattedValueExpression(
+            Expression value,
+            char? conversion,
+            JoinedStringExpression? formatSpec,
+            int valueOffset = -1,
+            int valueEndOffset = -1,
+            int formatOffset = -1,
+            int formatEndOffset = -1,
+            string? debugText = null) {
             if (value is null) throw new ArgumentNullException(nameof(value));
 
             Value = value;
             Conversion = conversion;
             FormatSpec = formatSpec;
+            ValueOffset = valueOffset;
+            ValueEndOffset = valueEndOffset;
+            FormatOffset = formatOffset;
+            FormatEndOffset = formatEndOffset;
+            DebugText = debugText;
         }
 
         public Expression Value { get; }
@@ -22,6 +35,16 @@ namespace IronPython.Compiler.Ast {
         public char? Conversion { get; }
 
         public JoinedStringExpression? FormatSpec { get; }
+
+        public int ValueOffset { get; }
+
+        public int ValueEndOffset { get; }
+
+        public int FormatOffset { get; }
+
+        public int FormatEndOffset { get; }
+
+        public string? DebugText { get; }
 
         public override System.Linq.Expressions.Expression Reduce() {
             System.Linq.Expressions.Expression expr = Convert(Value, typeof(object));

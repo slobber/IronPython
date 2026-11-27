@@ -33,6 +33,8 @@ namespace IronPython.Compiler.Ast {
 
         public Statement Body { get; }
 
+        internal bool IsParenthesizedItemGroup { get; set; }
+
         /// <summary>
         /// Build the desugared tree. Called during Walk when Parent and IndexSpan are available.
         /// </summary>

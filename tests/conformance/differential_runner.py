@@ -15,7 +15,10 @@ import sys
 with open(sys.argv[1], encoding="utf-8") as source_file:
     source = source_file.read()
 tree = ast.parse(source, filename=sys.argv[1])
-print(json.dumps(ast.dump(tree, include_attributes=True), sort_keys=True))
+print(json.dumps(
+    ast.dump(tree, include_attributes=True, show_empty=True),
+    sort_keys=True,
+))
 """
 
 

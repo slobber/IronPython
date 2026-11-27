@@ -8,5 +8,40 @@
     "name": "ast_assignment",
     "category": "language",
     "source": "answer = 40 + 2\n"
+  },
+  {
+    "name": "ast_type_alias_and_params",
+    "category": "language",
+    "source": "type Pair[T: int = bool] = tuple[T, T]\n\nclass Box[T]:\n    pass\n\ndef identity[T](value: T) -> T:\n    return value\n"
+  },
+  {
+    "name": "ast_structural_match",
+    "category": "language",
+    "source": "value = [1, 2, 3]\nmatch value:\n    case [head, *tail] if head:\n        matched = tail\n    case _:\n        matched = None\n"
+  },
+  {
+    "name": "ast_template_string",
+    "category": "language",
+    "source": "name = 'world'\ntemplate = t'Hello {name!r:>10}'\n"
+  },
+  {
+    "name": "ast_fstring_debug",
+    "category": "language",
+    "source": "value = 3.14159\nmessage = f'{value = :.2f}'\n"
+  },
+  {
+    "name": "ast_except_star",
+    "category": "language",
+    "source": "try:\n    pass\nexcept* ValueError as error:\n    pass\n"
+  },
+  {
+    "name": "ast_parenthesized_with",
+    "category": "language",
+    "source": "class Manager:\n    def __enter__(self):\n        return self\n    def __exit__(self, *args):\n        return False\n\nwith (\n    Manager() as first,\n    Manager() as second,\n):\n    pass\n"
+  },
+  {
+    "name": "ast_starred_syntax",
+    "category": "language",
+    "source": "class Capture:\n    def __getitem__(self, item):\n        return item\n\nitems = [*[1], *[2]]\nsubscript = Capture()[*items]\nfor item in *[1], *[2]:\n    pass\n"
   }
 ]

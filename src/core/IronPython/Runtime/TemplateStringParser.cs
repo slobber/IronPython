@@ -25,6 +25,7 @@ namespace IronPython.Runtime {
                 data,
                 isRaw,
                 depth: 0,
+                baseOffset: 0,
                 out int consumed,
                 out TemplateStringExpression? template,
                 out string? error)) {
@@ -39,12 +40,14 @@ namespace IronPython.Runtime {
             System.ReadOnlySpan<char> data,
             bool isRaw,
             int depth,
+            int baseOffset,
             out int consumed,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(true)]
             out TemplateStringExpression? template,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(false)]
             out string? error) {
             List<string> strings = new() { string.Empty };
+            List<int> stringStarts = new() { 0 };
             List<TemplateInterpolation> interpolations = new();
             StringBuilder buffer = new(data.Length);
 
@@ -69,6 +72,7 @@ namespace IronPython.Runtime {
                     strings[^1] += buffer.ToString();
                     buffer.Clear();
 
+                    int interpolationStart = baseOffset + i - 1;
                     if (!TryReadFStringValue(
                         parser,
                         data.Slice(i),
@@ -98,17 +102,22 @@ namespace IronPython.Runtime {
                     }
 
                     JoinedStringExpression? formatSpec = null;
+                    int formatOffset = -1;
+                    int formatEndOffset = -1;
                     if (ch == ':') {
+                        formatOffset = baseOffset + i;
                         if (!TryParseFString(
                             parser,
                             data.Slice(i),
                             isRaw,
-                            depth + 1,
+                            depth: depth + 1,
+                            baseOffset: baseOffset + i,
                             out int formatConsumed,
                             out formatSpec,
                             out error)) {
                             return false;
                         }
+                        formatEndOffset = formatOffset + formatConsumed - 1;
                         i += formatConsumed - 1;
                         ch = data[i++];
                     }
@@ -126,8 +135,13 @@ namespace IronPython.Runtime {
                             expression,
                             expressionSource,
                             conversion == default ? null : conversion.ToString(),
-                            formatSpec));
+                            formatSpec,
+                            interpolationStart,
+                            baseOffset + i,
+                            formatOffset,
+                            formatEndOffset));
                     strings.Add(string.Empty);
+                    stringStarts.Add(baseOffset + i);
                     continue;
                 }
 
@@ -172,7 +186,8 @@ namespace IronPython.Runtime {
             consumed = i;
             template = new TemplateStringExpression(
                 strings.ToArray(),
-                interpolations.ToArray());
+                interpolations.ToArray(),
+                stringStarts.ToArray());
             return true;
         }
 

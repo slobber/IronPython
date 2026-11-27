@@ -113,6 +113,17 @@ Last full `net10.0` IronPython regression pass on 2026-11-28:
 - `CPython.test_tokenize.CTokenizeTest` passes 17/17 on `net10.0` and
   `net11.0`; the public tokenizer roundtrip and strict-mode regressions pass on
   both frameworks.
+- The handwritten parser now covers PEP 695 declarations and defaults,
+  parenthesized context managers and import lists, modern f/t-string fields,
+  bracketless `except`/`except*`, and version-gated diagnostics.
+- Public `ast.parse` supports `exec`, `eval`, `single`, `interactive`, and
+  `func_type`; parenthesized `with` trees are flattened to CPython shape, and
+  f/t-string interpolation nodes carry source-derived spans.
+- The AST differential corpus passes 9/9 against the local CPython oracle,
+  including type aliases, match, f/t-strings, except-star, parenthesized
+  managers, and starred syntax.
+- Production parser sources contain no PEG, ASDL, generated-parser, selector,
+  or fallback references.
 
 ## Superseded
 

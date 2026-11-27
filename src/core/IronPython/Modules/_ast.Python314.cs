@@ -22,6 +22,33 @@ using CompilerTemplateStringExpression = IronPython.Compiler.Ast.TemplateStringE
 namespace IronPython.Modules {
     public static partial class _ast {
         [PythonType]
+        public class FunctionType : expr {
+            public FunctionType() {
+                _fields = PythonTuple.MakeTuple(
+                    nameof(argtypes),
+                    nameof(returns));
+                argtypes = new PythonList();
+                returns = null!;
+            }
+
+            public FunctionType(
+                [NotNone] PythonList argtypes,
+                [NotNone] expr returns)
+                : this() {
+                this.argtypes = argtypes;
+                this.returns = returns;
+            }
+
+            public PythonList argtypes { get; set; }
+
+            public expr returns { get; set; }
+
+            internal override CompilerExpression Revert()
+                => throw PythonOps.ValueError(
+                    "FunctionType AST nodes cannot be compiled");
+        }
+
+        [PythonType]
         public class TryStar : Try {
             public TryStar() {
             }
@@ -56,48 +83,45 @@ namespace IronPython.Modules {
 
             internal TemplateStr(CompilerTemplateStringExpression expression) : this() {
                 for (int index = 0; index < expression.Strings.Length; index++) {
-                    Constant text = new(expression.Strings[index]);
-                    text.SetSourceLocation(expression);
-                    values.Add(text);
+                    if (expression.Strings[index].Length > 0) {
+                        Constant text = new(expression.Strings[index]);
+                        values.Add(text);
+                    }
                     if (index < expression.Interpolations.Length) {
                         Interpolation interpolation = new(expression.Interpolations[index]);
-                        interpolation.SetSourceLocation(expression);
                         values.Add(interpolation);
                     }
                 }
+                ApplyTemplateStringLocations(expression, this);
             }
 
             public PythonList values { get; set; }
 
             internal override CompilerExpression Revert() {
-                if (values.Count == 0 || values.Count % 2 == 0) {
-                    throw PythonOps.ValueError(
-                        "TemplateStr.values must contain text and interpolation nodes");
-                }
-
-                int interpolationCount = (values.Count - 1) / 2;
-                string[] strings = new string[interpolationCount + 1];
-                CompilerTemplateInterpolation[] interpolations =
-                    new CompilerTemplateInterpolation[interpolationCount];
-                for (int index = 0; index < strings.Length; index++) {
-                    if (values[index * 2] is not Constant text
-                        || text.value is not string value) {
+                var strings = new System.Collections.Generic.List<string> {
+                    string.Empty
+                };
+                var interpolations =
+                    new System.Collections.Generic.List<
+                        CompilerTemplateInterpolation>();
+                for (int index = 0; index < values.Count; index++) {
+                    if (values[index] is Constant text
+                        && text.value is string value) {
+                        strings[^1] += value;
+                    } else if (values[index] is Interpolation interpolation) {
+                        interpolations.Add(
+                            interpolation.RevertInterpolation());
+                        strings.Add(string.Empty);
+                    } else {
                         throw PythonOps.TypeError(
-                            "TemplateStr.values[{0}] must be a string Constant",
-                            index * 2);
-                    }
-                    strings[index] = value;
-                    if (index < interpolationCount) {
-                        if (values[index * 2 + 1] is not Interpolation interpolation) {
-                            throw PythonOps.TypeError(
-                                "TemplateStr.values[{0}] must be an Interpolation",
-                                index * 2 + 1);
-                        }
-                        interpolations[index] = interpolation.RevertInterpolation();
+                            "TemplateStr.values[{0}] must be a string Constant or Interpolation",
+                            index);
                     }
                 }
 
-                return new CompilerTemplateStringExpression(strings, interpolations);
+                return new CompilerTemplateStringExpression(
+                    strings.ToArray(),
+                    interpolations.ToArray());
             }
         }
 

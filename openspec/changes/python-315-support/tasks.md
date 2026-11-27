@@ -123,45 +123,45 @@
 - [x] 7.1 Port arbitrary decorator expressions from `_parseDecorator`.
 - [x] 7.2 Port starred subscripts, annotations, and `for` iterables.
 - [x] 7.3 Port structural pattern matching from `_parseMatchStatement`.
-- [ ] 7.4 Port PEP 695 type aliases and type parameters.
-- [ ] 7.5 Port parenthesized context managers and starred multi-imports.
-- [ ] 7.6 Port modern f-string replacement-field parsing.
-- [ ] 7.7 Port 3.14/3.15 t-string parsing.
-- [ ] 7.8 Port bracketless `except`/`except*` forms.
-- [ ] 7.9 Add positive and negative cases from CPython 3.15.2 for each slice.
+- [x] 7.4 Port PEP 695 type aliases and type parameters.
+- [x] 7.5 Port parenthesized context managers and starred multi-imports.
+- [x] 7.6 Port modern f-string replacement-field parsing.
+- [x] 7.7 Port 3.14/3.15 t-string parsing.
+- [x] 7.8 Port bracketless `except`/`except*` forms.
+- [x] 7.9 Add positive and negative cases from CPython 3.15.2 for each slice.
 
 ## 8. Compiler AST and runtime lowering
 
 - [x] 8.1 Extend compiler AST nodes for match statements and patterns.
 - [x] 8.2 Add lowering for exhaustive matching and capture semantics.
-- [ ] 8.3 Add type-alias and type-parameter metadata to function/class nodes.
-- [ ] 8.4 Add annotation-scope and deferred-annotation lowering.
-- [ ] 8.5 Add `except*` and exception-group lowering.
-- [ ] 8.6 Add t-string runtime objects and lowering.
+- [x] 8.3 Add type-alias and type-parameter metadata to function/class nodes.
+- [x] 8.4 Add annotation-scope and deferred-annotation lowering.
+- [x] 8.5 Add `except*` and exception-group lowering.
+- [x] 8.6 Add t-string runtime objects and lowering.
 - [x] 8.7 Preserve source positions for every new AST node.
 
 ## 9. Public `_ast` compatibility
 
-- [ ] 9.1 Extend the existing `_ast` node model for 3.15 syntax without ASDL.
-- [ ] 9.2 Implement `ast.parse` conversion for all new statement kinds.
-- [ ] 9.3 Preserve fields, contexts, and four source-position fields.
-- [ ] 9.4 Implement AST constructor validation and mutation behavior.
-- [ ] 9.5 Implement public-AST to compiler-AST round-tripping.
-- [ ] 9.6 Add CPython 3.15.2 AST differential coverage.
+- [x] 9.1 Extend the existing `_ast` node model for 3.15 syntax without ASDL.
+- [x] 9.2 Implement `ast.parse` conversion for all new statement kinds.
+- [x] 9.3 Preserve fields, contexts, and four source-position fields.
+- [x] 9.4 Implement AST constructor validation and mutation behavior.
+- [x] 9.5 Implement public-AST to compiler-AST round-tripping.
+- [x] 9.6 Add CPython 3.15.2 AST differential coverage.
 
 ## 10. Parser facade conformance
 
-- [ ] 10.1 Preserve `Parser.CreateParser`, `ParseFile`,
+- [x] 10.1 Preserve `Parser.CreateParser`, `ParseFile`,
   `ParseInteractiveCode`, `ParserSink`, and incomplete-input behavior.
-- [ ] 10.2 Implement `exec`, `eval`, `single`, `interactive`, and `func_type`.
-- [ ] 10.3 Align syntax-error ranges and `feature_version` handling.
-- [ ] 10.4 Reject invalid grammar forms with CPython-compatible diagnostics.
+- [x] 10.2 Implement `exec`, `eval`, `single`, `interactive`, and `func_type`.
+- [x] 10.3 Align syntax-error ranges and `feature_version` handling.
+- [x] 10.4 Reject invalid grammar forms with CPython-compatible diagnostics.
 
 ## 11. Artifact cleanup
 
-- [ ] 11.1 Keep production source free of PEG and ASDL dependencies.
-- [ ] 11.2 Remove any migration-only parser selector or fallback.
-- [ ] 11.3 Remove obsolete generated-parser and generator tests.
+- [x] 11.1 Keep production source free of PEG and ASDL dependencies.
+- [x] 11.2 Remove any migration-only parser selector or fallback.
+- [x] 11.3 Remove obsolete generated-parser and generator tests.
 
 ## 12. P0: annotations and typing
 

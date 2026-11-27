@@ -25,7 +25,9 @@ namespace IronPython.Compiler {
             int start = _lookahead.Span.Start;
             NextToken();
 
+            int nameStart = _lookahead.Span.Start;
             string name = ReadName();
+            int nameEnd = GetEnd();
             IReadOnlyList<TypeParameterExpression> typeParameters =
                 PeekToken(TokenKind.LeftBracket)
                     ? ParseTypeParameterList()
@@ -38,6 +40,8 @@ namespace IronPython.Compiler {
                 name ?? string.Empty,
                 typeParameters,
                 value);
+            result.NameStartIndex = nameStart;
+            result.NameEndIndex = nameEnd;
             result.SetLoc(_globalParent, start, GetEnd());
             return result;
         }
@@ -74,7 +78,7 @@ namespace IronPython.Compiler {
 
         // type_param: ["*" | "**"] NAME [":" bound] ["=" default]
         private TypeParameterExpression ParseTypeParameter() {
-            int start = GetStart();
+            int start = _lookahead.Span.Start;
             string kind = "TypeVar";
             if (MaybeEat(TokenKind.Multiply)) {
                 kind = "TypeVarTuple";

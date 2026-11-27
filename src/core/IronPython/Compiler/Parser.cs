@@ -921,19 +921,19 @@ namespace IronPython.Compiler {
             string[] asNames;
             bool fromFuture = false;
 
-            if (MaybeEat(TokenKind.Multiply)) {
+            if (ateParen && PeekToken(TokenKind.Multiply)) {
+                Eat(TokenKind.Multiply);
+                ReportSyntaxError("invalid syntax");
+                names = (string[])FromImportStatement.Star;
+                asNames = null;
+            } else if (MaybeEat(TokenKind.Multiply)) {
                 names = (string[])FromImportStatement.Star;
                 asNames = null;
             } else {
                 List<string> l = new List<string>();
                 List<string> las = new List<string>();
 
-                if (MaybeEat(TokenKind.LeftParenthesis)) {
-                    ParseAsNameList(l, las);
-                    Eat(TokenKind.RightParenthesis);
-                } else {
-                    ParseAsNameList(l, las);
-                }
+                ParseAsNameList(l, las);
                 names = l.ToArray();
                 asNames = las.ToArray();
             }
@@ -1513,9 +1513,10 @@ namespace IronPython.Compiler {
         //with_stmt: 'with' with_item (',' with_item)* ':' suite
         //with_item: test ['as' expr]
         private WithStatement ParseWithStmt() {
+            var withStart = _lookahead.Span.Start;
             Eat(TokenKind.KeywordWith);
 
-            List<WithItem> items = ParseWithItems();
+            List<WithItem> items = ParseWithItems(out bool parenthesized);
             WithItem withItem = items[0];
 
             var header = GetEnd();
@@ -1523,20 +1524,22 @@ namespace IronPython.Compiler {
             for (int i = items.Count - 1; i >= 1; i--) {
                 var curItem = items[i];
                 var innerWith = new WithStatement(curItem.ContextManager, curItem.Variable, body);
+                innerWith.IsParenthesizedItemGroup = parenthesized;
                 innerWith.HeaderIndex = header;
-                innerWith.SetLoc(_globalParent, withItem.Start, GetEnd());
+                innerWith.SetLoc(_globalParent, withStart, GetEnd());
                 body = innerWith;
                 header = GetEnd();
             }
 
             WithStatement ret = new WithStatement(withItem.ContextManager, withItem.Variable, body);
+            ret.IsParenthesizedItemGroup = parenthesized;
             ret.HeaderIndex = header;
-            ret.SetLoc(_globalParent, withItem.Start, GetEnd());
+            ret.SetLoc(_globalParent, withStart, GetEnd());
             return ret;
         }
 
-        private List<WithItem> ParseWithItems() {
-            bool parenthesized = MaybeEat(TokenKind.LeftParenthesis);
+        private List<WithItem> ParseWithItems(out bool parenthesized) {
+            parenthesized = MaybeEat(TokenKind.LeftParenthesis);
             while (MaybeEat(TokenKind.NLToken)) {
             }
 
@@ -1610,9 +1613,10 @@ namespace IronPython.Compiler {
                 ReportSyntaxError("'async with' outside async function");
             }
 
+            int withStart = _lookahead.Span.Start;
             Eat(TokenKind.KeywordWith);
 
-            List<WithItem> items = ParseWithItems();
+            List<WithItem> items = ParseWithItems(out bool parenthesized);
             WithItem withItem = items[0];
 
             var header = GetEnd();
@@ -1620,15 +1624,17 @@ namespace IronPython.Compiler {
             for (int i = items.Count - 1; i >= 1; i--) {
                 var curItem = items[i];
                 var innerWith = new AsyncWithStatement(curItem.ContextManager, curItem.Variable, body);
+                innerWith.IsParenthesizedItemGroup = parenthesized;
                 innerWith.HeaderIndex = header;
-                innerWith.SetLoc(_globalParent, withItem.Start, GetEnd());
+                innerWith.SetLoc(_globalParent, withStart, GetEnd());
                 body = innerWith;
                 header = GetEnd();
             }
 
             AsyncWithStatement ret = new AsyncWithStatement(withItem.ContextManager, withItem.Variable, body);
+            ret.IsParenthesizedItemGroup = parenthesized;
             ret.HeaderIndex = header;
-            ret.SetLoc(_globalParent, withItem.Start, GetEnd());
+            ret.SetLoc(_globalParent, withStart, GetEnd());
             return ret;
         }
 
@@ -1879,6 +1885,7 @@ namespace IronPython.Compiler {
 
         // except_clause: 'except' [expression ['as' identifier]]
         private TryStatementHandler ParseTryStmtHandler() {
+            var start = _lookahead.Span.Start;
             Eat(TokenKind.KeywordExcept);
             bool isStar = MaybeEat(TokenKind.Multiply);
             if (isStar) {
@@ -1887,7 +1894,6 @@ namespace IronPython.Compiler {
                     "exception groups");
             }
 
-            var start = GetStart();
             Expression test = null, target = null;
             if (PeekToken().Kind != TokenKind.Colon) {
                 test = ParseTest();
@@ -2456,7 +2462,16 @@ namespace IronPython.Compiler {
                 && ret is not TupleExpression) {
                 ret = new TupleExpression(true, l.ToArray());
             }
-            ret.SetLoc(_globalParent, start0, GetEnd());
+            int expressionStart = l.Count > 0
+                ? l[0].StartIndex
+                : start0;
+            int expressionEnd = l.Count > 0
+                ? l[^1].EndIndex
+                : GetEnd();
+            ret.SetLoc(
+                _globalParent,
+                expressionStart,
+                expressionEnd);
             return ret;
         }
 

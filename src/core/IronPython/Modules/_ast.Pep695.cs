@@ -438,6 +438,9 @@ namespace IronPython.Modules {
                     Store.Instance,
                     statement.Start.Line,
                     statement.Start.Column - 1);
+                name.SetSourceSpan(
+                    statement.NameStartIndex,
+                    statement.NameEndIndex);
                 foreach (TypeParameterExpression typeParameter
                     in statement.TypeParameters) {
                     type_params.Add(ConvertTypeParameter(typeParameter));

@@ -499,6 +499,31 @@ namespace IronPython.Modules {
                 _end_col_offset = endLocation.Column - 1;
             }
 
+            internal void ShiftSourceLocation(
+                int lineDelta,
+                int firstLineColumnDelta) {
+                if (_lineno is int startLine) {
+                    _lineno = startLine + lineDelta;
+                    if (startLine == 1
+                        && _col_offset is int startColumn) {
+                        _col_offset = startColumn + firstLineColumnDelta;
+                    }
+                }
+                if (_end_lineno is int endLine) {
+                    _end_lineno = endLine + lineDelta;
+                    if (endLine == 1
+                        && _end_col_offset is int endColumn) {
+                        _end_col_offset =
+                            endColumn + firstLineColumnDelta;
+                    }
+                }
+            }
+
+            internal void SetEndLocation(int line, int column) {
+                _end_lineno = line;
+                _end_col_offset = column;
+            }
+
             internal void CopyLocationFrom(AST source) {
                 _lineno = source._lineno;
                 _col_offset = source._col_offset;
@@ -635,7 +660,62 @@ namespace IronPython.Modules {
                     _ => throw new ArgumentTypeException("Unexpected statement type: " + stmt.GetType()),
                 };
                 ast.GetSourceLocation(stmt);
+                int bodyEnd = GetBodyEnd(stmt);
+                if (bodyEnd >= stmt.StartIndex) {
+                    ast.SetSourceSpan(stmt.StartIndex, bodyEnd);
+                }
+                if (ast is With with) {
+                    MatchContainerEnd(ast, with.body);
+                } else if (ast is AsyncWith asyncWith) {
+                    MatchContainerEnd(ast, asyncWith.body);
+                }
                 return ast;
+            }
+
+            private static void MatchContainerEnd(
+                stmt container,
+                PythonList body) {
+                if (body.Count == 0
+                    || body[body.Count - 1] is not AST last
+                    || last.end_lineno is not int line
+                    || last.end_col_offset is not int column) {
+                    return;
+                }
+                container.SetEndLocation(line, column);
+            }
+
+            private static int GetBodyEnd(Statement statement) {
+                if (statement is WithStatement with
+                    && with.IsParenthesizedItemGroup) {
+                    return GetBodyEnd(with.Body);
+                }
+                if (statement is AsyncWithStatement asyncWith
+                    && asyncWith.IsParenthesizedItemGroup) {
+                    return GetBodyEnd(asyncWith.Body);
+                }
+
+                Statement body = statement switch {
+                    FunctionDefinition function => function.Body,
+                    ClassDefinition cls => cls.Body,
+                    WithStatement currentWith => currentWith.Body,
+                    AsyncWithStatement currentAsyncWith => currentAsyncWith.Body,
+                    ForStatement loop => loop.Body,
+                    AsyncForStatement loop => loop.Body,
+                    WhileStatement loop => loop.Body,
+                    _ => null,
+                };
+                return GetSuiteEnd(body);
+            }
+
+            private static int GetSuiteEnd(Statement statement) {
+                if (statement is null) {
+                    return -1;
+                }
+                if (statement is SuiteStatement suite
+                    && suite.Statements.Count > 0) {
+                    return GetSuiteEnd(suite.Statements[^1]);
+                }
+                return statement.EndIndex;
             }
 
             internal static PythonList ConvertAliases(IList<DottedName> names, IList<string> asnames) {
@@ -2694,6 +2774,7 @@ namespace IronPython.Modules {
                 values = new PythonList(expr.Values.Count);
                 foreach (var val in expr.Values)
                     values.Add(Convert(val));
+                ApplyJoinedStringLocations(expr, this);
             }
 
             internal override AstExpression Revert() {
@@ -3638,9 +3719,22 @@ namespace IronPython.Modules {
 
             internal With(WithStatement with)
                 : this() {
-                items = new PythonList(1);
-                items.AddNoLock(new withitem(Convert(with.ContextManager), with.Variable == null ? null : Convert(with.Variable, Store.Instance)));
-                body = ConvertStatements(with.Body);
+                items = new PythonList();
+                WithStatement current = with;
+                while (true) {
+                    items.AddNoLock(new withitem(
+                        Convert(current.ContextManager),
+                        current.Variable == null
+                            ? null
+                            : Convert(current.Variable, Store.Instance)));
+                    if (current.IsParenthesizedItemGroup
+                        && current.Body is WithStatement nested) {
+                        current = nested;
+                        continue;
+                    }
+                    body = ConvertStatements(current.Body);
+                    break;
+                }
             }
 
             internal override Statement Revert() {
@@ -3816,9 +3910,22 @@ namespace IronPython.Modules {
 
             internal AsyncWith(AsyncWithStatement with)
                 : this() {
-                items = new PythonList(1);
-                items.AddNoLock(new withitem(Convert(with.ContextManager), with.Variable == null ? null : Convert(with.Variable, Store.Instance)));
-                body = ConvertStatements(with.Body);
+                items = new PythonList();
+                AsyncWithStatement current = with;
+                while (true) {
+                    items.AddNoLock(new withitem(
+                        Convert(current.ContextManager),
+                        current.Variable == null
+                            ? null
+                            : Convert(current.Variable, Store.Instance)));
+                    if (current.IsParenthesizedItemGroup
+                        && current.Body is AsyncWithStatement nested) {
+                        current = nested;
+                        continue;
+                    }
+                    body = ConvertStatements(current.Body);
+                    break;
+                }
             }
 
             internal override Statement Revert() {

@@ -200,5 +200,108 @@ namespace IronPython.Tests {
 
             Assert.That(scope.GetVariable<bool>("try_star_ok"), Is.True);
         }
+
+        [Test]
+        public void SupportsPublicAstParserModesAndFeatureVersions() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import ast\n" +
+                "module = ast.parse('1 + 1', mode='exec')\n" +
+                "expression = ast.parse('1 + 1', mode='eval')\n" +
+                "single = ast.parse('answer = 42', mode='single')\n" +
+                "interactive = ast.parse('1 + 1', mode='interactive')\n" +
+                "function_type = ast.parse(\n" +
+                "    '(int, str) -> bool', mode='func_type')\n" +
+                "version_error = False\n" +
+                "try:\n" +
+                "    ast.parse('def f(value, /): pass',\n" +
+                "              feature_version=(3, 7))\n" +
+                "except SyntaxError:\n" +
+                "    version_error = True\n" +
+                "parser_modes_ok = (\n" +
+                "    isinstance(module, ast.Module)\n" +
+                "    and isinstance(expression, ast.Expression)\n" +
+                "    and isinstance(single, ast.Interactive)\n" +
+                "    and isinstance(interactive, ast.Interactive)\n" +
+                "    and isinstance(function_type, ast.FunctionType)\n" +
+                "    and len(function_type.argtypes) == 2\n" +
+                "    and version_error\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("parser_modes_ok"),
+                Is.True);
+        }
+
+        [Test]
+        public void ParsesParenthesizedManagersAndImportForms() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import ast\n" +
+                "from sys import (path, argv,)\n" +
+                "class Manager:\n" +
+                "    def __enter__(self):\n" +
+                "        return self\n" +
+                "    def __exit__(self, *args):\n" +
+                "        return False\n" +
+                "with (\n" +
+                "    Manager() as first,\n" +
+                "    Manager() as second,\n" +
+                "):\n" +
+                "    manager_ok = first is not second\n" +
+                "tree = ast.parse('with (a(), b()):\\n    pass\\n')\n" +
+                "with_node = tree.body[0]\n" +
+                "import_tree = ast.parse(\n" +
+                "    'from sys import (path, argv,)\\n')\n" +
+                "import_names = [alias.name for alias in import_tree.body[0].names]\n" +
+                "forms_ok = (\n" +
+                "    manager_ok\n" +
+                "    and isinstance(with_node, ast.With)\n" +
+                "    and len(with_node.items) == 2\n" +
+                "    and import_names == ['path', 'argv']\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("forms_ok"), Is.True);
+        }
+
+        [Test]
+        public void RejectsInvalidModernSyntax() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import ast\n" +
+                "sources = [\n" +
+                "    \"t'{value!z}'\",\n" +
+                "    '(1 + 2]',\n" +
+                "    'from sys import (*)',\n" +
+                "]\n" +
+                "rejected = 0\n" +
+                "for source in sources:\n" +
+                "    try:\n" +
+                "        ast.parse(source)\n" +
+                "    except SyntaxError:\n" +
+                "        rejected += 1\n" +
+                "bracketless = ast.parse(\n" +
+                "    'try:\\n'\n" +
+                "    '    pass\\n'\n" +
+                "    'except ValueError, TypeError:\\n'\n" +
+                "    '    pass\\n'\n" +
+                ")\n" +
+                "handler = bracketless.body[0].handlers[0]\n" +
+                "modern_errors_ok = (\n" +
+                "    rejected == len(sources)\n" +
+                "    and isinstance(handler.type, ast.Tuple)\n" +
+                "    and len(handler.type.elts) == 2\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("modern_errors_ok"),
+                Is.True);
+        }
     }
 }

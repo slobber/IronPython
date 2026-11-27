@@ -46,6 +46,8 @@ namespace IronPython.Compiler.Ast {
             get { return _body; }
         }
 
+        internal bool IsParenthesizedItemGroup { get; set; }
+
         /// <summary>
         /// WithStatement is translated to the DLR AST equivalent to
         /// the following Python code snippet (from with statement spec):
