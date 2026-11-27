@@ -1,0 +1,52 @@
+# Branch status
+
+## Starting point
+
+- Official IronPython `main`: `f42c5dd5d89242e5ae82e30b2866e6fc267606f6`
+- Pyright reference: `2981f9f1ce41be5c15667da1f7a3cfda4f245089`
+- CPython target: `v3.15.2` at `a4ed3466611d5941876ff91610601eb29543a5ff`
+- Branch: `codex/python-3.15.2-pyright-v2`
+
+## Reuse policy
+
+The implementation in `E:\GitHub\slobber\CyberStone.IronPython` is a
+reusable source for runtime, object-model, platform, packaging, and conformance
+work after the parser/AST migration. The standard library comes from
+`E:\GitHub\slobber\IronPython.StdLib` on its Python 3.15 line.
+
+Do not reuse:
+
+- PEG runtime, grammar inputs, generated parser code, or PEG tests;
+- ASDL-derived public AST generation;
+- parser changes that lower source-level constructs into hidden compiler nodes
+  without preserving source semantics.
+
+## Applied on this branch
+
+- [x] 2.1 Product and Python language versions are separate.
+- [x] 2.2 Python language baseline is `(3, 15, 2, "final", 0)`.
+- [x] 2.3 `sys.version_info` uses the language version.
+- [x] 2.4 `sys.implementation.version` uses the product version.
+- [x] 2.5 `LanguageVersion` reports Python 3.15.2.
+- [x] 2.6 Product baseline is `3.15.2-alpha1`.
+- [x] 9.1 The handwritten parser lineage remains the production parser.
+- [x] 9.2 Pyright-aligned modern syntax port has started; see the migration
+  document for the active method mapping.
+- [x] 15.15 Arbitrary decorator expressions.
+- [x] 15.21 Starred unpacking in `for` iterables.
+
+## Superseded
+
+- [x] Sections 6-8 PEG/ASDL generator and generated-token model are rejected.
+- [x] Sections 10-11 generated public AST and generated-parser cutover are
+  rejected.
+
+## Next
+
+1. Finish task 2 by moving supported TFMs and build/package targets to
+   `net10.0` and `net11.0`.
+2. Apply runtime and standard-library tasks that do not depend on parser-only
+   AST nodes.
+3. Port structural pattern matching and PEP 695 syntax/lowering from Pyright.
+4. Port final f-string/t-string tokenizer and parser behavior.
+5. Re-enable the CPython 3.15.2 conformance gates.

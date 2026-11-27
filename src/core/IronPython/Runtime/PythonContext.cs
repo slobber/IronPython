@@ -717,7 +717,7 @@ namespace IronPython.Runtime {
         public override Version LanguageVersion => GetPythonVersion();
 
         internal static Version GetPythonVersion()
-            => new AssemblyName(typeof(PythonContext).Assembly.FullName).Version;
+            => PythonLanguageVersion.AssemblyVersion;
 
         internal FloatFormat FloatFormat { get; set; }
 
@@ -1881,9 +1881,9 @@ namespace IronPython.Runtime {
         }
 
         private void SetVersionVariables(PythonDictionary dict) {
-            dict["implementation"] = new SimpleNamespace(new Dictionary<string, object>() { { "cache_tag", $"ironpython-{VersionInfo.Instance.major}{VersionInfo.Instance.minor}" }, { "name", "ironpython" }, { "version", VersionInfo.Instance }, { "hexversion", VersionInfo.Instance.GetHexVersion() } });
-            dict["version_info"] = VersionInfo.Instance;
-            dict["hexversion"] = VersionInfo.Instance.GetHexVersion();
+            dict["implementation"] = new SimpleNamespace(new Dictionary<string, object>() { { "cache_tag", $"ironpython-{VersionInfo.Language.major}{VersionInfo.Language.minor}" }, { "name", "ironpython" }, { "version", VersionInfo.Implementation }, { "hexversion", VersionInfo.Implementation.GetHexVersion() } });
+            dict["version_info"] = VersionInfo.Language;
+            dict["hexversion"] = VersionInfo.Language.GetHexVersion();
             dict["version"] = _initialVersionString ?? GetVersionString();
         }
 
@@ -1903,7 +1903,7 @@ namespace IronPython.Runtime {
             string configuration = Runtime.ClrModule.IsDebug ? " DEBUG" : string.Empty;
             string bitness = (IntPtr.Size * 8).ToString();
 
-            return $"{VersionInfo.Instance.GetVersionString()}{configuration} ({Runtime.ClrModule.FileVersion})\n" +
+            return $"{VersionInfo.Language.GetVersionString()}{configuration} (IronPython {CurrentVersion.ProductVersion}, {Runtime.ClrModule.FileVersion})\n" +
                 $"[{Runtime.ClrModule.TargetFramework} on {Runtime.ClrModule.FrameworkDescription} ({bitness}-bit)]";
         }
 
