@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 
@@ -501,6 +502,13 @@ namespace IronPython.Compiler {
         yield_stmt: yield_expr
         */
         private Statement ParseSmallStmt() {
+            if (_lookahead.Token is NameToken { Name: "lazy" }
+                && PeekLookahead(1).Token.Kind
+                    is TokenKind.KeywordImport or TokenKind.KeywordFrom) {
+                NextToken();
+                return ParseLazyImportStmt();
+            }
+
             switch (PeekToken().Kind) {
                 case TokenKind.KeywordPass:
                     return FinishSmallStmt(new EmptyStatement());
@@ -537,6 +545,27 @@ namespace IronPython.Compiler {
                 default:
                     return ParseExprStmt();
             }
+        }
+
+        private Statement ParseLazyImportStmt() {
+            Statement statement = PeekToken().Kind switch {
+                TokenKind.KeywordImport => ParseImportStmt(),
+                TokenKind.KeywordFrom => ParseFromImportStmt(),
+                _ => ErrorStmt()
+            };
+            return statement switch {
+                ImportStatement import => new ImportStatement(
+                    import.Names.Cast<ModuleName>().ToArray(),
+                    import.AsNames.ToArray(),
+                    isLazy: true),
+                FromImportStatement import => new FromImportStatement(
+                    (ModuleName)import.Root,
+                    import.Names.ToArray(),
+                    import.AsNames.ToArray(),
+                    import.IsFromFuture,
+                    isLazy: true),
+                _ => statement
+            };
         }
 
         // del_stmt: "del" exprlist
@@ -1772,6 +1801,13 @@ namespace IronPython.Compiler {
             Expression test = null, target = null;
             if (PeekToken().Kind != TokenKind.Colon) {
                 test = ParseTest();
+                if (MaybeEat(TokenKind.Comma)) {
+                    List<Expression> exceptions = new List<Expression> { test };
+                    do {
+                        exceptions.Add(ParseTest());
+                    } while (MaybeEat(TokenKind.Comma));
+                    test = MakeTupleOrExpr(exceptions, false);
+                }
                 if (MaybeEat(TokenKind.KeywordAs)) {
                     string name = ReadName();
                     target = new NameExpression(FixName(name));

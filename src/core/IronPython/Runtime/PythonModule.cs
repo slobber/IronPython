@@ -101,7 +101,9 @@ namespace IronPython.Runtime {
             }
 
             if (_dict.TryGetValue(name, out res)) {
-                return res;
+                return res is LazyImport lazyImport
+                    ? lazyImport.resolve(context)
+                    : res;
             }
 
             // fall back to object to provide all of our other attributes (e.g. __setattr__, etc...)
@@ -124,7 +126,9 @@ namespace IronPython.Runtime {
             }
 
             if (_dict.TryGetValue(name, out res)) {
-                return res;
+                return res is LazyImport lazyImport
+                    ? lazyImport.resolve(context)
+                    : res;
             } else if (DynamicHelpers.GetPythonType(this).TryGetNonCustomMember(context, this, name, out res)) {
                 return res;
             } else if (DynamicHelpers.GetPythonType(this).TryResolveSlot(context, "__getattr__", out slot) &&

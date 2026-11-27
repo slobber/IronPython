@@ -71,6 +71,13 @@ Do not reuse:
   capture/guard flow semantics.
 - [x] Python 3.15 import bootstrap compatibility for pyc magic, source hashes,
   audit hooks, path split-root, pycache prefix, and `compile(module=...)`.
+- [x] Explicit `lazy import`/`lazy from` syntax and runtime module proxies.
+- [x] PEP 585 generic aliases and PEP 604 union types used by the 3.15
+  standard library.
+- [x] Standard-library startup compatibility for `frozendict`, `sentinel`,
+  `_contextvars`, `_io.text_encoding`, extended `sys.flags`, and the `\z`
+  regular-expression anchor.
+- [x] PEP 701 same-quote nested expressions in f-string replacement fields.
 - [x] 14.1-14.5 Matrix-multiplication parsing, dispatch, reflected/in-place
   operators, `operator` functions, and unsupported-operand diagnostics are
   covered by the restored runtime test.
@@ -90,3 +97,7 @@ Do not reuse:
 3. Port PEP 695 syntax and type-parameter lowering from Pyright.
 4. Port final f-string/t-string tokenizer and parser behavior.
 5. Re-enable the CPython 3.15.2 conformance gates.
+
+The CPython `test_patma` file currently reaches the `_tokenize` import before
+test execution. Add the 3.15 `_tokenize` module as part of the
+tokenizer/conformance work rather than substituting a test-only runner.

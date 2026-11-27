@@ -1591,6 +1591,11 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
         public static PythonType BaseException => TypeCache.BaseException;
 
+        public static PythonType __lazy_import_type__ =>
+            DynamicHelpers.GetPythonTypeFromType(typeof(LazyImport));
+        public static PythonType frozendict => TypeCache.FrozenDict;
+        public static PythonType sentinel => TypeCache.Sentinel;
+
         // OSError aliases
         public static PythonType EnvironmentError => PythonExceptions.OSError;
         public static PythonType IOError => PythonExceptions.OSError;

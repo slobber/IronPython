@@ -537,22 +537,91 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             throw PythonOps.AttributeError("type object '{0}' has no attribute '{1}'", Name, name);
         }
 
-        public PythonType this[[NotNone] params Type[] args] {
+        public object this[[NotNone] params object[] args] {
             get {
                 if (UnderlyingSystemType == typeof(Array)) {
                     if (args.Length == 1) {
-                        return DynamicHelpers.GetPythonTypeFromType(args[0].MakeArrayType());
+                        Type elementType = args[0] is PythonType pythonType
+                            ? pythonType.UnderlyingSystemType
+                            : args[0] as Type
+                                ?? throw PythonOps.TypeError(
+                                    "array item type must be a type, got {0}",
+                                    PythonOps.GetPythonTypeName(args[0]));
+                        return DynamicHelpers.GetPythonTypeFromType(
+                            elementType.MakeArrayType());
                     }
                     throw PythonOps.TypeError("expected one argument to make array type, got {0}", args.Length);
                 }
 
-                if (!UnderlyingSystemType.IsGenericTypeDefinition) {
-                    throw new InvalidOperationException("MakeGenericType on non-generic type");
+                if (UnderlyingSystemType.IsGenericTypeDefinition) {
+                    Type[] typeArguments = args
+                        .Select(argument => argument is PythonType pythonType
+                            ? pythonType.UnderlyingSystemType
+                            : throw PythonOps.TypeError(
+                                "generic arguments must be types, got {0}",
+                                PythonOps.GetPythonTypeName(argument)))
+                        .ToArray();
+                    return DynamicHelpers.GetPythonTypeFromType(
+                        UnderlyingSystemType.MakeGenericType(typeArguments));
                 }
 
-                return DynamicHelpers.GetPythonTypeFromType(UnderlyingSystemType.MakeGenericType(args));
+                if (IsSubscriptableGenericType()) {
+                    return new GenericAlias(
+                        this,
+                        PythonTuple.MakeTuple(args),
+                        false);
+                }
+
+                throw PythonOps.TypeError(
+                    "type '{0}' is not subscriptable",
+                    Name);
             }
         }
+
+        private bool IsSubscriptableGenericType() {
+            if (IsSystemType) {
+                return this != TypeCache.Object
+                    && Name != "range"
+                    && this != TypeCache.Int32
+                    && this != TypeCache.BigInteger
+                    && this != TypeCache.Boolean
+                    && this != TypeCache.Single
+                    && this != TypeCache.Double
+                    && this != TypeCache.Complex
+                    && this != TypeCache.String
+                    && this != TypeCache.Bytes
+                    && this != TypeCache.ByteArray
+                    && this != TypeCache.Null;
+            }
+
+            if (_dict is not null && _dict.ContainsKey("__type_params__")) {
+                return true;
+            }
+
+            if (TryResolveSlot(DefaultContext.Default, "__class_getitem__", out _)) {
+                return true;
+            }
+
+            if (_bases is not null) {
+                foreach (PythonType baseType in _bases) {
+                    if (baseType.IsSubscriptableGenericType()) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+#nullable enable
+        public UnionType __or__(object? other) {
+            return UnionType.MakeUnion(this, other);
+        }
+
+        public UnionType __ror__(object? other) {
+            return UnionType.MakeUnion(other, this);
+        }
+#nullable restore
 
         public object this[string member] {
             get {

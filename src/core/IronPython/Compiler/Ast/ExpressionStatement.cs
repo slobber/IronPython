@@ -23,6 +23,12 @@ namespace IronPython.Compiler.Ast {
         }
 
         private MSAst.Expression ReduceWorker(MSAst.Expression expression) {
+            if (Expression is NameExpression) {
+                expression = Ast.Call(
+                    AstMethods.ResolveLazyImport,
+                    Parent.LocalContext,
+                    expression);
+            }
             if (Parent.PrintExpressions) {
                 expression = Ast.Call(
                     AstMethods.PrintExpressionValue,

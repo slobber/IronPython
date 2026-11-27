@@ -66,6 +66,43 @@ namespace IronPython.Runtime {
             );
         }
 
+        internal static object ImportWithGlobals(
+            CodeContext context,
+            string fullName,
+            PythonTuple from,
+            int level,
+            PythonDictionary globals) {
+            return LightExceptions.CheckAndThrow(
+                ImportLightThrowWithGlobals(
+                    context,
+                    fullName,
+                    from,
+                    level,
+                    globals));
+        }
+
+        [LightThrowing]
+        private static object ImportLightThrowWithGlobals(
+            CodeContext context,
+            string fullName,
+            PythonTuple from,
+            int level,
+            PythonDictionary globals) {
+            Debug.Assert(level >= 0);
+
+            PythonContext pc = context.LanguageContext;
+            var site = pc.ImportSite;
+            return site.Target(
+                site,
+                context,
+                FindImportFunction(context),
+                fullName,
+                globals,
+                globals,
+                from,
+                level);
+        }
+
         /// <summary>
         /// Gateway into importing ... called from Ops.  This is called after
         /// importing the module and is used to return individual items from

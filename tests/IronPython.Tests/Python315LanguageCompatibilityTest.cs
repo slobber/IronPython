@@ -87,5 +87,33 @@ namespace IronPython.Tests {
                     Is.EqualTo("ValueError"));
             });
         }
+
+        [Test]
+        public void SupportsBracketlessExceptListsAndFrozenDict() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "caught = False\n" +
+                "try:\n" +
+                "    raise KeyError('missing')\n" +
+                "except TypeError, KeyError as exc:\n" +
+                "    caught = type(exc) is KeyError\n" +
+                "frozen = frozendict({'a': 1})\n" +
+                "frozen_ok = frozen == {'a': 1}\n" +
+                "marker = sentinel('marker')\n" +
+                "sentinel_ok = marker is not sentinel('marker')\n" +
+                "import re\n" +
+                "absolute_end_ok = re.fullmatch('a\\\\z', 'a') is not None\n",
+                scope);
+
+            Assert.Multiple(() => {
+                Assert.That(scope.GetVariable<bool>("caught"), Is.True);
+                Assert.That(scope.GetVariable<bool>("frozen_ok"), Is.True);
+                Assert.That(scope.GetVariable<bool>("sentinel_ok"), Is.True);
+                Assert.That(
+                    scope.GetVariable<bool>("absolute_end_ok"),
+                    Is.True);
+            });
+        }
     }
 }

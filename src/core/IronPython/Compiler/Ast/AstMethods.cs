@@ -63,6 +63,10 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo Is = GetMethod((Func<object, object, object>)PythonOps.Is);
         public static readonly MethodInfo ImportTop = GetMethod((Func<CodeContext, string, int, object>)PythonOps.ImportTop);
         public static readonly MethodInfo ImportBottom = GetMethod((Func<CodeContext, string, int, object>)PythonOps.ImportBottom);
+        public static readonly MethodInfo LazyImportTop = GetMethod((Func<CodeContext, string, int, object>)PythonOps.LazyImportTop);
+        public static readonly MethodInfo LazyImportBottom = GetMethod((Func<CodeContext, string, int, object>)PythonOps.LazyImportBottom);
+        public static readonly MethodInfo LazyImportFrom = GetMethod((Func<CodeContext, string, string, int, object>)PythonOps.LazyImportFrom);
+        public static readonly MethodInfo ResolveLazyImport = GetMethod((Func<CodeContext, object, object>)PythonOps.ResolveLazyImport);
         public static readonly MethodInfo MakeEmptyList = GetMethod((Func<PythonList>)PythonOps.MakeEmptyList);
         public static readonly MethodInfo MakeListNoCopy = GetMethod((Func<object[], PythonList>)PythonOps.MakeListNoCopy);
         public static readonly MethodInfo GetEnumeratorValues = GetMethod((Func<CodeContext, object, int, int, object>)PythonOps.GetEnumeratorValues);

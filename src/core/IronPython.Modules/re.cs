@@ -1161,8 +1161,11 @@ namespace IronPython.Modules {
                         // known escape sequences, leave escaped.
                         break;
                     case 'Z':
+                    case 'z':
                         // /Z matches "end of string" in Python, replace with /z which is the .NET equivalent
-                        pattern = pattern.Remove(cur, 1).Insert(cur, "z");
+                        if (curChar == 'Z') {
+                            pattern = pattern.Remove(cur, 1).Insert(cur, "z");
+                        }
                         break;
                     default:
                         UnicodeCategory charClass = CharUnicodeInfo.GetUnicodeCategory(curChar);

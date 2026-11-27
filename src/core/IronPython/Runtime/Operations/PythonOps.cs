@@ -2171,6 +2171,152 @@ namespace IronPython.Runtime.Operations {
             return Importer.ImportLightThrow(context, fullName, null, level);
         }
 
+        public static object LazyImportTop(
+            CodeContext context,
+            string fullName,
+            int level) {
+            if (!SysModule.ShouldUseExplicitLazyImport(
+                    context,
+                    fullName,
+                    null!)) {
+                return ImportTop(context, fullName, level);
+            }
+            SysModule.TrackLazyModule(context, fullName);
+            return new LazyImport(
+                fullName,
+                null,
+                level,
+                context.GlobalDict);
+        }
+
+        public static object LazyImportBottom(
+            CodeContext context,
+            string fullName,
+            int level) {
+            if (!SysModule.ShouldUseExplicitLazyImport(
+                    context,
+                    fullName,
+                    null!)) {
+                return ImportBottom(context, fullName, level);
+            }
+            SysModule.TrackLazyModule(context, fullName);
+            return new LazyImport(
+                fullName,
+                null,
+                level,
+                context.GlobalDict,
+                bottom: true);
+        }
+
+        public static object LazyImportFrom(
+            CodeContext context,
+            string moduleName,
+            string memberName,
+            int level) {
+            if (!SysModule.ShouldUseExplicitLazyImport(
+                    context,
+                    moduleName,
+                    PythonTuple.MakeTuple(memberName))) {
+                return ImportFrom(
+                    context,
+                    ImportWithNames(
+                        context,
+                        moduleName,
+                        new[] { memberName },
+                        level),
+                    memberName);
+            }
+
+            if (LazyImportFromIsLoadedAttribute(
+                    context,
+                    moduleName,
+                    memberName,
+                    level)) {
+                return ImportFrom(
+                    context,
+                    ImportWithNames(
+                        context,
+                        moduleName,
+                        new[] { memberName },
+                        level),
+                    memberName);
+            }
+            SysModule.TrackLazyModule(
+                context,
+                moduleName + "." + memberName);
+            return new LazyImport(
+                moduleName,
+                memberName,
+                level,
+                context.GlobalDict);
+        }
+
+        private static bool LazyImportFromIsLoadedAttribute(
+            CodeContext context,
+            string moduleName,
+            string memberName,
+            int level) {
+            string parentName = ResolveImportParentName(
+                context,
+                moduleName,
+                level);
+            if (parentName.Length == 0) {
+                return false;
+            }
+
+            if (context.LanguageContext.SystemStateModules.TryGetValue(
+                    parentName,
+                    out object? loaded)
+                && loaded is PythonModule parentModule
+                && parentModule.__dict__.TryGetValue(
+                    memberName,
+                    out object? member)) {
+                return member is not PythonModule
+                    && member is not NamespaceTracker
+                    && member is not LazyImport;
+            }
+            return false;
+        }
+
+        private static string ResolveImportParentName(
+            CodeContext context,
+            string moduleName,
+            int level) {
+            if (level == 0) {
+                return moduleName;
+            }
+
+            string package =
+                context.GlobalDict.TryGetValue("__package__", out object value)
+                    && value is string packageName
+                    ? packageName
+                    : context.GlobalDict.TryGetValue("__name__", out value)
+                        && value is string moduleCurrent
+                        ? moduleCurrent
+                        : string.Empty;
+            string[] packageParts = package.Split(
+                new[] { '.' },
+                StringSplitOptions.RemoveEmptyEntries);
+            int keep = Math.Max(
+                0,
+                packageParts.Length - Math.Max(0, level - 1));
+            string parent = string.Join(".", packageParts, 0, keep);
+            string relative = moduleName.Trim('.');
+            return relative.Length == 0
+                ? parent
+                : parent.Length == 0
+                    ? relative
+                    : parent + "." + relative;
+        }
+
+        public static object? ResolveLazyImport(
+            CodeContext context,
+            object? value) {
+            return value is LazyImport lazyImport
+                ? lazyImport.resolve(context)
+                : value;
+        }
+
         /// <summary>
         /// Python helper method called from generated code for:
         ///
