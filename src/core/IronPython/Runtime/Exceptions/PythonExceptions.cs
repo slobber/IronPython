@@ -988,9 +988,15 @@ for k, v in toError.items():
             se.filename = fileName;
             se.lineno = e.Line;
             se.offset = column;
-            se.end_lineno = e.Line;
-            se.end_col_offset = column;
-            se.end_offset = column;
+            bool indentationError =
+                e.GetType() == typeof(IndentationException)
+                || e.GetType() == typeof(TabException);
+            if (indentationError && sourceLine is not null) {
+                sourceLine = sourceLine.TrimEnd('\r', '\n');
+            }
+            se.end_lineno = indentationError ? null : e.Line;
+            se.end_col_offset = indentationError ? null : column;
+            se.end_offset = indentationError ? null : column;
             se.text = sourceLine;
             se.msg = e.Message;
 

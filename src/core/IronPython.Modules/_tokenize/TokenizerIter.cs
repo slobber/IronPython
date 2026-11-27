@@ -5,6 +5,7 @@
 #nullable enable
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -23,19 +24,31 @@ using TokenKind = IronPython.Compiler.TokenKind;
 
 namespace IronPython.Modules {
     [PythonType("TokenizerIter")]
-    public sealed class TokenizerIter {
+    public sealed partial class TokenizerIter : IEnumerable, IEnumerator {
+        private const int MaximumBracketDepth = 200;
+
         private readonly PythonTuple[] _tokens;
+        private readonly SyntaxErrorException? _error;
         private int _position;
 
-        private TokenizerIter(PythonTuple[] tokens) {
+        private TokenizerIter(
+            PythonTuple[] tokens,
+            SyntaxErrorException? error = null) {
             _tokens = tokens;
+            _error = error;
         }
 
         public static TokenizerIter __new__(
             CodeContext context,
             [NotNone] PythonType cls,
             [NotNone] object readline) {
-            return Create(context, cls, readline, false, "utf-8");
+            return Create(
+                context,
+                cls,
+                readline,
+                false,
+                "utf-8",
+                requireBytes: false);
         }
 
         public static TokenizerIter __new__(
@@ -46,21 +59,50 @@ namespace IronPython.Modules {
             bool extraTokens =
                 keywordArguments.TryGetValue("extra_tokens", out object? rawExtra)
                 && PythonOps.IsTrue(rawExtra);
+            bool hasEncoding =
+                keywordArguments.TryGetValue("encoding", out object? rawEncoding);
             string encoding =
-                keywordArguments.TryGetValue("encoding", out object? rawEncoding)
-                    && rawEncoding is string encodingName
+                hasEncoding && rawEncoding is string encodingName
                     ? encodingName
                     : "utf-8";
-            return Create(context, cls, readline, extraTokens, encoding);
+            return Create(
+                context,
+                cls,
+                readline,
+                extraTokens,
+                encoding,
+                hasEncoding);
         }
 
         public TokenizerIter __iter__() => this;
 
         public object __next__() {
+            ThrowPendingError();
             if (_position >= _tokens.Length) {
                 throw PythonOps.StopIteration();
             }
             return _tokens[_position++];
+        }
+
+        object IEnumerator.Current => _tokens[_position - 1];
+
+        bool IEnumerator.MoveNext() {
+            ThrowPendingError();
+            if (_position >= _tokens.Length) {
+                return false;
+            }
+            _position++;
+            return true;
+        }
+
+        void IEnumerator.Reset() => throw new NotSupportedException();
+
+        IEnumerator IEnumerable.GetEnumerator() => this;
+
+        private void ThrowPendingError() {
+            if (_error is not null) {
+                throw _error;
+            }
         }
 
         private static TokenizerIter Create(
@@ -68,119 +110,28 @@ namespace IronPython.Modules {
             PythonType cls,
             object readline,
             bool extraTokens,
-            string encoding) {
+            string encoding,
+            bool requireBytes) {
             if (cls != PythonTokenize.TokenizerIter) {
                 throw PythonOps.TypeError("TokenizerIter cannot be subclassed");
             }
 
-            string source = ReadSource(context, readline, encoding);
-            SourceUnit sourceUnit = context.LanguageContext.CreateSnippet(
-                source,
-                "<tokenize>",
-                SourceCodeKind.Statements);
-            Tokenizer tokenizer = new();
-            tokenizer.Initialize(sourceUnit);
-
-            string[] lines = SplitLines(source);
-            List<PythonTuple> tokens = new();
-            while (true) {
-                CompilerToken token = tokenizer.GetNextToken();
-                int tokenType = GetTokenType(token);
-                if (!extraTokens && tokenType == 66) {
-                    if (token.Kind == TokenKind.EndOfFile) {
-                        break;
-                    }
-                    continue;
-                }
-                if (!extraTokens && tokenType == 65) {
-                    continue;
-                }
-
-                IndexSpan span = tokenizer.TokenSpan;
-                string image = span.Length > 0
-                    && span.Start >= 0
-                    && span.End <= source.Length
-                    ? source.Substring(span.Start, span.Length)
-                    : token.Image;
-                SourceLocation start = tokenizer.IndexToLocation(span.Start);
-                SourceLocation end = tokenizer.IndexToLocation(span.End);
-                string line = start.Line > 0 && start.Line <= lines.Length
-                    ? lines[start.Line - 1]
-                    : string.Empty;
-                tokens.Add(
-                    PythonTuple.MakeTuple(
-                        tokenType,
-                        image,
-                        PythonTuple.MakeTuple(start.Line, Math.Max(0, start.Column - 1)),
-                        PythonTuple.MakeTuple(end.Line, Math.Max(0, end.Column - 1)),
-                        line));
-
-                if (token.Kind == TokenKind.EndOfFile) {
-                    break;
-                }
+            string source = ReadSource(
+                context,
+                readline,
+                encoding,
+                requireBytes);
+            try {
+                return CreateCore(
+                    context,
+                    source,
+                    extraTokens);
+            } catch (SyntaxErrorException error) {
+                return new TokenizerIter(Array.Empty<PythonTuple>(), error);
             }
-
-            return new TokenizerIter(tokens.ToArray());
         }
 
-        private static string ReadSource(
-            CodeContext context,
-            object readline,
-            string encoding) {
-            StringBuilder source = new();
-            while (true) {
-                object? line;
-                try {
-                    line = PythonCalls.Call(context, readline);
-                } catch (StopIterationException) {
-                    break;
-                }
-
-                if (line is null) {
-                    break;
-                }
-                string text = line switch {
-                    string value => value,
-                    Bytes bytes => Encoding.GetEncoding(encoding).GetString(bytes.ToArray()),
-                    _ => throw PythonOps.TypeError("readline must return str or bytes")
-                };
-                if (text.Length == 0) {
-                    break;
-                }
-                source.Append(text);
-            }
-            return source.ToString();
-        }
-
-        private static string[] SplitLines(string source) {
-            if (source.Length == 0) {
-                return Array.Empty<string>();
-            }
-
-            List<string> lines = new();
-            int start = 0;
-            for (int i = 0; i < source.Length; i++) {
-                if (source[i] is not ('\n' or '\r')) {
-                    continue;
-                }
-
-                int end = i + 1;
-                if (source[i] == '\r'
-                    && end < source.Length
-                    && source[end] == '\n') {
-                    end++;
-                }
-                lines.Add(source.Substring(start, end - start));
-                start = end;
-                i = end - 1;
-            }
-            if (start < source.Length) {
-                lines.Add(source.Substring(start));
-            }
-            return lines.ToArray();
-        }
-
-        private static int GetTokenType(CompilerToken token) {
+        internal static int GetTokenType(CompilerToken token) {
             return token.Kind switch {
                 TokenKind.EndOfFile => 0,
                 TokenKind.Name => 1,
@@ -242,9 +193,25 @@ namespace IronPython.Modules {
             };
         }
 
+        internal static int GetTokenType(
+            CompilerToken token,
+            bool extraTokens) {
+            int type = GetTokenType(token);
+            return extraTokens
+                && (IsOperator(token.Kind)
+                    || token.Value == PythonOps.Ellipsis)
+                ? 55
+                : type;
+        }
+
+        internal static bool IsOperator(TokenKind kind)
+            => kind == TokenKind.Dot
+                || kind is >= TokenKind.Add and <= TokenKind.Walrus;
+
         private static int GetConstantTokenType(CompilerToken token) {
             return token.Value switch {
                 string or Bytes => 3,
+                bool or null => 1,
                 _ => 2
             };
         }

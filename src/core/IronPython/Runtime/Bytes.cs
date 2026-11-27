@@ -834,6 +834,20 @@ namespace IronPython.Runtime {
             throw PythonOps.TypeError("{0} first arg must be a bytes-like object or a tuple of bytes-like objects, not {1}", nameof(startswith), PythonOps.GetPythonTypeName(prefix));
         }
 
+        public Bytes removeprefix([BytesLike, NotNone] IList<byte> prefix) {
+            if (prefix.Count == 0 || !startswith(prefix)) {
+                return this;
+            }
+            return new Bytes(_bytes.Skip(prefix.Count));
+        }
+
+        public Bytes removesuffix([BytesLike, NotNone] IList<byte> suffix) {
+            if (suffix.Count == 0 || !endswith(suffix)) {
+                return this;
+            }
+            return new Bytes(_bytes.Take(_bytes.Length - suffix.Count));
+        }
+
         public Bytes strip() {
             var res = _bytes.Strip();
             return res == null ? this.AsBytes() : new Bytes(res);

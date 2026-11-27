@@ -112,11 +112,11 @@
 
 ## 6. Pyright-aligned tokenizer
 
-- [ ] 6.1 Extend the token model for current f-string and t-string regions.
-- [ ] 6.2 Port Pyright's nested replacement-field scanning and brace handling.
-- [ ] 6.3 Implement t-string token metadata and source spans.
-- [ ] 6.4 Preserve exact spans for multiline replacement expressions.
-- [ ] 6.5 Add tokenizer differential cases for invalid and incomplete input.
+- [x] 6.1 Extend the token model for current f-string and t-string regions.
+- [x] 6.2 Port Pyright's nested replacement-field scanning and brace handling.
+- [x] 6.3 Implement t-string token metadata and source spans.
+- [x] 6.4 Preserve exact spans for multiline replacement expressions.
+- [x] 6.5 Add tokenizer differential cases for invalid and incomplete input.
 
 ## 7. Pyright-aligned parser slices
 

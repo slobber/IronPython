@@ -4,7 +4,7 @@
 
 - Official IronPython `main`: `f42c5dd5d89242e5ae82e30b2866e6fc267606f6`
 - Pyright reference: `2981f9f1ce41be5c15667da1f7a3cfda4f245089`
-- CPython target: `v3.15.2` at `a4ed3466611d5941876ff91610601eb29543a5ff`
+- CPython target: `v3.15.2` at `5e58eaad7c58df58dfa8ea549c87996e01dd1077`
 - Branch: `codex/python-3.15.2-pyright-v2`
 
 ## Reuse policy
@@ -85,6 +85,34 @@ Do not reuse:
 - [x] 14.1-14.5 Matrix-multiplication parsing, dispatch, reflected/in-place
   operators, `operator` functions, and unsupported-operand diagnostics are
   covered by the restored runtime test.
+
+## Local Windows validation
+
+Last full `net10.0` IronPython regression pass on 2026-11-28:
+
+- 221 test modules: 169 passed, 40 failed, 12 skipped.
+- The pass identified a host-level recursion in `PythonType.__type_params__`
+  that could terminate `ipy.exe` with a Windows hard-error dialog.
+- `__type_params__` now resolves only from the defining type dictionary and
+  bypasses the fast member cache; inheritance and non-generic types correctly
+  return `()`, and ordinary exceptions no longer recurse through the getter.
+- CLR namespace/type imports now retain importlib module metadata without
+  making arbitrary CLR type attributes mutable.
+- `isinstance`/`issubclass` now dispatch custom instance/subclass checks and
+  preserve concrete CLR exception matching for `except` and `assertRaises`.
+- Redirected console input now selects `BasicConsole`, so EOF exits instead of
+  printing `OSError: [Errno 9]` indefinitely.
+- Crash-path fixes recovered the CLR derivation, event, dynamic, load, and
+  class regression groups. The remaining failures are being triaged between
+  stale pre-3.15 expectations, missing managed native-module surface, test
+  assets, tracing, and genuine runtime defects.
+- `_tokenize.TokenizerIter` now emits distinct strict C-tokenizer and public
+  Python-tokenizer streams, including f/t-string region tokens, nested
+  replacement fields, multiline spans, exact operators, synthetic newlines,
+  comments, indentation, and Unicode code-point columns.
+- `CPython.test_tokenize.CTokenizeTest` passes 17/17 on `net10.0` and
+  `net11.0`; the public tokenizer roundtrip and strict-mode regressions pass on
+  both frameworks.
 
 ## Superseded
 

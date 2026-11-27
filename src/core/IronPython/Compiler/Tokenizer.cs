@@ -40,7 +40,7 @@ namespace IronPython.Compiler {
         private bool _bufferResized;
 
         private const int EOF = -1;
-        private const int MaxIndent = 80;
+        private const int MaxIndent = 100;
         private const int DefaultBufferCapacity = 1024;
 
         private readonly Dictionary<object, NameToken> _names;
@@ -696,8 +696,6 @@ namespace IronPython.Compiler {
                         } else {
                             BufferBack();
                         }
-                    } else {
-                        BufferBack();
                     }
                 } else if (isFormatted && ch == '{') {
                     if (formatNesting == 0 && NextChar('{')) {
@@ -1659,6 +1657,18 @@ namespace IronPython.Compiler {
             if (spaces == current) {
                 return;
             } else if (spaces > current) {
+                if (_state.IndentLevel + 1 >= MaxIndent) {
+                    var errorStart = new SourceLocation(
+                        _tokenEndIndex,
+                        IndexToLocation(_tokenEndIndex).Line,
+                        IndexToLocation(_tokenEndIndex).Column - 1);
+                    var span = new SourceSpan(errorStart, BufferTokenEnd);
+                    throw PythonOps.SyntaxError(
+                        "too many levels of indentation",
+                        _sourceUnit,
+                        span,
+                        ErrorCodes.IndentationError);
+                }
                 _state.Indent[++_state.IndentLevel] = spaces;
                 _state.IndentFormat[_state.IndentLevel] = chars;
                 _state.PendingDedents = -1;
@@ -1667,8 +1677,23 @@ namespace IronPython.Compiler {
                 current = DoDedent(spaces, current);
 
                 if (spaces != current) {
-                    var errorStart = new SourceLocation(_tokenEndIndex, IndexToLocation(_tokenEndIndex).Line, IndexToLocation(_tokenEndIndex).Column - 1);
-                    ReportSyntaxError(new SourceSpan(errorStart, BufferTokenEnd), Resources.IndentationMismatch, ErrorCodes.IndentationError);
+                    SourceLocation location =
+                        IndexToLocation(_tokenEndIndex);
+                    string source = _sourceUnit.GetCode();
+                    int lineEnd = _tokenEndIndex;
+                    while (lineEnd < source.Length
+                        && source[lineEnd] is not ('\n' or '\r')) {
+                        lineEnd++;
+                    }
+                    var errorStart = new SourceLocation(
+                        lineEnd,
+                        location.Line,
+                        lineEnd - _tokenEndIndex + location.Column);
+                    throw PythonOps.SyntaxError(
+                        Resources.IndentationMismatch,
+                        _sourceUnit,
+                        new SourceSpan(errorStart, errorStart),
+                        ErrorCodes.IndentationError);
                 }
             }
         }

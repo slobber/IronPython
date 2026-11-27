@@ -1727,6 +1727,17 @@ namespace IronPython.Runtime.Operations {
                             StringBuilderInit(ref b, s, start, i - 1);
                             b.AppendFormat("\\x{0:x2}", (int)ch);
                         } else if (ch > 0x7F && (isUniEscape || !IsPrintable(ch))) {
+                            if (!isUniEscape
+                                && i < end
+                                && char.IsSurrogatePair(ch, s[i])
+                                && IsPrintableCodePoint(s, i - 1)) {
+                                if (b is not null) {
+                                    b.Append(ch);
+                                    b.Append(s[i]);
+                                }
+                                i++;
+                                break;
+                            }
                             StringBuilderInit(ref b, s, start, i - 1);
                             if ((ch & 0xFC00) == 0xD800 && i < end && (s[i] & 0xFC00) == 0xDC00) {
                                 b.AppendFormat("\\U{0:x8}", char.ConvertToUtf32(ch, s[i++]));
@@ -1744,6 +1755,19 @@ namespace IronPython.Runtime.Operations {
             }
 
             return b?.ToString() ?? s.Substring(start, count);
+        }
+
+        private static bool IsPrintableCodePoint(string text, int index) {
+            var rune = new Rune(char.ConvertToUtf32(text, index));
+            UnicodeCategory category = Rune.GetUnicodeCategory(rune);
+            return category is not (
+                UnicodeCategory.Control
+                or UnicodeCategory.Format
+                or UnicodeCategory.Surrogate
+                or UnicodeCategory.OtherNotAssigned
+                or UnicodeCategory.LineSeparator
+                or UnicodeCategory.ParagraphSeparator
+                or UnicodeCategory.SpaceSeparator);
         }
 
         private static string RawUnicodeEscapeEncode(string s, int start, int count, bool escapeAscii = false) {

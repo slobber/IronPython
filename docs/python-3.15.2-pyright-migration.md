@@ -6,7 +6,7 @@
 | --- | --- |
 | IronPython baseline | `IronLanguages/ironpython3` `main` at `f42c5dd5d89242e5ae82e30b2866e6fc267606f6` |
 | Parser reference | `microsoft/pyright` `main` at `2981f9f1ce41be5c15667da1f7a3cfda4f245089` |
-| Python target | CPython `v3.15.2` at `a4ed3466611d5941876ff91610601eb29543a5ff` |
+| Python target | CPython `v3.15.2` at `5e58eaad7c58df58dfa8ea549c87996e01dd1077` |
 
 The migration starts from the official IronPython `main` branch rather than
 the last `v3.4.2` release. It keeps the handwritten compiler AST and runtime
