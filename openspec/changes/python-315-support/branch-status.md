@@ -47,6 +47,13 @@ Do not reuse:
 - [x] 3.7 Language and product versions are documented separately.
 - [x] 3.8 Compatibility boundaries and unsupported C extensions are documented.
 - [x] 3.9 NumSharp/.NET numerical interop is documented as the supported path.
+- [x] 4.1-4.14 The Python 3.15 standard-library branch is reused and pinned at
+  `ae992d2b7d1b609f863bb06f7866a08890808da7`.
+- [x] 5.1 In-scope and waiver categories are defined.
+- [x] 5.2 The machine-readable CPython baseline points at `v3.15.2`.
+- [x] 5.3 The Pyright and CPython revisions are pinned without PEG/ASDL inputs.
+- [x] 5.4-5.10 Differential runner, classifications, waiver schema, and release
+  gate reporting are imported.
 - [x] 9.1 The handwritten parser lineage remains the production parser.
 - [x] 9.2 Pyright-aligned modern syntax port has started; see the migration
   document for the active method mapping.

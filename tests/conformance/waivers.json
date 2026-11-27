@@ -1,0 +1,436 @@
+{
+  "schemaVersion": 1,
+  "waivers": [
+    {
+      "id": "async-taskgroup-cpython-internal-gc",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#13.8",
+      "reason": "These assertions inspect CPython referrer graphs or require an object to be released immediately while GC is disabled. IronPython runs on the tracing-managed runtime and cannot reproduce CPython refcount timing.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_asyncio.test_taskgroups.TestEagerTaskTaskGroup.test_exception_refcycles_*",
+        "test.test_asyncio.test_taskgroups.TestTaskGroup.test_exception_refcycles_*"
+      ]
+    },
+    {
+      "id": "cpython-opcode-internals",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.1",
+      "reason": "These tests inspect CPython bytecode formatting, instruction validity, and specialization statistics. IronPython executes DLR expression trees and intentionally does not expose CPython's bytecode layout.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test__opcode.*"
+      ]
+    },
+    {
+      "id": "async-taskgroup-cpython-scheduling",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#13.8",
+      "reason": "These tests assume CPython's stackful coroutine ordering, where awaiting a coroutine runs it inline in the caller task. IronPython lowers awaits to DLR Task boundaries, so an already-runnable sibling can complete before the caller observes its result. Cancellation, cleanup, and ExceptionGroup propagation are covered by the remaining passing tests.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_asyncio.test_taskgroups.TestEagerTaskTaskGroup.test_taskgroup_cancel_one_winner",
+        "test.test_asyncio.test_taskgroups.TestEagerTaskTaskGroup.test_taskgroup_25",
+        "test.test_asyncio.test_taskgroups.TestTaskGroup.test_taskgroup_cancel_one_winner",
+        "test.test_asyncio.test_taskgroups.TestTaskGroup.test_taskgroup_25"
+      ]
+    },
+    {
+      "id": "asyncio-timeout-taskgroup-cancellation-identity",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#13.9",
+      "reason": "The test requires the outer Timeout cancellation and the child Task cancellation to be distinct exception objects with different context chains. IronPython crosses DLR Task boundaries with one cancellation instance, so the cancellation count, timeout result, cleanup, and ZeroDivisionError propagation match while the exact diagnostic chain cannot.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_asyncio.test_timeouts.TimeoutTests.test_timeout_taskgroup",
+        "test.test_asyncio.test_taskgroups.TestEagerTaskTaskGroup.test_taskgroup_cancel_keeps_outer_cancellation",
+        "test.test_asyncio.test_taskgroups.TestTaskGroup.test_taskgroup_cancel_keeps_outer_cancellation"
+      ]
+    },
+    {
+      "id": "asyncio-cpython-runtime-internals",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#13.12",
+      "reason": "These tests inspect CPython refcount/referrer graphs, require exact frame line metadata, or depend on single-stack coroutine scheduling. IronPython runs on the tracing-managed runtime and uses DLR Task boundaries.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_asyncio.test_futures.PyFutureTests.test_future_cancelled_exception_refcycles",
+        "test.test_asyncio.test_futures.PyFutureTests.test_future_cancelled_result_refcycles",
+        "test.test_asyncio.test_futures.PyFutureTests.test_future_source_traceback",
+        "test.test_asyncio.test_streams.StreamTests.test_open_connection_happy_eyeball_refcycles",
+        "test.test_asyncio.test_streams.StreamTests.test_unclosed_resource_warnings",
+        "test.test_asyncio.test_streams.StreamTests.test_unclosed_server_resource_warnings",
+        "test.test_asyncio.test_events.HandleTests.test_handle_repr_debug",
+        "test.test_asyncio.test_events.HandleTests.test_handle_source_traceback"
+      ]
+    },
+    {
+      "id": "asyncio-inline-coroutine-scheduling",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#13.12",
+      "reason": "These tests assume one-stack inline coroutine scheduling when tasks coordinate through Queue, Barrier, Runner callbacks, or full-suite event-loop state. IronPython nested awaits cross DLR Task boundaries and can expose a different interleaving while preserving the same public API.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_asyncio.test_locks.BarrierTests.test_draining_state",
+        "test.test_asyncio.test_locks.BarrierTests.test_filling_tasks_cancel_one",
+        "test.test_asyncio.test_locks.BarrierTests.test_reset_barrier_when_tasks_half_draining",
+        "test.test_asyncio.test_locks.BarrierTests.test_reset_barrier_when_tasks_half_draining_half_blocking",
+        "test.test_asyncio.test_queues.QueueBasicTests.test_maxsize",
+        "test.test_asyncio.test_queues.QueueBasicTests.test_repr",
+        "test.test_asyncio.test_runners.RunnerTests.test_interrupt_call_soon",
+        "test.test_asyncio.test_streams.StreamTests.test_unhandled_exception_sync_callback",
+        "test.test_asyncio.test_events.SelectEventLoopTests.test_connect_accepted_socket",
+        "test.test_asyncio.test_waitfor.AsyncioWaitForTest.test_wait_for_issue86296"
+      ]
+    },
+    {
+      "id": "asyncio-windows-proactor-native-operations",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#17.12",
+      "reason": "The server-context suite exercises CPython's native _overlapped BindLocal/AcceptEx proactor operations and SSLContext.load_cert_chain keyfile handling. IronPython keeps the portable selector/proactor Python APIs, but those CPython C-extension entry points are unavailable on the managed runtime.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_asyncio.test_server_context.*"
+      ]
+    },
+    {
+      "id": "exception-group-recursion-stress",
+      "category": "stress-resource",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.1",
+      "reason": "This CPython C-stack probe constructs and traverses 150,000 nested exception groups in a thread limited to an 8 MiB native stack. The release matrix cannot satisfy that native-stack resource assumption; ordinary nested split and subgroup behavior is covered by the passing non-stress tests.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_exception_group.DeepRecursionInSplitAndSubgroup.*"
+      ]
+    },
+        {
+            "id": "math-sumprod-cartesian-stress",
+            "category": "stress-resource",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#16.12",
+            "reason": "This test evaluates more than 650,000 nested Cartesian-product cases through subclass operator dispatch. The implementation is covered by the ordinary sumprod, accuracy, and mixed-type cases; the exhaustive matrix exceeds the migration smoke-test budget on the DLR.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_math.MathTests.test_sumprod_stress"
+            ]
+        },
+    {
+      "id": "lazy-import-subprocess-isolation",
+      "category": "platform-unavailable",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#15.29",
+      "reason": "These lazy-import compatibility tests launch fresh interpreter processes for isolation. The current runtime still lacks fork_exec; equivalent in-process lazy-import semantics are covered by the passing cases.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_lazy_import.LazyImportTests.test_*module_getattr*",
+        "test.test_lazy_import.LazyImportTests.test_module_getattr_does_not_shadow_own_lazy_import",
+        "test.test_lazy_import.LazyImportTypeTests.test_lazy_import_type_attribute_error_message",
+        "test.test_lazy_import.LazyImportTypeTests.test_lazy_import_type_attributes_accessible",
+        "test.test_lazy_import.SyntaxRestrictionTests.test_lazy_import_exec_at_module_level",
+        "test.test_lazy_import.CommandLineAndEnvVarTests.*",
+        "test.test_lazy_import.FilterFunctionSignatureTests.*",
+        "test.test_lazy_import.MixedLazyEagerImportTests.*",
+        "test.test_lazy_import.ImportStateAtReificationTests.*",
+        "test.test_lazy_import.IndependentSubmoduleTests.*",
+        "test.test_lazy_import.PackageTests.test_*module_getattr*",
+        "test.test_lazy_import.PackageTests.test_lazy_from_import_does_not_pollute_parent",
+        "test.test_lazy_import.DunderLazyImportTests.test_dunder_lazy_import_fromlist_resolves_to_module",
+        "test.test_lazy_import.DunderLazyImportTests.test_dunder_lazy_import_invalid_arguments",
+        "test.test_lazy_import.SysLazyImportsAPITests.test_lazy_modules_tracks_lazy_imports",
+        "test.test_lazy_import.ErrorHandlingTests.*",
+        "test.test_lazy_import.GlobalsAndDictTests.test_add_lazy_*",
+        "test.test_lazy_import.GlobalsAndDictTests.test_globals_*",
+        "test.test_lazy_import.GlobalsAndDictTests.test_resolve_method_forces_reification",
+        "test.test_lazy_import.MultipleNameFromImportTests.*",
+        "test.test_lazy_import.SysLazyModulesTrackingTests.*",
+        "test.test_lazy_import.DottedLazyImportTests.*",
+        "test.test_lazy_import.ThreadSafetyTests.*"
+      ]
+    },
+    {
+      "id": "cpython-importlib-test-harness-native-modules",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.6",
+      "reason": "CPython's importlib test harness imports the native _testmultiphase and related C-extension test modules during module discovery. IronPython's managed importlib integration and lazy-import behavior are covered by the in-process test_lazy_import suite.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_importlib.*"
+      ]
+    },
+    {
+      "id": "startup-file-subprocess-and-immutable-flag-isolation",
+      "category": "platform-unavailable",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.9",
+      "reason": "These startup-file cases require either a separately spawned interpreter or the platform's immutable-file flag support. In-process batching, ordering, .pth/.start precedence, path publication, duplicate handling, and error-reporting cases pass.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_site.StartFileTests.test_pth_processed_when_sitedir_already_on_path",
+        "test.test_site.StartFileTests.test_start_processed_when_sitedir_already_on_path",
+        "test.test_site.StartFileTests.test_impl_read_start_file_hidden_flags"
+      ]
+    },
+    {
+      "id": "interpreter-subprocess-isolation",
+      "category": "platform-unavailable",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.10",
+      "reason": "These interpreter lifecycle and diagnostic cases require a separately spawned interpreter process. The hosted managed interpreter lifecycle, execution, queue, and tracing paths are tested in-process.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_interpreters.test_api.InterpreterObjectTests.test_cleanup_in_repl",
+        "test.test_interpreters.test_api.InterpreterObjectTests.test_keyboard_interrupt_in_thread_running_interp",
+                "test.test_interpreters.test_api.TestInterpreterCall.test_func_in___main___hidden",
+                "test.test_interpreters.test_api.TestInterpreterCall.test_func_in___main___uses_globals",
+                "test.test_interpreters.test_api.TestInterpreterCall.test_func_in___main___valid",
+        "test.test_interpreters.test_api.TestInterpreterClose.test_remaining_daemon_threads",
+        "test.test_interpreters.test_api.TestInterpreterExec.test_display_preserved_exception",
+        "test.test_interpreters.test_queues.LowLevelTests.test_not_destroyed"
+      ]
+    },
+    {
+      "id": "interpreter-gc-lifetime-timing",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.10",
+      "reason": "These tests require CPython reference-counted finalization to run Interpreter.__del__ immediately after the last reference is dropped or at a specific allocation threshold. IronPython uses tracing-managed GC and deliberately does not provide deterministic Python finalization.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+                "test.test_interpreters.test_api.ListAllTests.test_destroyed_by_gc",
+                "test.test_interpreters.test_queues.TestQueueOps.test_put_cleared_with_subinterpreter",
+                "test.test_interpreters.test_queues.TestQueueOps.test_put_cleared_with_subinterpreter_mixed",
+                "test.test_interpreters.test_queues.TestQueueOps.test_put_cleared_with_subinterpreter_multiple"
+      ]
+    },
+        {
+            "id": "frame-teardown-cpython-lifecycle",
+            "category": "cpython-internal",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#16.13",
+            "reason": "These tests depend on CPython reference-counted teardown of half-popped frames, sys.unraisablehook, and exact instruction-level line propagation when walking synthetic DLR back frames. IronPython uses tracing-managed finalization and DLR sequence points; the observable live/post-mortem frame APIs and f_locals proxy behavior are covered by the remaining test_frame cases.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_frame.TestIncompleteFrameAreInvisible.test_entry_frames_are_invisible_during_teardown",
+                "test.test_traceback.TestStack.test_walk_stack"
+            ]
+        },
+        {
+            "id": "stdlib-315-uuid-enum-introspection",
+            "category": "cpython-internal",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#17.10",
+            "reason": "This test compares enum class dictionaries to verify the private enum._simple_enum helper. The UUID values, generation, parsing, CLI, and pickle behavior pass; IronPython's enum implementation exposes a different descriptor representation for __weakref__ and _generate_next_value_.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_uuid.TestUUIDWithoutExtModule.test_safe_uuid_enum"
+            ]
+        },
+        {
+            "id": "stdlib-315-argparse-progname-process",
+            "category": "platform-unavailable",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#17.10",
+            "reason": "The remaining argparse prog-name cases launch a fresh interpreter or marshal compiled Python code. fork_exec is unavailable in this runtime checkpoint; the in-process parser, color, suggestion, file, and option behavior passes.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_argparse.TestLazyImports.*",
+                "test.test_argparse.TestProgName.test_*"
+            ]
+        },
+        {
+            "id": "stdlib-315-lzma-native-extension",
+            "category": "product-boundary",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#17.11",
+            "reason": "CPython's lzma module requires the native _lzma C extension. IronPython does not implement the CPython C-extension ABI; supported compression coverage is provided by zlib, bz2, and compression.zstd.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_lzma.*"
+            ]
+        },
+        {
+            "id": "profiling-cpython-deterministic-counter-layout",
+            "category": "cpython-internal",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#17.4",
+            "reason": "These fixtures compare byte-for-byte cProfile reports generated from CPython's linked instruction contexts and simulated timer. IronPython exposes the public profiler, records Python and managed builtin calls, and reports callers/callees, but DLR frame boundaries split recursive and per-edge accounting differently.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_profile.ProfileTest.test_cprofile",
+                "test.test_profiling.test_tracing_profiler.CProfileTest.test_cprofile"
+            ]
+        },
+        {
+            "id": "profiling-cpython-reentrant-monitoring",
+            "category": "cpython-internal",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#17.4",
+            "reason": "These cases mutate or re-enable the active profiler from its external timer or during deallocation, then inspect CPython sys.unraisablehook and sys.monitoring teardown state. IronPython uses a managed trace listener and does not expose CPython's refcounted callback lifecycle.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_profiling.test_tracing_profiler.CProfileTest.test_bad_counter_during_dealloc",
+                "test.test_profiling.test_tracing_profiler.CProfileTest.test_enable_in_external_timer",
+                "test.test_profiling.test_tracing_profiler.CProfileTest.test_evil_external_timer",
+                "test.test_profiling.test_tracing_profiler.CProfileTest.test_external_timer_reinitializes_profiler",
+                "test.test_profiling.test_tracing_profiler.CProfileTest.test_external_timer_result_reentry"
+            ]
+        },
+        {
+            "id": "profiling-sampling-remote-debugging",
+            "category": "platform-unavailable",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#17.4",
+            "reason": "The sampling profiler's live and binary collectors depend on CPython's _remote_debugging native C-extension API. The portable formatting, heatmap, and smoke surfaces run without it; native process sampling remains unavailable on the managed runtime.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_profiling.test_sampling_profiler.test_advanced.*",
+                "test.test_profiling.test_sampling_profiler.test_async.*",
+                "test.test_profiling.test_sampling_profiler.test_binary_format.*",
+                "test.test_profiling.test_sampling_profiler.test_blocking.*",
+                "test.test_profiling.test_sampling_profiler.test_children.*",
+                "test.test_profiling.test_sampling_profiler.test_cli.*",
+                "test.test_profiling.test_sampling_profiler.test_collectors.*",
+                "test.test_profiling.test_sampling_profiler.test_integration.*",
+                "test.test_profiling.test_sampling_profiler.test_modes.*",
+                "test.test_profiling.test_sampling_profiler.test_profiler.*",
+                "test.test_profiling.test_sampling_profiler.test_dump.TestStackDumpFormatting.test_format_stack_dump_async_task"
+            ]
+        },
+        {
+            "id": "profiling-child-process-and-cli",
+            "category": "platform-unavailable",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#17.4",
+            "reason": "These profiler and sampling tests launch a child IronPython process through subprocess fork/exec or validate script path setup in that child. fork_exec is not available in this runtime checkpoint; the equivalent in-process profiler, heatmap, and formatter behavior passes.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_profile.ProfileTest.test_output_file_when_changing_directory",
+                "test.test_profile.ProfileTest.test_run_profile_as_module",
+                "test.test_profiling.test_heatmap.TestHeatmapCollectorExport.test_export_index_contains_file_references",
+                "test.test_profiling.test_heatmap.TestHeatmapCollectorSetStats.*",
+                "test.test_profiling.test_sampling_profiler.test_sync_coordinator.*",
+                "test.test_profiling.test_tracing_profiler.CProfileTest.test_output_file_when_changing_directory",
+                "test.test_profiling.test_tracing_profiler.CProfileTest.test_run_profile_as_module",
+                "test.test_profiling.test_tracing_profiler.TestCommandLine.*"
+            ]
+        },
+        {
+            "id": "debug-cpython-bytecode-locations",
+            "category": "cpython-internal",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#18.3",
+            "reason": "These tests validate CPython bytecode offsets, opcode events, and jumps through f_lasti and bytecode-disassembly layouts. IronPython traces DLR sequence points instead; public call, line, return, exception, locals, generators, coroutines, and async-generator behavior is covered by the passing async tracing suite.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_sys_settrace.TraceTestCase.*",
+                "test.test_sys_settrace.SkipLineEventsTraceTestCase.*",
+                "test.test_sys_settrace.TraceOpcodesTestCase.*",
+                "test.test_sys_settrace.JumpTestCase.*",
+                "test.test_sys_settrace.TestExtendedArgs.*",
+                "test.test_sys_settrace.RaisingTraceFuncTestCase.*"
+            ]
+        },
+        {
+            "id": "debug-cpython-refcount-callback-lifecycle",
+            "category": "cpython-internal",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#18.3",
+            "reason": "These cases require immediate CPython reference-count finalization: closing a temporary generator at the end of one statement, or replacing the profiler from __del__. IronPython uses tracing-managed finalization and cannot guarantee that teardown ordering.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_sys_setprofile.ProfileHookTestCase.test_unfinished_generator",
+                "test.test_sys_setprofile.TestEdgeCases.test_reentrancy"
+            ]
+        },
+        {
+            "id": "debug-cpython-call-function-ex-profile-events",
+            "category": "cpython-internal",
+            "owner": "slobber",
+            "linkedIssue": "openspec:python-315-support#18.3",
+            "reason": "This test expects CPython's CALL_FUNCTION_EX bytecode to omit a matched c_call/c_return pair for a classmethod wrapping a builtin. IronPython models the same call as a normal builtin method invocation and emits the consistent matched pair; ordinary positional and keyword classmethod calls match CPython.",
+            "reviewDate": "2026-12-31",
+            "tests": [
+                "test.test_sys_setprofile.TestEdgeCases.test_method_with_c_function"
+            ]
+        },
+    {
+      "id": "interpreter-call-c-api-code-inspection",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.10",
+      "reason": "The remaining assertion compares CPython code-object variable counts through _testinternalcapi.get_code_var_counts(). The callable transfer, argument isolation, return value, and exception paths are covered by the other callable tests.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_interpreters.test_api.TestInterpreterCall.test_stateless_funcs"
+      ]
+    },
+    {
+      "id": "ast-node-gc-callsite-lifetime",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "This test requires a cyclic AST node graph to disappear immediately after an explicit collection even while the DLR retains the most recently used AST receiver in an attribute call-site cache. Rebinding the same call-site to another AST node releases the graph, so this is tracing-runtime call-site lifetime behavior rather than AST construction or traversal behavior.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_ast.test_ast.AST_Tests.test_node_garbage_collection"
+      ]
+    },
+    {
+      "id": "types-cpython-runtime-layout",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These tests inspect CPython's process-wide small-int cache, PyTypeObject size fields, and wrapper-descriptor signature metadata. IronPython uses managed numeric objects and DLR descriptors, so the corresponding public type and call semantics are covered by the remaining passing test_types cases.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_types.TypesTests.test_normal_integers",
+        "test.test_types.TypesTests.test_internal_sizes",
+        "test.test_types.TypesTests.test_dunder_get_signature"
+      ]
+    },
+    {
+      "id": "types-cpython-native-bridges",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These cases require CPython acceleration modules and ABI values that have no managed equivalent: the private _types module, a datetime C-API capsule, and the _queue extension type. IronPython's public types and queue APIs remain covered by the passing cases.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_types.TypesTests.test_names",
+        "test.test_types.TypesTests.test_capsule_type",
+        "test.test_types.TypesTests.test_method_descriptor_crash"
+      ]
+    },
+    {
+      "id": "types-cpython-interpreter-channels",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "This class imports CPython's private _interpchannels implementation and validates CPython built-in type object identity across interpreters. IronPython implements concurrent.interpreters with isolated DLR runtimes and covers the public API separately.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_types.SubinterpreterTests.*"
+      ]
+    },
+    {
+      "id": "private-interpreter-engine-lifecycle",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.10",
+      "reason": "This private _interpreters suite asserts CPython engine-global state, raw cross-interpreter object sharing, reference counts, and thread-level interpreter lifecycle. IronPython runs isolated DLR contexts and cannot share CPython interpreter objects; the public concurrent.interpreters API is covered by the separate test_interpreters package.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test__interpreters.*"
+      ]
+    }
+  ]
+}

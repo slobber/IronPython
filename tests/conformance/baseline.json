@@ -1,0 +1,39 @@
+{
+  "cpython": {
+    "tag": "v3.15.2",
+    "commit": "a4ed3466611d5941876ff91610601eb29543a5ff"
+  },
+  "pyright": {
+    "commit": "2981f9f1ce41be5c15667da1f7a3cfda4f245089"
+  },
+  "standardLibrary": {
+    "repository": "../IronPython.StdLib",
+    "branch": "python-3.15",
+    "libPath": "lib"
+  },
+  "platforms": [
+    "windows-x64",
+    "windows-arm64",
+    "linux-x64",
+    "linux-arm64",
+    "macos-arm64"
+  ],
+  "frameworks": [
+    "net10.0",
+    "net11.0"
+  ],
+  "inScopeCategories": [
+    "language",
+    "stdlib",
+    "typing",
+    "async",
+    "native-module"
+  ],
+  "waiverCategories": [
+    "platform-unavailable",
+    "cpython-c-api",
+    "cpython-internal",
+    "stress-resource",
+    "product-boundary"
+  ]
+}
