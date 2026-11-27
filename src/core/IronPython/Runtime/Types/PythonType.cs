@@ -77,6 +77,10 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         private static int MasterVersion = 1;
         private static readonly CommonDictionaryStorage _pythonTypes = new CommonDictionaryStorage();
         private static readonly object _subtypesLock = new object();
+        private static readonly HashSet<Type> AstFieldsDeleted = new();
+
+        internal static bool IsAstFieldsDeleted(Type type)
+            => AstFieldsDeleted.Contains(type);
         internal static readonly Func<string, Exception, Exception> DefaultMakeException = (message, innerException) => new Exception(message, innerException);
         internal static readonly Func<string, Exception> DefaultMakeExceptionNoInnerException = (message) => new Exception(message);
 
@@ -291,18 +295,22 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         }
 
         [SpecialName, PropertyMethod, WrapperDescriptor]
-        public static PythonTuple Get__type_params__([NotNone] PythonType self) {
-            if (self.TryResolveSlot(
-                    DefaultContext.Default,
+        public static object Get__type_params__([NotNone] PythonType self) {
+            // __type_params__ is an attribute of the type definition itself and
+            // is not inherited. Resolve only the type dictionary here; looking
+            // through the normal slot resolver finds this wrapper descriptor
+            // on non-generic types and invokes it recursively.
+            if (self._dict is not null
+                && self._dict.TryGetValue(
                     "__type_params__",
-                    out PythonTypeSlot typeParamsSlot)
+                    out PythonTypeSlot? typeParamsSlot)
+                && typeParamsSlot is not null
                 && typeParamsSlot.TryGetValue(
                     DefaultContext.Default,
                     self,
                     self,
-                    out object typeParams)
-                && typeParams is PythonTuple typeParamsTuple) {
-                return typeParamsTuple;
+                    out object? typeParams)) {
+                return typeParams!;
             }
             return PythonTuple.EMPTY;
         }
@@ -813,6 +821,21 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
         public object __getattribute__(CodeContext/*!*/ context, string name) {
             object value;
+            if (name == "__type_params__") {
+                return Get__type_params__(this);
+            }
+            if (name == "_fields"
+                && IsAstType
+                && AstFieldsDeleted.Contains(UnderlyingSystemType)) {
+                throw PythonOps.AttributeError(
+                    "type object '{0}' has no attribute '_fields'",
+                    Name);
+            }
+            if (_dict is not null
+                && _dict.TryGetValue(name, out PythonTypeSlot slot)
+                && slot.TryGetValue(context, null, this, out value)) {
+                return value;
+            }
             if (TryGetBoundCustomMember(context, name, out value)) {
                 return value;
             }
@@ -845,6 +868,11 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 }
 
                 if (UnderlyingSystemType.IsGenericTypeDefinition) {
+                    if (args.Length == 1
+                        && args[0] is PythonTuple { Count: 0 }) {
+                        throw PythonOps.ValueError(
+                            "The number of generic arguments provided doesn't equal the arity of the generic type definition.\r\nParameter name: typeArguments");
+                    }
                     Type[] typeArguments = args
                         .Select(argument => argument is PythonType pythonType
                             ? pythonType.UnderlyingSystemType
@@ -1030,11 +1058,72 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         }
 
         public void __setattr__(CodeContext/*!*/ context, string name, object value) {
+            if (IsAstType) {
+                if (name == "_fields") {
+                    AstFieldsDeleted.Remove(UnderlyingSystemType);
+                }
+                EnsureDict();
+                _dict[name] = ToTypeSlot(value);
+                _cachedTypeGets?.Clear();
+                _cachedTypeTryGets?.Clear();
+                UpdateVersion();
+                return;
+            }
+
+            // CLR namespaces and types also act as importlib modules. Module
+            // metadata must be attached even though other CLR type attributes
+            // remain immutable.
+            if (IsSystemType && IsModuleMetadataAttribute(name)) {
+                EnsureDict();
+                _dict[name] = ToTypeSlot(value);
+                _cachedTypeGets?.Clear();
+                _cachedTypeTryGets?.Clear();
+                UpdateVersion();
+                return;
+            }
+
             SetCustomMember(context, name, value);
         }
 
+        internal static bool IsModuleMetadataAttribute(string name)
+            => name is "__loader__"
+                or "__package__"
+                or "__spec__"
+                or "__path__"
+                or "__file__";
+
+        internal bool IsAstType
+            => typeof(IronPython.Modules._ast.AST)
+                .IsAssignableFrom(UnderlyingSystemType);
+
         public PythonList __subclasses__(CodeContext/*!*/ context) {
             PythonList ret = new PythonList();
+
+            if (IsAstType) {
+                Type[] nestedTypes = typeof(IronPython.Modules._ast)
+                    .GetNestedTypes();
+                if (UnderlyingSystemType
+                    == typeof(IronPython.Modules._ast.expr)) {
+                    foreach (string name in IronPython.Modules.AstDocumentation
+                        .ModernExprOrder) {
+                        Type nested = nestedTypes.FirstOrDefault(
+                            type => type.Name == name);
+                        if (nested is not null) {
+                            ret.AddNoLock(
+                                DynamicHelpers.GetPythonTypeFromType(nested));
+                        }
+                    }
+                } else {
+                    foreach (Type nested in nestedTypes) {
+                        if (nested.BaseType == UnderlyingSystemType) {
+                            ret.AddNoLock(
+                                DynamicHelpers.GetPythonTypeFromType(nested));
+                        }
+                    }
+                }
+                return ret;
+            }
+
             var subtypes = SubTypes;
 
             if (subtypes != null) {
@@ -1060,6 +1149,12 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         /// Returns true if the specified object is an instance of this type.
         /// </summary>
         public virtual bool __instancecheck__(object instance) {
+            if (IsSystemType
+                && instance is IronPython.Runtime.Exceptions.PythonExceptions.BaseException pythonException
+                && UnderlyingSystemType.IsInstanceOfType(
+                    pythonException.clsException)) {
+                return true;
+            }
             return SubclassImpl(DynamicHelpers.GetPythonType(instance));
         }
 
@@ -1570,6 +1665,10 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         /// </summary>
         internal bool TryLookupSlot(CodeContext context, string name, out PythonTypeSlot slot) {
             if (IsSystemType) {
+                if (_dict is not null
+                    && _dict.TryGetValue(name, out slot)) {
+                    return true;
+                }
                 return PythonBinder.GetBinder(context).TryLookupSlot(context, this, name, out slot);
             }
 
@@ -1582,6 +1681,11 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         internal bool TryResolveSlot(CodeContext context, string name, out PythonTypeSlot slot) {
             for (int i = 0; i < _resolutionOrder.Count; i++) {
                 PythonType dt = _resolutionOrder[i];
+                if (dt._dict is not null
+                    && dt._dict.TryGetValue(name, out slot)
+                    && slot.TryGetValue(context, null, dt, out object value)) {
+                    return true;
+                }
 
                 // don't look at interfaces - users can inherit from them, but we resolve members
                 // via methods implemented on types and defined by Python.
@@ -1686,9 +1790,7 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         }
 
         internal void SetSystemMember(string name, object value) {
-            if (_dict is null) {
-                return;
-            }
+            EnsureDict();
             _dict[name] = ToTypeSlot(value);
             UpdateVersion();
         }
@@ -1709,6 +1811,24 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
         internal bool DeleteCustomMember(CodeContext/*!*/ context, string name) {
             Debug.Assert(context != null);
+
+            if (IsAstType && name == "_fields") {
+                AstFieldsDeleted.Add(UnderlyingSystemType);
+                _cachedTypeGets?.Clear();
+                _cachedTypeTryGets?.Clear();
+                UpdateVersion();
+                return true;
+            }
+
+            if (IsSystemType
+                && _dict is not null
+                && _dict.Remove(name)) {
+                _dict[name] = DeletedMemberSlot.Instance;
+                _cachedTypeGets?.Clear();
+                _cachedTypeTryGets?.Clear();
+                UpdateVersion();
+                return true;
+            }
 
             PythonTypeSlot dts;
             if (TryResolveSlot(context, name, out dts)) {
@@ -1741,6 +1861,10 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             return true;
         }
 
+        private sealed class DeletedMemberSlot : PythonTypeSlot {
+            internal static readonly DeletedMemberSlot Instance = new();
+        }
+
         internal bool TryGetBoundCustomMember(CodeContext context, string name, out object value) {
             PythonTypeSlot dts;
             if (TryResolveSlot(context, name, out dts) &&
@@ -1762,6 +1886,11 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         #region IFastGettable Members
 
         T IFastGettable.MakeGetBinding<T>(CallSite<T> site, PythonGetMemberBinder/*!*/ binder, CodeContext context, string name) {
+            if (IsAstType || name == "__type_params__") {
+                // Dynamic AST members and the metatype's __type_params__
+                // descriptor need Python-level lookup rather than a cached slot.
+                return null;
+            }
             return (T)(object)new MetaPythonType.FastGetBinderHelper(this, context, binder).GetBinding();
         }
 

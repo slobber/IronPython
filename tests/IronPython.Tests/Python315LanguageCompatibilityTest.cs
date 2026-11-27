@@ -411,6 +411,37 @@ namespace IronPython.Tests {
         }
 
         [Test]
+        public void TypeParametersAreNotInheritedOrRecursive() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "class Generic[T]:\n" +
+                "    pass\n" +
+                "class Plain:\n" +
+                "    pass\n" +
+                "class Derived(Generic):\n" +
+                "    pass\n" +
+                "import typing\n" +
+                "type_parameters_ok = (\n" +
+                "    Generic.__type_params__[0].__name__ == 'T'\n" +
+                "    and Plain.__type_params__ == ()\n" +
+                "    and Derived.__type_params__ == ()\n" +
+                "    and type.__type_params__ == ()\n" +
+                "    and not isinstance(None, typing.Iterable)\n" +
+                "    and isinstance([], typing.Iterable)\n" +
+                "    and issubclass(list, typing.Iterable)\n" +
+                "    and not issubclass(int, typing.Iterable)\n" +
+                "    and (setattr(Plain, '__type_params__', 'custom') is None)\n" +
+                "    and Plain.__type_params__ == 'custom'\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("type_parameters_ok"),
+                Is.True);
+        }
+
+        [Test]
         public void PopulatesClassAnnotationsForDataclasses() {
             ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();

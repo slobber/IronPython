@@ -241,7 +241,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 mode,
                 flags,
                 dont_inherit,
-                _feature_version);
+                _feature_version,
+                optimize);
         }
 
         [Documentation("")] // provided by first overload
@@ -261,12 +262,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             var sourceCodeKind = ValidateCompileMode(mode);
 
             if (source.Contains('\0')) {
-#if PYTHON_34
-                throw PythonOps.TypeError("source code string cannot contain null bytes");
-#else
-                // TODO: SyntaxError in 3.11
-                throw PythonOps.ValueError("source code string cannot contain null bytes");
-#endif
+                throw PythonOps.SyntaxError(
+                    "source code string cannot contain null bytes");
             }
 
             var sourceUnit = context.LanguageContext.CreateSnippet(source, sfilename, sourceCodeKind);
@@ -277,7 +274,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 mode,
                 flags,
                 dont_inherit,
-                _feature_version);
+                _feature_version,
+                optimize);
         }
 
         private static SourceCodeKind ValidateCompileMode(string mode) {
@@ -296,7 +294,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             string mode,
             object? flags,
             bool dont_inherit,
-            int featureVersion) {
+            int featureVersion,
+            int optimize) {
             bool astOnly = false;
             int iflags = flags != null ? Converter.ConvertToInt32(flags) : 0;
             if ((iflags & _ast.PyCF_ONLY_AST) != 0) {
@@ -307,6 +306,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             bool inheritContext = GetCompilerInheritance(dont_inherit);
             CompileFlags cflags = GetCompilerFlags(iflags);
             PythonCompilerOptions opts = GetRuntimeGeneratedCodeCompilerOptions(context, inheritContext, cflags);
+            opts.FeatureVersion = featureVersion;
             if ((cflags & CompileFlags.CO_DONT_IMPLY_DEDENT) != 0) {
                 opts.DontImplyDedent = true;
             }
@@ -318,7 +318,13 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
             return !astOnly ?
                 (object)FunctionCode.FromSourceUnit(sourceUnit, opts, true) :
-                (object)_ast.BuildAst(context, sourceUnit, opts, mode);
+                (object)_ast.BuildAst(
+                    context,
+                    sourceUnit,
+                    opts,
+                    mode,
+                    (iflags & _ast.PyCF_TYPE_COMMENTS) != 0,
+                    optimize > 0);
         }
 
         public static PythonType complex => TypeCache.Complex;

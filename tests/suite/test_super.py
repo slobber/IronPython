@@ -11,7 +11,7 @@
 
 import sys
 import warnings
-from test.support import check_warnings
+from test.support.warnings_helper import check_warnings
 
 from iptest import IronPythonTestCase, is_cli, run_test
 

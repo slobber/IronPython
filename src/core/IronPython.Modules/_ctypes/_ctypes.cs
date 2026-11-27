@@ -39,6 +39,7 @@ namespace IronPython.Modules {
         private static Dictionary<int, Type> _nativeTypes = new Dictionary<int, Type>();  // native types of the specified size for marshalling
         private static StringAtDelegate _stringAt = StringAt, _wstringAt = WStringAt;     // delegates for wchar/char functions we hand addresses out to (just keeping it alive)
         private static CastDelegate _cast = Cast;                                         // delegate for cast function whose address we hand out (just keeping it alive)
+        private static MemoryViewAtDelegate _memoryviewAt = MemoryViewAt;
 
         public const string __version__ = "1.1.0";
 
@@ -46,6 +47,7 @@ namespace IronPython.Modules {
         private delegate IntPtr CastDelegate(IntPtr data, IntPtr obj, IntPtr type);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate IntPtr StringAtDelegate(IntPtr addr, int length);
+        private delegate IntPtr MemoryViewAtDelegate(IntPtr addr, IntPtr length, int readOnly);
 
         [SpecialName]
         public static void PerformModuleReload(PythonContext/*!*/ context, PythonDictionary/*!*/ dict) {
@@ -157,6 +159,12 @@ namespace IronPython.Modules {
         public static object _wstring_at_addr {
             get {
                 return Marshal.GetFunctionPointerForDelegate(_wstringAt).ToPython();
+            }
+        }
+
+        public static object _memoryview_at_addr {
+            get {
+                return Marshal.GetFunctionPointerForDelegate(_memoryviewAt).ToPython();
             }
         }
 
@@ -676,6 +684,19 @@ namespace IronPython.Modules {
             }
 
             return GCHandle.ToIntPtr(GCHandle.Alloc(res));
+        }
+
+        private static IntPtr MemoryViewAt(IntPtr src, IntPtr len, int readOnly) {
+            if (len < IntPtr.Zero) {
+                throw PythonOps.ValueError("memoryview size cannot be negative");
+            }
+            if ((long)len > int.MaxValue) {
+                throw PythonOps.OverflowError("memoryview size is too large");
+            }
+
+            var result = new MemoryView(
+                MemoryHolder.ReadBytes(src, 0, checked((int)(long)len)));
+            return GCHandle.ToIntPtr(GCHandle.Alloc(result));
         }
 
         private static IntPtr GetHandleFromObject(object dll, string errorMsg) {

@@ -169,7 +169,7 @@ namespace IronPython.Modules {
         public static readonly JitInfo _jit = new();
         public static readonly Monitoring monitoring = new();
 
-        [PythonType("_JitInfo")]
+        [PythonType("_JitInfo"), PythonHidden]
         public sealed class JitInfo {
             public bool is_available() => false;
 
@@ -178,7 +178,7 @@ namespace IronPython.Modules {
             public bool is_active() => false;
         }
 
-        [PythonType("monitoring")]
+        [PythonType("monitoring"), PythonHidden]
         public sealed class Monitoring {
             public const int DEBUGGER_ID = 0;
             public const int COVERAGE_ID = 1;
@@ -250,7 +250,7 @@ namespace IronPython.Modules {
             }
         }
 
-        [PythonType("monitoring.events")]
+        [PythonType("monitoring.events"), PythonHidden]
         public sealed class MonitoringEvents {
             public const int PY_START = 1 << 0;
             public const int PY_RESUME = 1 << 1;

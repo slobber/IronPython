@@ -474,6 +474,15 @@ namespace IronPython.Runtime.Operations {
             }
 
             if (!(typeinfo is PythonType dt)) {
+                if (TryGetBoundAttr(
+                        context,
+                        typeinfo,
+                        "__subclasscheck__",
+                        out object? subclassCheck)) {
+                    return Converter.ConvertToBoolean(
+                        PythonCalls.Call(context, subclassCheck, c));
+                }
+
                 if (!PythonOps.TryGetBoundAttr(typeinfo, "__bases__", out object? bases)) {
                     //!!! deal with classes w/ just __bases__ defined.
                     throw PythonOps.TypeErrorForBadInstance("issubclass(): {0} is not a class nor a tuple of classes", typeinfo);
@@ -539,6 +548,22 @@ namespace IronPython.Runtime.Operations {
 
             if (typeinfo is PythonTuple tt) {
                 return IsInstance(context, o, tt);
+            }
+
+            if (typeinfo is PythonType pythonType
+                && pythonType.__instancecheck__(o)) {
+                return true;
+            }
+
+            if (typeinfo is not PythonType
+                && typeinfo is not Type
+                && TryGetBoundAttr(
+                    context,
+                    typeinfo,
+                    "__instancecheck__",
+                    out object? instanceCheck)) {
+                return Converter.ConvertToBoolean(
+                    PythonCalls.Call(context, instanceCheck, o));
             }
 
             PythonType odt = DynamicHelpers.GetPythonType(o);

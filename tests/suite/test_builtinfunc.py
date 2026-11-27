@@ -36,7 +36,7 @@ top_level_dir = dir()
 x = 10
 y = 20
 
-import collections
+import builtins
 from functools import cmp_to_key, reduce
 from operator import neg
 import random
@@ -44,7 +44,7 @@ import random
 from iptest import IronPythonTestCase, is_cli, is_netcoreapp, run_test, big
 
 def callable(x):
-    return isinstance(x, collections.Callable)
+    return builtins.callable(x)
 
 def run_test_not_in_globals(self):
     self.assertRaises(NameError, lambda: __dict__)

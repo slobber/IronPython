@@ -48,7 +48,12 @@ internal sealed class PythonConsoleHost : ConsoleHost {
 
     protected override IConsole CreateConsole(ScriptEngine engine, CommandLine commandLine, ConsoleOptions options) {
         PythonConsoleOptions pyoptions = (PythonConsoleOptions)options;
-        return pyoptions.BasicConsole ? new BasicConsole(options) : new SuperConsole(commandLine, options);
+        // SuperConsole needs a real console handle for ReadKey. When input is
+        // redirected, ReadKey throws and the interactive loop treats the error
+        // as failing input, printing it forever instead of observing EOF.
+        return pyoptions.BasicConsole || Console.IsInputRedirected
+            ? new BasicConsole(options)
+            : new SuperConsole(commandLine, options);
     }
 
     protected override ConsoleOptions ParseOptions(string[] args, ScriptRuntimeSetup runtimeSetup, LanguageSetup languageSetup) {

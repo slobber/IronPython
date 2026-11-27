@@ -130,18 +130,31 @@ namespace IronPython.Runtime.Types {
         public object __call__(
             CodeContext context,
             [NotNone] params object?[] args) {
-            return PythonCalls.Call(context, __origin__, args)!;
+            object result = PythonCalls.Call(context, __origin__, args)!;
+            SetOrigClass(context, result);
+            return result;
         }
 
         public object __call__(
             CodeContext context,
             [ParamDictionary] IDictionary<object, object> keywordArgs,
             [NotNone] params object?[] args) {
-            return PythonCalls.CallWithKeywordArgs(
+            object result = PythonCalls.CallWithKeywordArgs(
                 context,
                 __origin__,
                 args,
                 keywordArgs)!;
+            SetOrigClass(context, result);
+            return result;
+        }
+
+        private void SetOrigClass(CodeContext context, object instance) {
+            try {
+                PythonOps.SetAttr(context, instance, "__orig_class__", this);
+            } catch (Exception) {
+                // Mirrors typing.GenericAlias: instances without writable attributes
+                // are still valid construction targets.
+            }
         }
 
         [SpecialName]
@@ -202,6 +215,16 @@ namespace IronPython.Runtime.Types {
 
         public PythonTuple __mro_entries__([NotNone] object bases) {
             return PythonTuple.MakeTuple(__origin__);
+        }
+
+        public bool __instancecheck__([NotNone] object instance) {
+            throw PythonOps.TypeError(
+                "Subscripted generics cannot be used with class and instance checks");
+        }
+
+        public bool __subclasscheck__([NotNone] object subclass) {
+            throw PythonOps.TypeError(
+                "Subscripted generics cannot be used with class and instance checks");
         }
 
         public UnionType __or__(object? other) {

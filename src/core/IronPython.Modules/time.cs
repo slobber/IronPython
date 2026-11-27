@@ -426,6 +426,29 @@ namespace IronPython.Modules {
                         case 'A': newFormat.Add(new FormatInfo("dddd")); break;
                         case 'b': newFormat.Add(new FormatInfo("MMM")); break;
                         case 'B': newFormat.Add(new FormatInfo("MMMM")); break;
+                        case 'O':
+                            if (i + 1 == format.Length) {
+                                throw PythonOps.ValueError("Invalid format string");
+                            }
+                            switch (format[++i]) {
+                                case 'b': newFormat.Add(new FormatInfo("MMM")); break;
+                                case 'B': newFormat.Add(new FormatInfo("MMMM")); break;
+                                case 'c':
+                                    AddDate(newFormat);
+                                    newFormat.Add(new FormatInfo(FormatInfoType.UserText, " "));
+                                    AddTime(newFormat);
+                                    break;
+                                case 'd': newFormat.Add(new FormatInfo("dd")); break;
+                                case 'H': newFormat.Add(new FormatInfo("HH")); break;
+                                case 'I': newFormat.Add(new FormatInfo("hh")); break;
+                                case 'm': newFormat.Add(new FormatInfo("MM")); break;
+                                case 'M': newFormat.Add(new FormatInfo("mm")); break;
+                                case 'S': newFormat.Add(new FormatInfo("ss")); break;
+                                case 'w': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "w")); break;
+                                case 'y': newFormat.Add(new FormatInfo("yy")); break;
+                                default: throw PythonOps.ValueError("Invalid format string");
+                            }
+                            break;
                         case 'c':
                             AddDate(newFormat);
                             newFormat.Add(new FormatInfo(FormatInfoType.UserText, " "));
@@ -437,6 +460,11 @@ namespace IronPython.Modules {
                         case 'm': newFormat.Add(new FormatInfo("MM")); break;
                         case 'M': newFormat.Add(new FormatInfo("mm")); break;
                         case 'p': newFormat.Add(new FormatInfo("tt")); break;
+                        case 'r':
+                            AddTime(newFormat);
+                            newFormat.Add(new FormatInfo(FormatInfoType.UserText, " "));
+                            newFormat.Add(new FormatInfo("tt"));
+                            break;
                         case 'S': newFormat.Add(new FormatInfo("ss")); break;
                         case 'x': AddDate(newFormat); break;
                         case 'X': AddTime(newFormat); break;

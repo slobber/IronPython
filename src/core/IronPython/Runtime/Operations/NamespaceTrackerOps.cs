@@ -104,6 +104,9 @@ namespace IronPython.Runtime.Operations {
         /// </summary>
         [SpecialName]
         public static void SetMember(CodeContext context, NamespaceTracker self, string name, object? value) {
+            if (!PythonType.IsModuleMetadataAttribute(name)) {
+                throw PythonOps.AttributeErrorForMissingAttribute(self, name);
+            }
             s_moduleAttributes.GetOrCreateValue(self).Values[name] = value;
         }
 
