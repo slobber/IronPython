@@ -37,6 +37,16 @@ Do not reuse:
 - [x] 2.14 x86 executable solution entries are removed.
 - [x] 2.19 Build and tests consume the Python 3.15 sibling standard library.
 - [x] 2.20 The external standard-library directory is `IronPython.StdLib`.
+- [x] 3.1 Main package identity is `CyberStone.IronPython`.
+- [x] 3.2 Standard-library package identity is
+  `CyberStone.IronPython.StdLib`.
+- [x] 3.3 Console package identity is `CyberStone.IronPython.Console`.
+- [x] 3.4 CLR assembly and namespace names remain `IronPython`.
+- [x] 3.5 Package metadata uses the CyberStone distribution identity.
+- [x] 3.6 Public README and package documentation target Python 3.15.2.
+- [x] 3.7 Language and product versions are documented separately.
+- [x] 3.8 Compatibility boundaries and unsupported C extensions are documented.
+- [x] 3.9 NumSharp/.NET numerical interop is documented as the supported path.
 - [x] 9.1 The handwritten parser lineage remains the production parser.
 - [x] 9.2 Pyright-aligned modern syntax port has started; see the migration
   document for the active method mapping.
