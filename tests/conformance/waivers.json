@@ -25,6 +25,28 @@
       ]
     },
     {
+      "id": "positional-only-annotation-bytecode-fold",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#15.19",
+      "reason": "This test validates CPython's bytecode constant folding for an annotation expression emitted inside __annotate__. IronPython preserves the annotation value and signature semantics but does not emit CPython bytecode, so the public behavior is covered by the remaining positional-only and annotation tests.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_positional_only_arg.PositionalOnlyTestCase.test_annotations_constant_fold"
+      ]
+    },
+    {
+      "id": "cpython-free-threading-internals",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The free-threading suite inspects CPython's per-object locking, biased-reference-count state, immortal objects, native frame layout, and free-threaded scheduler. IronPython executes on the managed .NET runtime with tracing GC and .NET thread scheduling, so the public thread and synchronization behavior is tested without reproducing CPython runtime internals.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_free_threading.*"
+      ]
+    },
+    {
       "id": "async-taskgroup-cpython-scheduling",
       "category": "cpython-internal",
       "owner": "slobber",

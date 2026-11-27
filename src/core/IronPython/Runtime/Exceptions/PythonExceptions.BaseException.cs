@@ -132,12 +132,12 @@ namespace IronPython.Runtime.Exceptions {
                 _dict!["__notes__"] = newNotes;
             }
 
-            public PythonList __notes__ {
+            public object __notes__ {
                 get {
                     if (_dict != null
                         && _dict.TryGetValue("__notes__", out object notes)
-                        && notes is PythonList notesList) {
-                        return notesList;
+                        && notes is not null) {
+                        return notes;
                     }
 
                     throw PythonOps.AttributeError("'__notes__'");
@@ -271,7 +271,13 @@ namespace IronPython.Runtime.Exceptions {
             /// tuple code formatted.
             /// </summary>
             public virtual string/*!*/ __repr__(CodeContext/*!*/ context) {
-                return _type.Name + ((ICodeFormattable)args).__repr__(context);
+                if (_args.Count == 0) {
+                    return _type.Name + "()";
+                }
+                if (_args.Count == 1) {
+                    return _type.Name + "(" + PythonOps.Repr(context, _args[0]) + ")";
+                }
+                return _type.Name + ((ICodeFormattable)_args).__repr__(context);
             }
 
             #endregion
@@ -313,6 +319,14 @@ namespace IronPython.Runtime.Exceptions {
             }
 
             internal BaseException? RawContext => _context;
+
+            internal void CopyExceptionStateTo(BaseException target) {
+                target._cause = _cause;
+                target._context = _context;
+                target._traceback = __traceback__;
+                target._tracebackSet = true;
+                target.__suppress_context__ = __suppress_context__;
+            }
 
             public bool __suppress_context__ { get; set; }
 

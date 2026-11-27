@@ -224,6 +224,7 @@ namespace IronPython.Runtime.Exceptions {
                         "derive must return an instance of BaseExceptionGroup");
                 }
                 var derived = (BaseException)result;
+                group.CopyExceptionStateTo(derived);
                 if (group.__dict__.TryGetValue(
                         "__notes__",
                         out object? notes)) {
@@ -281,7 +282,7 @@ namespace IronPython.Runtime.Exceptions {
                 var rest = new List<object>();
                 SplitChildren(context, condition, matching, rest);
                 if (matching.Count == 0) return null;
-                if (matching.Count == _exceptions.Count) {
+                if (rest.Count == 0) {
                     return this;
                 }
                 return InvokeDerive(
@@ -294,7 +295,14 @@ namespace IronPython.Runtime.Exceptions {
                 CodeContext context,
                 object condition,
                 List<object> matching,
-                List<object> rest) {
+                List<object> rest,
+                int depth = 0) {
+                int recursionLimit = context.LanguageContext.RecursionLimit;
+                if (depth >= Math.Max(10, recursionLimit - 10)) {
+                    throw PythonOps.RecursionError(
+                        "maximum recursion depth exceeded");
+                }
+
                 foreach (object exception in _exceptions) {
                     if (exception is _BaseExceptionGroup nested) {
                         if (Matches(context, condition, nested)) {
@@ -306,7 +314,8 @@ namespace IronPython.Runtime.Exceptions {
                                 context,
                                 condition,
                                 nestedMatching,
-                                nestedRest);
+                                nestedRest,
+                                depth + 1);
                             if (nestedMatching.Count != 0) {
                                 matching.Add(
                                     InvokeDerive(
