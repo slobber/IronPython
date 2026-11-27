@@ -146,7 +146,11 @@ namespace IronPython.Compiler {
                 return matchValue;
             }
 
-            MatchAs capture = new(null, CreatePatternCapture(name, start));
+            MatchAs capture = new(
+                null,
+                name == "_"
+                    ? null
+                    : CreatePatternCapture(name, start));
             capture.SetLoc(_globalParent, start, value.EndIndex);
             return capture;
         }
@@ -394,7 +398,8 @@ namespace IronPython.Compiler {
 
             if (PeekToken() is ConstantValueToken) {
                 Token token = NextToken();
-                return FinishPatternValue(token, start);
+                Expression value = FinishPatternValue(token, start);
+                return FinishComplexPatternLiteral(value, start);
             }
 
             if (PeekToken().Kind == TokenKind.Name) {

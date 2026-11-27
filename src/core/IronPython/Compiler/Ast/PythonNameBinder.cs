@@ -389,8 +389,7 @@ namespace IronPython.Compiler.Ast {
                 // TODO: figure out how to determine if this is a genexpr
                 // ReportSyntaxError("'yield' inside generator expression", node);
             } else {
-                // TODO: 'yield from' on Python 3.12
-                ReportSyntaxError(Resources.MisplacedYield, node);
+                ReportSyntaxError("'yield from' outside function", node);
             }
             return base.Walk(node);
         }

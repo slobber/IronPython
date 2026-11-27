@@ -148,7 +148,7 @@ namespace IronPython.Compiler.Ast {
                 }
 
                 if (item is StarredExpression && ++starCount > 1) {
-                    return "two starred expressions in assignment";
+                    return "multiple starred expressions in assignment";
                 }
             }
 
@@ -162,7 +162,8 @@ namespace IronPython.Compiler.Ast {
         internal override string? CheckDelete() => null;
 
         internal override string CheckAugmentedAssign()
-            => CheckAssign() ?? "illegal expression for augmented assignment";
+            => CheckAssign()
+                ?? $"'{NodeName}' is an illegal expression for augmented assignment";
 
         private static bool IsComplexAssignment(Expression expr) => !(expr is NameExpression);
 

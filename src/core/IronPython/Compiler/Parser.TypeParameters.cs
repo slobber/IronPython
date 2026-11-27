@@ -21,6 +21,7 @@ namespace IronPython.Compiler {
 
         // type_alias_stmt: "type" NAME [type_param_seq] "=" expression
         private Statement ParseTypeAliasStmt() {
+            RequireFeatureVersion(12, "type parameter syntax");
             int start = _lookahead.Span.Start;
             NextToken();
 
@@ -43,6 +44,7 @@ namespace IronPython.Compiler {
 
         // type_param_seq: "[" (type_param ",")+ "]"
         private IReadOnlyList<TypeParameterExpression> ParseTypeParameterList() {
+            RequireFeatureVersion(12, "type parameter syntax");
             Eat(TokenKind.LeftBracket);
             List<TypeParameterExpression> result = new();
             HashSet<string> names = new(System.StringComparer.Ordinal);
@@ -93,6 +95,9 @@ namespace IronPython.Compiler {
 
             Expression? defaultValue = null;
             if (MaybeEat(TokenKind.Assign)) {
+                RequireFeatureVersion(
+                    13,
+                    "type parameter defaults");
                 defaultValue = kind == "TypeVarTuple"
                     && PeekToken(TokenKind.Multiply)
                         ? new StarredExpression(ParseTestAfterStar())

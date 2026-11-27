@@ -434,7 +434,9 @@ namespace IronPython.Runtime {
 
                     str = buf.ToString();
                     if (!string.IsNullOrEmpty(str)) {
-                        expressions.Add(new ConstantExpression(str));
+                        ConstantExpression constant = new(str);
+                        parser.AttachExpression(constant);
+                        expressions.Add(constant);
                         buf.Clear();
                     }
 
@@ -468,15 +470,19 @@ namespace IronPython.Runtime {
                     }
 
                     if (debugText is not null) {
-                        expressions.Add(new ConstantExpression(debugText));
+                        ConstantExpression debug = new(debugText);
+                        parser.AttachExpression(debug);
+                        expressions.Add(debug);
                         if (conversion == default) {
                             conversion = 'r';
                         }
                     }
-                    expressions.Add(new FormattedValueExpression(
+                    FormattedValueExpression formattedValue = new(
                         expression,
                         conversion == default ? null : conversion,
-                        formatSpecExpression));
+                        formatSpecExpression);
+                    parser.AttachExpression(formattedValue);
+                    expressions.Add(formattedValue);
                     continue;
                 } else if (ch == '}') {
                     if (depth != 0) {
@@ -508,11 +514,14 @@ namespace IronPython.Runtime {
 
             str = buf.ToString();
             if (!string.IsNullOrEmpty(str)) {
-                expressions.Add(new ConstantExpression(str));
+                ConstantExpression constant = new(str);
+                parser.AttachExpression(constant);
+                expressions.Add(constant);
             }
 
             consumed = i;
             joinedStringExpression = new JoinedStringExpression(expressions);
+            parser.AttachExpression(joinedStringExpression);
             return true;
 
             void handleUnicodeError(in ReadOnlySpan<char> data, int start, int end, string reason) {

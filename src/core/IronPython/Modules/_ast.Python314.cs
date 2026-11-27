@@ -114,7 +114,7 @@ namespace IronPython.Modules {
 
             public Interpolation(
                 [NotNone] expr value,
-                [Optional] expr? str,
+                [Optional] object? str,
                 [Optional] int? conversion,
                 [Optional] expr? format_spec) : this() {
                 this.value = value;
@@ -125,7 +125,7 @@ namespace IronPython.Modules {
 
             internal Interpolation(CompilerTemplateInterpolation interpolation) : this() {
                 value = Convert(interpolation.Value);
-                str = new Constant(interpolation.Expression);
+                str = interpolation.Expression;
                 conversion = interpolation.Conversion is { Length: 1 }
                     ? interpolation.Conversion[0]
                     : -1;
@@ -136,7 +136,7 @@ namespace IronPython.Modules {
 
             public expr value { get; set; } = null!;
 
-            public expr? str { get; set; }
+            public object? str { get; set; }
 
             public int conversion { get; set; }
 
@@ -152,7 +152,7 @@ namespace IronPython.Modules {
                 };
                 return new CompilerTemplateInterpolation(
                     value.Revert(),
-                    (str as Constant)?.value as string ?? string.Empty,
+                    str as string ?? string.Empty,
                     converted,
                     format_spec?.Revert());
             }

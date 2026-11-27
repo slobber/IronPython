@@ -759,7 +759,8 @@ namespace IronPython.Compiler {
 
                 } else if ((eol_size = ReadEolnOpt(ch)) > 0) {
                     _newLineLocations.Add(CurrentIndex);
-                    if (!isTriple) {
+                    if (!isTriple
+                        && !(isFormatted && formatNesting > 0)) {
                         // backup over the eoln:
                         SeekRelative(-eol_size);
 
@@ -884,7 +885,9 @@ namespace IronPython.Compiler {
                         MarkTokenEnd();
 
                         // TODO: parse in place
-                        return new ConstantValueToken(LiteralParser.ParseImaginary(GetTokenString()));
+                        return new ConstantValueToken(
+                            LiteralParser.ParseImaginary(
+                                GetTokenString().Replace("_", string.Empty)));
 
                     case '0':
                     case '1':
@@ -1041,6 +1044,8 @@ namespace IronPython.Compiler {
         }
 
         private Token ReadFraction() {
+            bool seenDigit = false;
+            bool lastWasUnderscore = false;
             while (true) {
                 int ch = NextChar();
 
@@ -1055,10 +1060,28 @@ namespace IronPython.Compiler {
                     case '7':
                     case '8':
                     case '9':
+                        seenDigit = true;
+                        lastWasUnderscore = false;
+                        break;
+
+                    case '_':
+                        if (!seenDigit || lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
+                        lastWasUnderscore = true;
                         break;
 
                     case 'e':
                     case 'E':
+                        if (lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
                         var exp = ReadExponent();
                         if (exp != null) return exp;
 
@@ -1073,10 +1096,18 @@ namespace IronPython.Compiler {
                         MarkTokenEnd();
 
                         // TODO: parse in place
-                        return new ConstantValueToken(LiteralParser.ParseImaginary(GetTokenString()));
+                        return new ConstantValueToken(
+                            LiteralParser.ParseImaginary(
+                                GetTokenString().Replace("_", string.Empty)));
 
                     default:
                         BufferBack();
+                        if (lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
                         MarkTokenEnd();
 
                         // TODO: parse in place
@@ -1093,6 +1124,8 @@ namespace IronPython.Compiler {
                 ch = NextChar();
             }
 
+            bool seenDigit = false;
+            bool lastWasUnderscore = false;
             while (true) {
                 switch (ch) {
                     case '0':
@@ -1105,20 +1138,47 @@ namespace IronPython.Compiler {
                     case '7':
                     case '8':
                     case '9':
+                        seenDigit = true;
+                        lastWasUnderscore = false;
+                        ch = NextChar();
+                        break;
+
+                    case '_':
+                        if (!seenDigit || lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
+                        lastWasUnderscore = true;
                         ch = NextChar();
                         break;
 
                     case 'j':
                     case 'J':
+                        if (!seenDigit || lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
                         MarkTokenEnd();
 
                         // TODO: parse in place
-                        return new ConstantValueToken(LiteralParser.ParseImaginary(GetTokenString()));
+                        return new ConstantValueToken(
+                            LiteralParser.ParseImaginary(
+                                GetTokenString().Replace("_", string.Empty)));
 
                     default:
                         BufferBack();
-                        if (idx == CurrentIndex) {
+                        if (!seenDigit) {
                             return null;
+                        }
+                        if (lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
                         }
                         MarkTokenEnd();
 
@@ -1634,7 +1694,8 @@ namespace IronPython.Compiler {
 
         private object ParseFloat(string s) {
             try {
-                return LiteralParser.ParseFloat(s);
+                return LiteralParser.ParseFloat(
+                    s.Replace("_", string.Empty));
             } catch (Exception e) {
                 ReportSyntaxError(BufferTokenSpan, e.Message, ErrorCodes.SyntaxError);
                 return 0.0;

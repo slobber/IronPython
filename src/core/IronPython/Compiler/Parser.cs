@@ -66,6 +66,7 @@ namespace IronPython.Compiler {
         private int _errorCode;
         private readonly CompilerContext _context;
         private PythonAst _globalParent;
+        private readonly int _featureVersion;
 
         private static readonly char[] newLineChar = new char[] { '\n' };
         private static readonly char[] whiteSpace = { ' ', '\t' };
@@ -83,6 +84,9 @@ namespace IronPython.Compiler {
             ErrorSink = errorSink;
             ParserSink = parserSink;
             _context = context;
+            _featureVersion =
+                (context.Options as PythonCompilerOptions)?.FeatureVersion
+                ?? -1;
 
             Reset(tokenizer.SourceUnit, languageFeatures);
         }
@@ -152,7 +156,14 @@ namespace IronPython.Compiler {
             }
             expression = statement?.Expression;
             if (expression is ParenthesisExpression paren) expression = paren.Expression;
+            if (expression is not null) {
+                expression.SetLoc(ast, expression.IndexSpan);
+            }
             return !(expression is null);
+        }
+
+        internal void AttachExpression(Expression expression) {
+            expression.SetLoc(_globalParent, expression.IndexSpan);
         }
 
 #nullable restore
@@ -339,6 +350,16 @@ namespace IronPython.Compiler {
 
         #region Error Reporting
 
+        private void RequireFeatureVersion(int minor, string feature) {
+            if (_featureVersion >= 0 && _featureVersion < minor) {
+                ReportSyntaxError(
+                    _lookahead.Span.Start,
+                    _lookahead.Span.End,
+                    $"{feature} requires Python 3.{minor} or greater",
+                    ErrorCodes.SyntaxError);
+            }
+        }
+
         private void ReportSyntaxError(TokenWithSpan t, int errorCode = ErrorCodes.SyntaxError) {
             ReportSyntaxError(t.Token, t.Span, errorCode, true);
         }
@@ -435,6 +456,7 @@ namespace IronPython.Compiler {
                     return ParseAsyncStmt();
                 default:
                     if (IsMatchStatementStart()) {
+                        RequireFeatureVersion(10, "pattern matching");
                         return ParseMatchStmt();
                     }
                     return ParseSimpleStmt();
@@ -557,7 +579,7 @@ namespace IronPython.Compiler {
                 TokenKind.KeywordFrom => ParseFromImportStmt(),
                 _ => ErrorStmt()
             };
-            return statement switch {
+            Statement lazyStatement = statement switch {
                 ImportStatement import => new ImportStatement(
                     import.Names.Cast<ModuleName>().ToArray(),
                     import.AsNames.ToArray(),
@@ -570,6 +592,12 @@ namespace IronPython.Compiler {
                     isLazy: true),
                 _ => statement
             };
+            if (!ReferenceEquals(lazyStatement, statement)) {
+                lazyStatement.SetLoc(
+                    _globalParent,
+                    statement.IndexSpan);
+            }
+            return lazyStatement;
         }
 
         // del_stmt: "del" exprlist
@@ -600,7 +628,7 @@ namespace IronPython.Compiler {
             Expression expr = null;
             var start = GetStart();
             if (!NeverTestToken(PeekToken())) {
-                expr = ParseTestList();
+                expr = ParseTestListStarExpr();
             }
 
             ReturnStatement ret = new ReturnStatement(expr);
@@ -660,19 +688,9 @@ namespace IronPython.Compiler {
                 // 1) empty
                 // 2) a single expression
                 // 3) multiple expression, in which case it's wrapped in a tuple.
-                Expression yieldResult;
-
-                bool trailingComma;
-                List<Expression> l = ParseTestList(out trailingComma);
-                if (l.Count == 0) {
-                    yieldResult = null;
-                } else if (l.Count != 1) {
-                    // make a tuple
-                    yieldResult = MakeTupleOrExpr(l, trailingComma);
-                } else {
-                    // just take the single expression
-                    yieldResult = l[0];
-                }
+                Expression yieldResult = NeverTestToken(PeekToken())
+                    ? null
+                    : ParseTestListStarExpr();
                 yieldExpression = new YieldExpression(yieldResult);
             }
 
@@ -1291,6 +1309,9 @@ namespace IronPython.Compiler {
                 }
 
                 if (MaybeEat(TokenKind.TrueDivide)) { // accept syntax for positional-only parameters from Python 3.8
+                    RequireFeatureVersion(
+                        8,
+                        "positional-only parameters");
                     if (position == 0 || readMultiply || readTrueDivide) {
                         ReportSyntaxError(_lookahead);
                         return null;
@@ -1541,6 +1562,13 @@ namespace IronPython.Compiler {
 
             if (parenthesized) {
                 Eat(TokenKind.RightParenthesis);
+                if (items.Count == 1 && MaybeEat(TokenKind.KeywordAs)) {
+                    WithItem item = items[0];
+                    items[0] = new WithItem(
+                        item.Start,
+                        item.ContextManager,
+                        ParseTest());
+                }
             }
             return items;
         }
@@ -1719,6 +1747,9 @@ namespace IronPython.Compiler {
         private Expression ParseNamedExprTest() {
             Expression expr = ParseTest();
             if (MaybeEat(TokenKind.Walrus)) {
+                RequireFeatureVersion(
+                    8,
+                    "assignment expressions");
                 if (expr is not NameExpression name) {
                     ReportSyntaxError(expr.StartIndex, expr.EndIndex, $"cannot use assignment expressions with {expr.NodeName}", ErrorCodes.SyntaxError | ErrorCodes.NoCaret);
                     ParseTest();
@@ -1850,12 +1881,20 @@ namespace IronPython.Compiler {
         private TryStatementHandler ParseTryStmtHandler() {
             Eat(TokenKind.KeywordExcept);
             bool isStar = MaybeEat(TokenKind.Multiply);
+            if (isStar) {
+                RequireFeatureVersion(
+                    11,
+                    "exception groups");
+            }
 
             var start = GetStart();
             Expression test = null, target = null;
             if (PeekToken().Kind != TokenKind.Colon) {
                 test = ParseTest();
                 if (MaybeEat(TokenKind.Comma)) {
+                    RequireFeatureVersion(
+                        14,
+                        "unparenthesized exception groups");
                     List<Expression> exceptions = new List<Expression> { test };
                     do {
                         exceptions.Add(ParseTest());
@@ -1885,6 +1924,15 @@ namespace IronPython.Compiler {
 
             TokenWithSpan cur = _lookahead;
             List<Statement> l = new List<Statement>();
+
+            if (PeekToken().Kind == TokenKind.EndOfFile) {
+                ReportSyntaxError(
+                    _lookahead.Token,
+                    cur.Span,
+                    ErrorCodes.IndentationError,
+                    true);
+                return ErrorStmt();
+            }
 
             // we only read a real NewLine here because we need to adjust error reporting
             // for the interpreter.
@@ -1936,7 +1984,7 @@ namespace IronPython.Compiler {
         private void CheckSuiteEofError(TokenWithSpan cur) {
             if (MaybeEat(TokenKind.EndOfFile)) {
                 // for interactive parsing we allow the user to continue in this case
-                ReportSyntaxError(_lookahead.Token, cur.Span, ErrorCodes.SyntaxError, true);
+                ReportSyntaxError(_lookahead.Token, cur.Span, ErrorCodes.IndentationError, true);
             }
         }
 
@@ -2216,6 +2264,7 @@ namespace IronPython.Compiler {
 
         private Expression FinishJoinedString(Token t) {
             if (t is FormattedStringToken { IsTemplate: true } templateToken) {
+                RequireFeatureVersion(14, "template strings");
                 TemplateStringExpression template =
                     this.DoParseTemplateString(
                         templateToken.Image.AsSpan(),
@@ -2526,7 +2575,8 @@ namespace IronPython.Compiler {
                 arg.SetLoc(_globalParent, n.StartIndex, val.EndIndex);
                 return arg;
             } else {
-                ReportSyntaxError(IronPython.Resources.ExpectedName);
+                ReportSyntaxError(
+                    "expression cannot contain assignment, perhaps you meant \"==\"?");
                 var arg = new Keyword(null, t);
                 arg.SetLoc(_globalParent, t.StartIndex, t.EndIndex);
                 return arg;
@@ -2537,7 +2587,8 @@ namespace IronPython.Compiler {
             if (arg.Name != null) {
                 for (int i = 0; i < names.Count; i++) {
                     if (names[i] is Keyword k && k.Name == arg.Name) {
-                        ReportSyntaxError(IronPython.Resources.DuplicateKeywordArg);
+                        ReportSyntaxError(
+                            $"keyword argument repeated: {arg.Name}");
                     }
                 }
             }

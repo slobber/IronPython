@@ -59,7 +59,7 @@ namespace IronPython.Compiler.Ast {
 
         internal override string? CheckAssign() => Value.CheckAssign();
 
-        internal override string CheckDelete() => "can't use starred expression here"; // TODO: change error message in 3.9
+        internal override string CheckDelete() => "cannot delete starred";
 
         internal override MSAst.Expression TransformDelete() => Value.TransformDelete();
 
@@ -159,7 +159,7 @@ namespace IronPython.Compiler.Ast {
         }
 
         public override bool Walk(StarredExpression node) {
-            ReportSyntaxError("can't use starred expression here", node);
+            ReportSyntaxError("cannot use starred expression here", node);
             return base.Walk(node);
         }
 

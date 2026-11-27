@@ -47,11 +47,11 @@ namespace IronPython.Compiler.Ast {
 
         internal virtual ConstantExpression? ConstantFold() => null;
 
-        internal virtual string? CheckAssign() => "can't assign to " + NodeName;
+        internal virtual string? CheckAssign() => "cannot assign to " + NodeName;
 
         internal virtual string? CheckAugmentedAssign() => CheckAssign();
 
-        internal virtual string? CheckDelete() => "can't delete " + NodeName;
+        internal virtual string? CheckDelete() => "cannot delete " + NodeName;
 
         internal virtual bool IsConstant => ConstantFold()?.IsConstant ?? false;
 

@@ -47,9 +47,8 @@ namespace IronPython.Compiler.Ast {
         }
 
         internal override string CheckAssign() {
-            if (Value == null || Value is bool) {
-                return "can't assign to keyword";
-            }
+            if (Value == null) return "cannot assign to None";
+            if (Value is bool boolean) return $"cannot assign to {boolean}";
 
             return base.CheckAssign();
         }

@@ -51,9 +51,12 @@ namespace IronPython.Compiler.Ast {
         /// This property is undefined and inaccessible until the start of namebinding.
         /// </remarks>
         public ScopeStatement Parent {
-            get => _parent ?? throw new InvalidOperationException("Node.Parent is not defined before the start of namebinding.");
+            get => _parent ?? throw new InvalidOperationException(
+                "Node.Parent is not defined before the start of namebinding.");
             set => _parent = value ?? throw new ArgumentNullException(nameof(Parent));
         }
+
+        internal bool HasParent => _parent is not null;
 
         public void SetLoc(PythonAst globalParent, int start, int end) {
             SetLoc(globalParent, new IndexSpan(start, end > start ? end - start : start));

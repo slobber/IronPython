@@ -10,6 +10,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Dynamic;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -17,6 +18,7 @@ using System.Runtime.InteropServices;
 using IronPython.Compiler;
 using IronPython.Compiler.Ast;
 using IronPython.Runtime;
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
@@ -25,13 +27,28 @@ using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
 using AstExpression = IronPython.Compiler.Ast.Expression;
+using DynamicExpression = System.Linq.Expressions.Expression;
 using Generic = System.Collections.Generic;
 
 [assembly: PythonModule("_ast", typeof(IronPython.Modules._ast))]
 namespace IronPython.Modules {
     public static partial class _ast {
         public const string __version__ = "62047";
+        public const int PyCF_SOURCE_IS_UTF8 = 0x0100;
+        public const int PyCF_DONT_IMPLY_DEDENT = 0x0200;
         public const int PyCF_ONLY_AST = 0x400;
+        public const int PyCF_IGNORE_COOKIE = 0x0800;
+        public const int PyCF_TYPE_COMMENTS = 0x1000;
+        public const int PyCF_ALLOW_TOP_LEVEL_AWAIT = 0x2000;
+        public const int PyCF_ALLOW_INCOMPLETE_INPUT = 0x4000;
+        public const int PyCF_OPTIMIZED_AST =
+            PyCF_ONLY_AST | 0x8000;
+
+        [ThreadStatic]
+        private static PythonAst _conversionGlobalParent;
+
+        [ThreadStatic]
+        private static string _conversionSource;
 
         public static bool _is_deleted(object value) => false;
 
@@ -51,6 +68,7 @@ namespace IronPython.Modules {
         }
 
         internal static PythonAst ConvertToPythonAst(CodeContext codeContext, AST source, string filename) {
+            AstNodeInitializer.Validate(source);
             Statement stmt;
             PythonCompilerOptions options = new PythonCompilerOptions(ModuleOptions.ExecOrEvalCode);
             SourceUnit unit = new SourceUnit(codeContext.LanguageContext, NullTextContentProvider.Null, filename, SourceCodeKind.AutoDetect);
@@ -73,14 +91,65 @@ namespace IronPython.Modules {
             return new PythonAst(stmt, false, ModuleOptions.ExecOrEvalCode, printExpression, compilerContext, Array.Empty<int>());
         }
 
-        internal static AST BuildAst(CodeContext context, SourceUnit sourceUnit, PythonCompilerOptions opts, string mode) {
+        internal static AST BuildAst(
+            CodeContext context,
+            SourceUnit sourceUnit,
+            PythonCompilerOptions opts,
+            string mode,
+            bool typeComments = false,
+            bool optimize = false) {
             using (Parser parser = Parser.CreateParser(
                 new CompilerContext(sourceUnit, opts, ThrowingErrorSink.Default),
                 (PythonOptions)context.LanguageContext.Options)) {
 
                 PythonAst ast = parser.ParseFile(true);
-                return ConvertToAST(ast, mode);
+                PythonAst previousParent = _conversionGlobalParent;
+                string previousSource = _conversionSource;
+                _conversionGlobalParent = ast;
+                _conversionSource = sourceUnit.GetCode();
+                try {
+                    AST result = ConvertToAST(ast, mode);
+                    if (typeComments && result is Module module) {
+                        module.type_ignores = ParseTypeIgnores(
+                            sourceUnit.GetCode());
+                    }
+                    if (optimize) {
+                        AstOptimizer.Optimize(result);
+                    }
+                    return result;
+                } finally {
+                    _conversionGlobalParent = previousParent;
+                    _conversionSource = previousSource;
+                }
             }
+        }
+
+        private static PythonList ParseTypeIgnores(string source) {
+            PythonList typeIgnores = new();
+            string[] lines = source.Split('\n');
+            for (int i = 0; i < lines.Length; i++) {
+                string line = lines[i].TrimEnd('\r');
+                int comment = line.IndexOf('#');
+                if (comment < 0) {
+                    continue;
+                }
+
+                string text = line.Substring(comment + 1).TrimStart();
+                const string prefix = "type:";
+                if (!text.StartsWith(prefix, StringComparison.Ordinal)) {
+                    continue;
+                }
+
+                text = text.Substring(prefix.Length).TrimStart();
+                const string ignore = "ignore";
+                if (!text.StartsWith(ignore, StringComparison.Ordinal)) {
+                    continue;
+                }
+
+                string tag = text.Substring(ignore.Length).Trim();
+                typeIgnores.Add(new TypeIgnore(i + 1, tag));
+            }
+            return typeIgnores;
         }
 
         private static mod ConvertToAST(PythonAst pythonAst, string kind) {
@@ -106,30 +175,213 @@ namespace IronPython.Modules {
 
         public static void _install_match_args(CodeContext context) {
             foreach (Type type in typeof(_ast).GetNestedTypes()) {
-                if (!typeof(AST).IsAssignableFrom(type) || type.IsAbstract) {
+                if (!typeof(AST).IsAssignableFrom(type)) {
+                    continue;
+                }
+
+                PythonType pythonType = DynamicHelpers.GetPythonTypeFromType(type);
+                if (type.IsAbstract) {
+                    string abstractDocumentation =
+                        AstDocumentation.GetDocumentation(pythonType.Name);
+                    if (abstractDocumentation is not null) {
+                        pythonType.SetSystemMember(
+                            "__doc__",
+                            abstractDocumentation);
+                    }
                     continue;
                 }
 
                 AST instance = (AST)Activator.CreateInstance(type, nonPublic: true);
-                DynamicHelpers.GetPythonTypeFromType(type)
-                    .SetSystemMember(
-                        "__match_args__",
-                        instance._fields);
+                pythonType.SetSystemMember(
+                    "__match_args__",
+                    instance._fields);
+                pythonType.SetSystemMember(
+                    "_fields",
+                    instance._fields);
+                pythonType.SetSystemMember(
+                    "_attributes",
+                    instance._attributes);
+                pythonType.SetSystemMember(
+                    "_field_types",
+                    AstNodeInitializer.CreateFieldTypes(
+                        pythonType,
+                        instance._fields));
+                pythonType.SetSystemAnnotations(
+                    AstNodeInitializer.CreateFieldTypes(
+                        pythonType,
+                        instance._fields));
+                string documentation = AstDocumentation.GetDocumentation(
+                    pythonType.Name);
+                if (documentation is not null) {
+                    pythonType.SetSystemMember(
+                        "__doc__",
+                        documentation);
+                }
+                if (instance._attributes.Contains(nameof(AST.lineno))) {
+                    pythonType.SetSystemMember(
+                        "_attributes",
+                        PythonTuple.MakeTuple(
+                            nameof(AST.lineno),
+                            nameof(AST.col_offset),
+                            nameof(AST.end_lineno),
+                            nameof(AST.end_col_offset)));
+                }
             }
         }
 
+        public static bool _is_abstract([NotNone] PythonType type)
+            => type.UnderlyingSystemType.IsAbstract;
+
         [PythonType]
-        public abstract class AST {
+        public class AST : IDynamicMetaObjectProvider {
             protected int? _lineno; // both lineno and col_offset are expected to be int, in cpython anything is accepted
             protected int? _col_offset;
             protected int? _end_lineno;
             protected int? _end_col_offset;
+            private bool _hasInvalidLocationArgument;
+            private readonly PythonDictionary _extraAttributes = new();
 
             public PythonTuple _fields { get; protected set; } = PythonTuple.EMPTY;
 
-            public PythonTuple __match_args__ => _fields;
+            public PythonDictionary _field_types
+                => AstNodeInitializer.GetFieldTypes(this);
 
             public PythonTuple _attributes { get; protected set; } = PythonTuple.EMPTY;
+
+            public PythonDictionary __dict__ => _extraAttributes;
+
+            public object __getattribute__(
+                CodeContext context,
+                string name) {
+                if (name == "__dict__") {
+                    return _extraAttributes;
+                }
+                if (_extraAttributes.TryGetValue(name, out object value)) {
+                    return value;
+                }
+                return ObjectOps.__getattribute__(context, this, name);
+            }
+
+            public void __setattr__(
+                CodeContext context,
+                string name,
+                object value) {
+                var property = GetType().GetProperty(name);
+                if (property is not null
+                    && property.CanWrite
+                    && property.Name is not "_fields"
+                    and not "_attributes") {
+                    try {
+                        property.SetValue(this, value);
+                    } catch (ArgumentException) {
+                        _extraAttributes[name] = value;
+                    }
+                } else {
+                    _extraAttributes[name] = value;
+                }
+            }
+
+            public void __delattr__(CodeContext context, string name) {
+                if (!_extraAttributes.Remove(name)) {
+                    throw PythonOps.AttributeErrorForMissingAttribute(
+                        PythonOps.GetPythonTypeName(this),
+                        name);
+                }
+            }
+
+            DynamicMetaObject IDynamicMetaObjectProvider.GetMetaObject(
+                System.Linq.Expressions.Expression parameter)
+                => new AstMetaObject(this, parameter);
+
+            private sealed class AstMetaObject : DynamicMetaObject {
+                internal AstMetaObject(AST value, System.Linq.Expressions.Expression expression)
+                    : base(expression, BindingRestrictions.Empty, value) {
+                }
+
+                public override DynamicMetaObject BindGetMember(
+                    GetMemberBinder binder) {
+                    var owner = (AST)Value;
+                    return new DynamicMetaObject(
+                        DynamicExpression.Call(
+                            DynamicExpression.Convert(
+                                Expression,
+                                typeof(AST)),
+                            typeof(AST).GetMethod(nameof(__getattribute__))!,
+                            PythonContext.GetCodeContext(binder),
+                            DynamicExpression.Constant(
+                                binder.Name)),
+                        BindingRestrictions.GetTypeRestriction(
+                            Expression,
+                            owner.GetType()));
+                }
+
+                public override DynamicMetaObject BindSetMember(
+                    SetMemberBinder binder,
+                    DynamicMetaObject value) {
+                    var owner = (AST)Value;
+                    return new DynamicMetaObject(
+                        DynamicExpression.Block(
+                            DynamicExpression.Call(
+                                DynamicExpression.Convert(
+                                    Expression,
+                                    typeof(AST)),
+                                typeof(AST).GetMethod(nameof(__setattr__))!,
+                                PythonContext.GetCodeContext(binder),
+                                DynamicExpression.Constant(
+                                    binder.Name),
+                                DynamicExpression.Convert(
+                                    value.Expression,
+                                    typeof(object))),
+                            DynamicExpression.Convert(
+                                value.Expression,
+                                typeof(object))),
+                        BindingRestrictions.GetTypeRestriction(
+                            Expression,
+                            owner.GetType()));
+                }
+
+                public override DynamicMetaObject BindDeleteMember(
+                    DeleteMemberBinder binder) {
+                    var owner = (AST)Value;
+                    return new DynamicMetaObject(
+                        DynamicExpression.Call(
+                            DynamicExpression.Convert(
+                                Expression,
+                                typeof(AST)),
+                            typeof(AST).GetMethod(nameof(__delattr__))!,
+                            PythonContext.GetCodeContext(binder),
+                            DynamicExpression.Constant(
+                                binder.Name)),
+                        BindingRestrictions.GetTypeRestriction(
+                            Expression,
+                            owner.GetType()));
+                }
+            }
+
+            public static object __new__(
+                CodeContext context,
+                [NotNone] PythonType cls,
+                [ParamDictionary] IDictionary<object, object> keywordArgs,
+                [NotNone] params object[] positionalArgs) {
+                if (cls.UnderlyingSystemType == typeof(AST)) {
+                    PythonOps.Warn(
+                        context,
+                        PythonExceptions.DeprecationWarning,
+                        "Instantiating abstract AST node class AST is deprecated");
+                }
+                return cls.CreateInstance(context);
+            }
+
+            public void __init__(
+                CodeContext context,
+                [ParamDictionary] IDictionary<object, object> keywordArgs,
+                [NotNone] params object[] positionalArgs) {
+                AstNodeInitializer.Initialize(
+                    context,
+                    this,
+                    positionalArgs,
+                    keywordArgs);
+            }
 
             public int lineno {
                 get {
@@ -207,16 +459,121 @@ namespace IronPython.Modules {
 
             [PythonHidden]
             protected void GetSourceLocation(Node node) {
-                _lineno = node.Start.Line;
+                EnsureLocationAttributes(nameof(lineno));
+                if (_conversionGlobalParent is not null) {
+                    SourceLocation start =
+                        _conversionGlobalParent.IndexToLocation(
+                            node.StartIndex);
+                    SourceLocation end =
+                        _conversionGlobalParent.IndexToLocation(
+                            node.EndIndex);
+                    _lineno = start.Line;
+                    _col_offset = start.Column - 1;
+                    _end_lineno = end.Line;
+                    _end_col_offset = end.Column - 1;
+                } else {
+                    _lineno = node.Start.Line;
 
-                // IronPython counts from 1; CPython counts from 0
-                _col_offset = node.Start.Column - 1;
-                _end_lineno = node.End.Line;
-                _end_col_offset = node.End.Column - 1;
+                    // IronPython counts from 1; CPython counts from 0
+                    _col_offset = node.Start.Column - 1;
+                    _end_lineno = node.End.Line;
+                    _end_col_offset = node.End.Column - 1;
+                }
             }
 
             internal void SetSourceLocation(Node node)
                 => GetSourceLocation(node);
+
+            internal void SetSourceSpan(int start, int end) {
+                EnsureLocationAttributes(nameof(lineno));
+                if (_conversionGlobalParent is null) {
+                    return;
+                }
+                SourceLocation startLocation =
+                    _conversionGlobalParent.IndexToLocation(start);
+                SourceLocation endLocation =
+                    _conversionGlobalParent.IndexToLocation(end);
+                _lineno = startLocation.Line;
+                _col_offset = startLocation.Column - 1;
+                _end_lineno = endLocation.Line;
+                _end_col_offset = endLocation.Column - 1;
+            }
+
+            internal void CopyLocationFrom(AST source) {
+                _lineno = source._lineno;
+                _col_offset = source._col_offset;
+                _end_lineno = source._end_lineno;
+                _end_col_offset = source._end_col_offset;
+                _attributes = source._attributes;
+            }
+
+            internal void SetConstructorAttribute(
+                CodeContext context,
+                string name,
+                object value) {
+                if (value is null && name == nameof(lineno)) {
+                    _lineno = null;
+                    _hasInvalidLocationArgument = true;
+                } else if (value is null && name == nameof(col_offset)) {
+                    _col_offset = null;
+                    _hasInvalidLocationArgument = true;
+                } else {
+                    PythonOps.SetAttr(context, this, name, value);
+                }
+                EnsureLocationAttributes(name);
+            }
+
+            internal bool IsLocationAttribute(string name) {
+                if (this is not stmt
+                    && this is not expr
+                    && this is not excepthandler
+                    && this is not pattern
+                    && this is not type_param
+                    && this is not ArgType
+                    && this is not alias
+                    && this is not keyword
+                    && this is not comprehension
+                    && this is not withitem
+                    && this is not match_case) {
+                    return false;
+                }
+
+                return name is nameof(lineno)
+                    or nameof(col_offset)
+                    or nameof(end_lineno)
+                    or nameof(end_col_offset);
+            }
+
+            private void EnsureLocationAttributes(string name) {
+                if (!IsLocationAttribute(name)) {
+                    return;
+                }
+
+                _attributes = PythonTuple.MakeTuple(
+                    nameof(lineno),
+                    nameof(col_offset),
+                    nameof(end_lineno),
+                    nameof(end_col_offset));
+            }
+
+            internal void ValidateSourceLocation() {
+                if (this is stmt
+                    || this is expr
+                    || this is excepthandler
+                    || this is pattern
+                    || this is type_param
+                    || this is ArgType
+                    || this is alias
+                    || this is keyword
+                    || this is comprehension
+                    || this is withitem
+                    || this is match_case) {
+                    if (_hasInvalidLocationArgument) {
+                        throw PythonOps.ValueError(
+                            "invalid integer value: None");
+                    }
+                }
+            }
 
             internal static PythonList ConvertStatements(Statement stmt) {
                 return ConvertStatements(stmt, false);
@@ -288,7 +645,20 @@ namespace IronPython.Modules {
                     list.Add(new alias("*", null));
                 else
                     for (int i = 0; i < names.Count; i++)
-                        list.Add(new alias(names[i].MakeString(), asnames[i]));
+                    {
+                        alias alias = new(names[i].MakeString(), asnames[i]);
+                        int end = asnames[i] is null
+                            ? names[i].EndIndex
+                            : FindAsNameEnd(
+                                names[i].EndIndex,
+                                names[i].EndIndex + asnames[i].Length + 8,
+                                asnames[i]);
+                        SetAliasLocation(
+                            alias,
+                            names[i].StartIndex,
+                            end < 0 ? names[i].EndIndex : end);
+                        list.Add(alias);
+                    }
 
                 return list;
             }
@@ -326,7 +696,7 @@ namespace IronPython.Modules {
                     AndExpression x => new BoolOp(x),
                     OrExpression x => new BoolOp(x),
                     CallExpression x => new Call(x),
-                    ParenthesisExpression x => Convert(x.Expression),
+                    ParenthesisExpression x => Convert(x.Expression, ctx),
                     LambdaExpression x => new Lambda(x),
                     ListExpression x => new List(x, ctx),
                     TupleExpression x => new Tuple(x, ctx),
@@ -466,7 +836,7 @@ namespace IronPython.Modules {
         [PythonType("arg"), PythonHidden]
         public class ArgType : AST {
             private static PythonTuple __attributes = PythonTuple.MakeTuple(new[] { nameof(lineno), nameof(col_offset) });
-            private static PythonTuple __fields = PythonTuple.MakeTuple(new[] { nameof(arg), nameof(annotation) });
+            private static PythonTuple __fields = PythonTuple.MakeTuple(new[] { nameof(arg), nameof(annotation), nameof(type_comment) });
 
             public ArgType() {
                 _attributes = __attributes;
@@ -482,20 +852,33 @@ namespace IronPython.Modules {
                 arg = parameter.Name;
                 annotation = parameter.Annotation == null ? null : Convert(parameter.Annotation);
                 GetSourceLocation(parameter);
+                if (parameter.Annotation is not null) {
+                    _end_lineno = parameter.Annotation.End.Line;
+                    _end_col_offset = parameter.Annotation.End.Column - 1;
+                }
             }
 
             public string arg { get; set; }
             public object annotation { get; set; }
+            public string type_comment { get; set; }
         }
 
         [PythonType]
         public class arguments : AST {
             public arguments() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(args), nameof(vararg), nameof(kwonlyargs), nameof(kw_defaults), nameof(kwarg), nameof(defaults) });
+                _fields = PythonTuple.MakeTuple(new[] { nameof(posonlyargs), nameof(args), nameof(vararg), nameof(kwonlyargs), nameof(kw_defaults), nameof(kwarg), nameof(defaults) });
             }
 
-            public arguments(PythonList args, ArgType vararg, PythonList kwonlyargs, PythonList kw_defaults, ArgType kwarg, PythonList defaults)
+            public arguments(
+                PythonList posonlyargs,
+                PythonList args,
+                ArgType vararg,
+                PythonList kwonlyargs,
+                PythonList kw_defaults,
+                ArgType kwarg,
+                PythonList defaults)
                 : this() {
+                this.posonlyargs = posonlyargs;
                 this.args = args;
                 this.vararg = vararg;
                 this.kwonlyargs = kwonlyargs;
@@ -504,8 +887,26 @@ namespace IronPython.Modules {
                 this.defaults = defaults;
             }
 
+            public arguments(
+                PythonList args,
+                ArgType vararg,
+                PythonList kwonlyargs,
+                PythonList kw_defaults,
+                ArgType kwarg,
+                PythonList defaults)
+                : this(
+                    new PythonList(),
+                    args,
+                    vararg,
+                    kwonlyargs,
+                    kw_defaults,
+                    kwarg,
+                    defaults) {
+            }
+
             internal arguments(IList<Parameter> parameters)
                 : this() {
+                posonlyargs = new PythonList();
                 args = new PythonList(parameters.Count);
                 defaults = new PythonList(parameters.Count);
                 kwonlyargs = new PythonList();
@@ -539,19 +940,20 @@ namespace IronPython.Modules {
                         Annotation = expr.Revert(kwonlyarg.annotation),
                         DefaultValue = expr.Revert(kw_defaults[i])
                     };
+                    parameters.Add(param);
                 }
-                int argIdx = args.Count - 1;
-                for (int defIdx = defaults.Count - 1; defIdx >= 0; defIdx--, argIdx--) {
-                    var arg = (ArgType)args[argIdx];
+                List<ArgType> positional = posonlyargs
+                    .Cast<ArgType>()
+                    .Concat(args.Cast<ArgType>())
+                    .ToList();
+                int firstDefault = positional.Count - defaults.Count;
+                for (int argIdx = positional.Count - 1; argIdx >= 0; argIdx--) {
+                    ArgType arg = positional[argIdx];
                     parameters.Add(new Parameter(arg.arg) {
                         Annotation = expr.Revert(arg.annotation),
-                        DefaultValue = expr.Revert(defaults[defIdx])
-                    });
-                }
-                while (argIdx >= 0) {
-                    var arg = (ArgType)args[argIdx--];
-                    parameters.Add(new Parameter(arg.arg) {
-                        Annotation = expr.Revert(arg.annotation)
+                        DefaultValue = argIdx >= firstDefault
+                            ? expr.Revert(defaults[argIdx - firstDefault])
+                            : null
                     });
                 }
                 parameters.Reverse();
@@ -562,6 +964,7 @@ namespace IronPython.Modules {
                 return parameters.ToArray();
             }
 
+            public PythonList posonlyargs { get; set; }
             public PythonList args { get; set; }
 
             public ArgType vararg { get; set; }
@@ -587,7 +990,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class comprehension : AST {
             public comprehension() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(target), nameof(iter), nameof(ifs) });
+                _fields = PythonTuple.MakeTuple(new[] { nameof(target), nameof(iter), nameof(ifs), nameof(is_async) });
             }
 
             public comprehension(expr target, expr iter, PythonList ifs)
@@ -623,6 +1026,8 @@ namespace IronPython.Modules {
             public expr iter { get; set; }
 
             public PythonList ifs { get; set; }
+
+            public int is_async { get; set; }
         }
 
         [PythonType]
@@ -1368,7 +1773,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Constant : expr {
             public Constant() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(kind) });
             }
 
             internal Constant(object value)
@@ -1386,6 +1791,7 @@ namespace IronPython.Modules {
             }
 
             public object value { get; set; }
+            public string kind { get; set; }
         }
 
         [PythonType]
@@ -1535,7 +1941,7 @@ namespace IronPython.Modules {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(type), nameof(name), nameof(body) });
             }
 
-            public ExceptHandler([Optional] expr type, [Optional] expr name, PythonList body,
+            public ExceptHandler([Optional] expr type, [Optional] string name, PythonList body,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.type = type;
@@ -1550,7 +1956,7 @@ namespace IronPython.Modules {
                 if (stmt.Test != null)
                     type = Convert(stmt.Test);
                 if (stmt.Target != null)
-                    name = Convert(stmt.Target, Store.Instance);
+                    name = (stmt.Target as NameExpression)?.Name;
 
                 body = ConvertStatements(stmt.Body);
             }
@@ -1558,14 +1964,16 @@ namespace IronPython.Modules {
             internal TryStatementHandler RevertHandler(bool isStar = false) {
                 return new TryStatementHandler(
                     expr.Revert(type),
-                    expr.Revert(name),
+                    name is null
+                        ? null
+                        : new NameExpression(name),
                     stmt.RevertStmts(body),
                     isStar);
             }
 
             public expr type { get; set; }
 
-            public expr name { get; set; }
+            public string name { get; set; }
 
             public PythonList body { get; set; }
         }
@@ -2062,7 +2470,9 @@ namespace IronPython.Modules {
         [PythonType]
         public class Import : stmt {
             public Import() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(names), });
+                _fields = PythonTuple.MakeTuple(
+                    new[] { nameof(names), nameof(is_lazy) });
+                is_lazy = 0;
             }
 
             public Import(PythonList names, [Optional] int? lineno, [Optional] int? col_offset)
@@ -2075,6 +2485,19 @@ namespace IronPython.Modules {
             internal Import(ImportStatement stmt)
                 : this() {
                 names = ConvertAliases(stmt.Names, stmt.AsNames);
+                int searchStart = Math.Max(0, stmt.StartIndex);
+                int keyword = FindAliasStart(
+                    searchStart,
+                    stmt.EndIndex,
+                    "import");
+                if (keyword >= 0) {
+                    searchStart = keyword + "import".Length;
+                }
+                SetAliasesFromSource(
+                    names,
+                    searchStart,
+                    stmt.EndIndex);
+                is_lazy = stmt.IsLazy ? 1 : 0;
             }
 
             internal override Statement Revert() {
@@ -2085,19 +2508,31 @@ namespace IronPython.Modules {
                     moduleNames[i] = new ModuleName(alias.name.Split(MODULE_NAME_SPLITTER));
                     asNames[i] = alias.asname;
                 }
-                return new ImportStatement(moduleNames, asNames);
+                return new ImportStatement(
+                    moduleNames,
+                    asNames,
+                    is_lazy.GetValueOrDefault() != 0);
             }
 
             public PythonList names { get; set; }
+
+            public int? is_lazy { get; set; }
         }
 
         [PythonType]
         public class ImportFrom : stmt {
             public ImportFrom() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(module), nameof(names), nameof(level) });
+                _fields = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(module),
+                        nameof(names),
+                        nameof(level),
+                        nameof(is_lazy)
+                    });
+                is_lazy = 0;
             }
 
-            public ImportFrom([Optional] string module, PythonList names, [Optional] int level,
+            public ImportFrom([Optional] string module, PythonList names, [Optional] int? level,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.module = module;
@@ -2112,24 +2547,47 @@ namespace IronPython.Modules {
                 module = stmt.Root.MakeString();
                 module = string.IsNullOrEmpty(module) ? null : module;
                 names = ConvertAliases(stmt.Names, stmt.AsNames);
+                int searchStart = Math.Max(0, stmt.StartIndex);
+                int keyword = FindAliasStart(
+                    searchStart,
+                    stmt.EndIndex,
+                    "import");
+                if (keyword >= 0) {
+                    searchStart = keyword + "import".Length;
+                }
+                SetAliasesFromSource(
+                    names,
+                    searchStart,
+                    stmt.EndIndex);
+                level = 0;
                 if (stmt.Root is RelativeModuleName)
                     level = ((RelativeModuleName)stmt.Root).DotCount;
+                is_lazy = stmt.IsLazy ? 1 : 0;
             }
 
             internal override Statement Revert() {
                 ModuleName root;
                 if (module is null) {
-                    root = new RelativeModuleName(Array.Empty<string>(), level);
+                    root = new RelativeModuleName(
+                        Array.Empty<string>(),
+                        level.GetValueOrDefault());
                 } else {
                     if (module[0] == '.') // relative module
-                        root = new RelativeModuleName(module.Split(MODULE_NAME_SPLITTER), level);
+                        root = new RelativeModuleName(
+                            module.Split(MODULE_NAME_SPLITTER),
+                            level.GetValueOrDefault());
                     else {
                         root = new ModuleName(module.Split(MODULE_NAME_SPLITTER));
                     }
                 }
 
                 if (names.Count == 1 && ((alias)names[0]).name == "*")
-                    return new FromImportStatement(root, (string[])FromImportStatement.Star, null, false);
+                    return new FromImportStatement(
+                        root,
+                        (string[])FromImportStatement.Star,
+                        null,
+                        false,
+                        is_lazy.GetValueOrDefault() != 0);
 
                 String[] newNames = new String[names.Count];
                 String[] asNames = new String[names.Count];
@@ -2138,14 +2596,21 @@ namespace IronPython.Modules {
                     newNames[i] = alias.name;
                     asNames[i] = alias.asname;
                 }
-                return new FromImportStatement(root, newNames, asNames, false);
+                return new FromImportStatement(
+                    root,
+                    newNames,
+                    asNames,
+                    false,
+                    is_lazy.GetValueOrDefault() != 0);
             }
 
             public string module { get; set; }
 
             public PythonList names { get; set; }
 
-            public int level { get; set; }
+            public int? level { get; set; }
+
+            public int? is_lazy { get; set; }
         }
 
         [PythonType]
@@ -2840,7 +3305,7 @@ namespace IronPython.Modules {
                 : this(value, ctx, null, null) { }
 
             internal Starred(StarredExpression expr, expr_context ctx)
-                : this(Convert(expr.Value), ctx, null, null) { }
+                : this(Convert(expr.Value, ctx), ctx, null, null) { }
 
             internal override AstExpression Revert() => new StarredExpression(value?.Revert());
 
