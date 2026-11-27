@@ -840,6 +840,10 @@ namespace IronPython.Runtime.Operations {
             return self.ToLower(CasingCultureInfo);
         }
 
+        public static string casefold([NotNone] this string self) {
+            return self.ToLowerInvariant();
+        }
+
         internal static string ToLowerAsciiTriggered(this string self) {
             for (int i = 0; i < self.Length; i++) {
                 if (self[i] >= 'A' && self[i] <= 'Z') {
@@ -1132,28 +1136,6 @@ namespace IronPython.Runtime.Operations {
                 return startswith(self, CastString(prefix));
         }
 
-        public static string removeprefix(
-            [NotNone] this string self,
-            [NotNone] string prefix) {
-            if (prefix.Length == 0) {
-                return self;
-            }
-            return self.StartsWith(prefix, StringComparison.Ordinal)
-                ? self.Substring(prefix.Length)
-                : self;
-        }
-
-        public static string removesuffix(
-            [NotNone] this string self,
-            [NotNone] string suffix) {
-            if (suffix.Length == 0) {
-                return self;
-            }
-            return self.EndsWith(suffix, StringComparison.Ordinal)
-                ? self.Substring(0, self.Length - suffix.Length)
-                : self;
-        }
-
         public static bool startswith([NotNone] this string self, object prefix, int start) {
             AssertStringOrTuple(prefix);
             if (prefix is PythonTuple pt)
@@ -1187,6 +1169,16 @@ namespace IronPython.Runtime.Operations {
                 return startswith(self, sprefix, istart, iend);
             }
         }
+
+        public static string removeprefix([NotNone] this string self, [NotNone] string prefix)
+            => self.StartsWith(prefix, StringComparison.Ordinal)
+                ? self.Substring(prefix.Length)
+                : self;
+
+        public static string removesuffix([NotNone] this string self, [NotNone] string suffix)
+            => suffix.Length != 0 && self.EndsWith(suffix, StringComparison.Ordinal)
+                ? self.Substring(0, self.Length - suffix.Length)
+                : self;
 
         public static string strip([NotNone] this string self) {
             return self.Trim();
@@ -1398,10 +1390,41 @@ namespace IronPython.Runtime.Operations {
         }
 
         [SpecialName]
-        public static string Add([NotNone] string self, object? other) {
+        [return: MaybeNotImplemented]
+        public static object BitwiseOr(
+            CodeContext context,
+            [NotNone] string self,
+            object? other) {
+            if (other is not null
+                && PythonTypeOps.TryInvokeBinaryOperator(
+                    context,
+                    other,
+                    self,
+                    "__ror__",
+                    out object result)) {
+                return result;
+            }
+            return NotImplementedType.Value;
+        }
+
+        [SpecialName]
+        [return: MaybeNotImplemented]
+        public static object Add(
+            CodeContext context,
+            [NotNone] string self,
+            object? other) {
             if (other is string s) return Add(self, s);
             if (other is char c) return Add(self, c);
-            throw PythonOps.TypeError($"can only concatenate str (not \"{PythonOps.GetPythonTypeName(other)}\") to str");
+            if (other is not null
+                && PythonTypeOps.TryInvokeBinaryOperator(
+                    context,
+                    other,
+                    self,
+                    "__radd__",
+                    out object result)) {
+                return result;
+            }
+            return NotImplementedType.Value;
         }
 
         [SpecialName]
@@ -1557,6 +1580,11 @@ namespace IronPython.Runtime.Operations {
             if (string.IsNullOrWhiteSpace(name)) return false;
 
             string normName = NormalizeEncodingName(name);
+            if (normName == "locale") {
+                normName = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                    ? $"cp{Encoding.GetEncoding(0).CodePage}"
+                    : "utf_8";
+            }
 
             if (TryGetNonaliasedEncoding(normName, out encoding)) {
                 return encoding != null;
@@ -1727,17 +1755,6 @@ namespace IronPython.Runtime.Operations {
                             StringBuilderInit(ref b, s, start, i - 1);
                             b.AppendFormat("\\x{0:x2}", (int)ch);
                         } else if (ch > 0x7F && (isUniEscape || !IsPrintable(ch))) {
-                            if (!isUniEscape
-                                && i < end
-                                && char.IsSurrogatePair(ch, s[i])
-                                && IsPrintableCodePoint(s, i - 1)) {
-                                if (b is not null) {
-                                    b.Append(ch);
-                                    b.Append(s[i]);
-                                }
-                                i++;
-                                break;
-                            }
                             StringBuilderInit(ref b, s, start, i - 1);
                             if ((ch & 0xFC00) == 0xD800 && i < end && (s[i] & 0xFC00) == 0xDC00) {
                                 b.AppendFormat("\\U{0:x8}", char.ConvertToUtf32(ch, s[i++]));
@@ -1755,19 +1772,6 @@ namespace IronPython.Runtime.Operations {
             }
 
             return b?.ToString() ?? s.Substring(start, count);
-        }
-
-        private static bool IsPrintableCodePoint(string text, int index) {
-            var rune = new Rune(char.ConvertToUtf32(text, index));
-            UnicodeCategory category = Rune.GetUnicodeCategory(rune);
-            return category is not (
-                UnicodeCategory.Control
-                or UnicodeCategory.Format
-                or UnicodeCategory.Surrogate
-                or UnicodeCategory.OtherNotAssigned
-                or UnicodeCategory.LineSeparator
-                or UnicodeCategory.ParagraphSeparator
-                or UnicodeCategory.SpaceSeparator);
         }
 
         private static string RawUnicodeEscapeEncode(string s, int start, int count, bool escapeAscii = false) {

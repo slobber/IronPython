@@ -73,12 +73,7 @@ namespace IronPython.Runtime {
             int level,
             PythonDictionary globals) {
             return LightExceptions.CheckAndThrow(
-                ImportLightThrowWithGlobals(
-                    context,
-                    fullName,
-                    from,
-                    level,
-                    globals));
+                ImportLightThrowWithGlobals(context, fullName, from, level, globals));
         }
 
         [LightThrowing]
@@ -95,7 +90,7 @@ namespace IronPython.Runtime {
             return site.Target(
                 site,
                 context,
-                FindImportFunction(context),
+                FindImportFunction(context, globals),
                 fullName,
                 globals,
                 globals,
@@ -113,28 +108,14 @@ namespace IronPython.Runtime {
             PythonContext pc = context.LanguageContext;
             if (from is PythonModule scope) {
                 object ret;
-                if (scope.GetType() == typeof(PythonModule)) {
-                    if (scope.__dict__.TryGetValue(name, out ret)) {
-                        return ret;
-                    }
-                    if (scope.__dict__.TryGetValue(
-                            "__getattr__",
-                            out object getAttribute)
-                        && getAttribute is not null) {
-                        try {
-                            return PythonCalls.Call(
-                                context,
-                                getAttribute,
-                                name)!;
-                        } catch (AttributeErrorException) {
-                            // Fall through to submodule handling.
-                        }
-                    }
-                } else {
-                    // subclass of module, it could have overridden __getattr__ or __getattribute__
-                    if (PythonOps.TryGetBoundAttr(context, scope, name, out ret)) {
-                        return ret;
-                    }
+                if (scope.__dict__.TryGetValue(name, out ret)) {
+                    return ret;
+                }
+                // Module-level __getattr__ is part of the public import protocol,
+                // not only an extension point for module subclasses.
+                ret = scope.GetAttributeNoThrow(context, name);
+                if (!ReferenceEquals(ret, OperationFailed.Value)) {
+                    return ret!;
                 }
 
                 if (pc.ImportLibBootstrap is null && scope.__dict__._storage.TryGetPath(out object path)) {
@@ -850,6 +831,24 @@ namespace IronPython.Runtime {
             throw PythonOps.ImportError("cannot find __import__");
         }
 
+        private static object FindImportFunction(
+            CodeContext context,
+            PythonDictionary globals) {
+            if (globals.TryGetValue("__builtins__", out object builtinsValue)) {
+                if (builtinsValue is PythonDictionary builtins
+                    && builtins.TryGetValue("__import__", out object import)
+                    && import is not null) {
+                    return import;
+                }
+                if (builtinsValue is PythonModule module
+                    && module.__dict__.TryGetValue("__import__", out import)
+                    && import is not null) {
+                    return import;
+                }
+            }
+            return FindImportFunction(context);
+        }
+
         internal static object ImportBuiltin(CodeContext/*!*/ context, string/*!*/ name) {
             Assert.NotNull(context, name);
 
@@ -1158,26 +1157,22 @@ namespace IronPython.Runtime {
                 // deferring, which would run the path finder a second time
                 if (FindPathSpec(context, fullname, path, target) is object spec) return spec;
 
-                // We return "this" as the loader for the module. create_module supplies the
-                // existing CLR namespace or type object and exec_module completes the
-                // importlib protocol.
-                return PythonCalls.CallWithKeywordArgs(context, context.LanguageContext.ImportLibModuleSpec, [fullname, this, member is NamespaceTracker], ["is_package"]);
+                object? moduleSpec = PythonCalls.CallWithKeywordArgs(
+                    context,
+                    context.LanguageContext.ImportLibModuleSpec,
+                    [fullname, this, member is NamespaceTracker],
+                    ["is_package"]);
+                if (moduleSpec is null) return null;
+                if (member is NamespaceTracker namespaceTracker) {
+                    NamespaceTrackerOps.SetSpec(namespaceTracker, moduleSpec);
+                }
+                return moduleSpec;
             }
 
             public object? find_module(CodeContext/*!*/ context, [NotNone] string fullname, object? path = null) {
                 object? spec = find_spec(context, fullname, path);
                 if (spec is null) return null;
                 return PythonOps.GetBoundAttr(context, spec, "loader");
-            }
-
-            public object? create_module(CodeContext/*!*/ context, [NotNone] object spec) {
-                string fullname = PythonOps.GetBoundAttr(context, spec, "name") as string
-                    ?? throw PythonOps.ImportError("CLR module spec has no name");
-                return FindMember(context, fullname)
-                    ?? throw PythonOps.ImportError("No module named {0}", fullname);
-            }
-
-            public void exec_module([NotNone] object module) {
             }
 
             /// <summary>
@@ -1218,6 +1213,25 @@ namespace IronPython.Runtime {
                 return member;
             }
 
+            public object? create_module(object? spec) => null; // importlib allocates the PythonModule shell
+
+            /// <summary>
+            /// Importlib 3.15 uses exec_module for meta-path loaders. CLR namespaces and types are
+            /// represented by existing objects rather than a mutable PythonModule, so install the
+            /// discovered object into sys.modules where importlib can retrieve it.
+            /// </summary>
+            public void exec_module(CodeContext/*!*/ context, [NotNone] PythonModule module) {
+                if (!PythonOps.TryGetBoundAttr(context, module, "__spec__", out object? spec)
+                    || !PythonOps.TryGetBoundAttr(context, spec, "name", out object? rawName)
+                    || rawName is not string fullname) {
+                    throw PythonOps.ImportError("CLR module has no valid __spec__.name");
+                }
+
+                object member = FindMember(context, fullname)
+                    ?? throw PythonOps.ImportError("No module named {0}", fullname);
+                context.LanguageContext.SystemStateModules[fullname] = member;
+            }
+
             /// <summary>
             /// Looks up a name in the runtime's globals, a top-level namespace or type, or a child of a namespace that has been imported.
             /// Returns the same object as attribute access on the namespace.
@@ -1243,7 +1257,7 @@ namespace IronPython.Runtime {
 
                 if (parent is null) return null;
 
-                object member = NamespaceTrackerOps.GetCustomMember(context, parent, name);
+                object? member = NamespaceTrackerOps.GetCustomMember(context, parent, name);
                 return member == OperationFailed.Value ? null : member;
             }
         }

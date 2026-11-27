@@ -106,6 +106,12 @@ namespace IronPython.Modules {
                 this.mode = NormalizeMode(mode, out int flags);
 
                 if (opener is null) {
+                    if (Directory.Exists(name)) {
+                        throw PythonOps.OSError(
+                            PythonErrno.EISDIR,
+                            "Is a directory",
+                            name);
+                    }
                     if ((RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) && !ClrModule.IsMono) {
                         // Use PosixFileStream to operate on fd directly
                         // On Mono, we must use FileStream due to limitations in MemoryMappedFile
@@ -371,6 +377,18 @@ namespace IronPython.Modules {
                 EnsureReadable();
 
                 return Bytes.Make(_streams.Read(sizeInt));
+            }
+
+            public override Bytes read1(CodeContext context, int length = -1) {
+                if (length == 0) {
+                    EnsureReadable();
+                    return Bytes.Empty;
+                }
+                if (length < 0) {
+                    return readall();
+                }
+                EnsureReadable();
+                return Bytes.Make(_streams.Read(length));
             }
 
 

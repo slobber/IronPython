@@ -8,7 +8,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 
 using Microsoft.Scripting;
@@ -178,21 +177,6 @@ namespace IronPython.Runtime {
         }
 
         private bool TryLookupInBase(CodeContext context, PythonType pt, string name, object? self, [NotNullWhen(true)] out object? value) {
-            if (self is not null) {
-                MethodInfo? baseHelper = NewTypeMaker.GetBaseMethodHelper(
-                    self.GetType(),
-                    pt.UnderlyingSystemType,
-                    name);
-                if (baseHelper is not null) {
-                    value = new BuiltinFunction(
-                        name,
-                        new MethodBase[] { baseHelper },
-                        baseHelper.DeclaringType!,
-                        FunctionType.Method | FunctionType.AlwaysVisible).BindToInstance(self);
-                    return true;
-                }
-            }
-
             // new-style class, or reflected type, lookup slot
             if (pt.TryLookupSlot(context, name, out PythonTypeSlot dts) &&
                 dts.TryGetValue(context, self, DescriptorContext, out value)) {

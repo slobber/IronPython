@@ -21,6 +21,8 @@ using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
+using TypeParameterExpression = IronPython.Compiler.Ast.TypeParameterExpression;
+
 namespace IronPython.Compiler {
     // this file is your friend (check the python version that is being developed against)
     // https://raw.githubusercontent.com/python/cpython/v3.4.10/Grammar/Grammar

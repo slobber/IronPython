@@ -151,7 +151,7 @@ namespace IronPython.Modules {
                     return String.Format("{0}({1})", DynamicHelpers.GetPythonType(this).Name, GetDataRepr(context));
                 }
 
-                return ObjectOps.__repr__(context, this);
+                return ObjectOps.__repr__(this);
             }
 
             private string GetDataRepr(CodeContext/*!*/ context) {

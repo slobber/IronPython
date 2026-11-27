@@ -39,6 +39,9 @@ namespace IronPython.Runtime.Operations {
         }
 
         internal static string GetModuleName(CodeContext/*!*/ context, Type type) {
+            if (type == typeof(TypeAliasObject)) return "typing";
+            if (type == typeof(GenericAlias) || type == typeof(UnionType)) return "types";
+
             Type curType = type;
             while (curType != null) {
                 string moduleName;
@@ -146,7 +149,9 @@ namespace IronPython.Runtime.Operations {
             }
 
             object newInst;
-            bool res = dts.TryGetValue(context, dt, dt, out newInst);
+            // __new__ is implicitly a static method.  Binding it to the type object
+            // would prepend the class twice once PythonTypeOps prepends it for the call.
+            bool res = dts.TryGetValue(context, null, dt, out newInst);
             Debug.Assert(res);
 
             return newInst;
@@ -399,22 +404,22 @@ namespace IronPython.Runtime.Operations {
         }
 
         internal static PythonTypeSlot/*!*/ GetFinalSlotForFunction(BuiltinFunction/*!*/ func) {
-            if ((func.FunctionType & FunctionType.Method) != 0) {
-                BuiltinMethodDescriptor desc;
-                lock (_methodCache) {
-                    if (!_methodCache.TryGetValue(func, out desc)) {
-                        _methodCache[func] = desc = new BuiltinMethodDescriptor(func);
+            if (func.Targets[0].IsDefined(typeof(ClassMethodAttribute), true)) {
+                lock (_classMethodCache) {
+                    ClassMethodDescriptor desc;
+                    if (!_classMethodCache.TryGetValue(func, out desc)) {
+                        _classMethodCache[func] = desc = new ClassMethodDescriptor(func);
                     }
 
                     return desc;
                 }
             }
 
-            if (func.Targets[0].IsDefined(typeof(ClassMethodAttribute), true)) {
-                lock (_classMethodCache) {
-                    ClassMethodDescriptor desc;
-                    if (!_classMethodCache.TryGetValue(func, out desc)) {
-                        _classMethodCache[func] = desc = new ClassMethodDescriptor(func);
+            if ((func.FunctionType & FunctionType.Method) != 0) {
+                BuiltinMethodDescriptor desc;
+                lock (_methodCache) {
+                    if (!_methodCache.TryGetValue(func, out desc)) {
+                        _methodCache[func] = desc = new BuiltinMethodDescriptor(func);
                     }
 
                     return desc;
@@ -747,7 +752,11 @@ namespace IronPython.Runtime.Operations {
                 autoDoc += FixCtorDoc(type, DocBuilder.CreateAutoDoc(ci, DynamicHelpers.GetPythonTypeFromType(type).Name, 0)) + Environment.NewLine;
             }
 
-            return autoDoc;
+            return typeof(IronPython.Modules._ast.expr).IsAssignableFrom(
+                    type)
+                ? IronPython.Modules._ast.NormalizeAstDocumentation(
+                    autoDoc)
+                : autoDoc;
         }
 
         private static string FixCtorDoc(Type type, string autoDoc) {

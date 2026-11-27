@@ -17,11 +17,8 @@ using IronPython.Runtime.Types;
 
 namespace IronPython.Runtime.Operations {
     public static class NamespaceTrackerOps {
-        private static readonly ConditionalWeakTable<NamespaceTracker, ModuleAttributes> s_moduleAttributes = new();
-
-        private sealed class ModuleAttributes {
-            public readonly Dictionary<string, object?> Values = new(StringComparer.Ordinal);
-        }
+        private static readonly ConditionalWeakTable<NamespaceTracker, NamespaceImportState> ImportStates =
+            new ConditionalWeakTable<NamespaceTracker, NamespaceImportState>();
 
         [SpecialName, PropertyMethod]
         public static object? Get__file__(NamespaceTracker self) {
@@ -79,12 +76,12 @@ namespace IronPython.Runtime.Operations {
         }
 
         [SpecialName]
-        public static object GetCustomMember(CodeContext/*!*/ context, NamespaceTracker/*!*/ self, string name) {
-            if (s_moduleAttributes.TryGetValue(self, out ModuleAttributes? attributes)
-                && attributes.Values.TryGetValue(name, out object? metadataValue)) {
-                return metadataValue!;
+        public static object? GetCustomMember(CodeContext/*!*/ context, NamespaceTracker/*!*/ self, string name) {
+            if (name == "__spec__") {
+                return ImportStates.TryGetValue(self, out NamespaceImportState? state)
+                    ? state.Spec
+                    : null;
             }
-
             if (self.TryGetValue(name, out MemberTracker mt)) {
                 if (mt.MemberType == TrackerTypes.Namespace || mt.MemberType == TrackerTypes.TypeGroup) {
                     return mt;
@@ -99,25 +96,16 @@ namespace IronPython.Runtime.Operations {
             return OperationFailed.Value;
         }
 
-        /// <summary>
-        /// Stores import-system metadata on a CLR namespace without changing its reflected members.
-        /// </summary>
-        [SpecialName]
-        public static void SetMember(CodeContext context, NamespaceTracker self, string name, object? value) {
-            if (!PythonType.IsModuleMetadataAttribute(name)) {
-                throw PythonOps.AttributeErrorForMissingAttribute(self, name);
-            }
-            s_moduleAttributes.GetOrCreateValue(self).Values[name] = value;
+        internal static void SetSpec(NamespaceTracker tracker, object spec) {
+            ImportStates.AddOrUpdate(tracker, new NamespaceImportState(spec));
         }
 
-        [SpecialName]
-        public static void DeleteMember(CodeContext context, NamespaceTracker self, string name) {
-            if (s_moduleAttributes.TryGetValue(self, out ModuleAttributes? attributes)
-                && attributes.Values.Remove(name)) {
-                return;
+        private sealed class NamespaceImportState {
+            public NamespaceImportState(object spec) {
+                Spec = spec;
             }
 
-            throw PythonOps.AttributeErrorForMissingAttribute(self, name);
+            public object Spec { get; }
         }
     }
 }

@@ -444,15 +444,15 @@ namespace IronPython.Runtime.Binding {
 
         private static DynamicMetaObject MakeEnumeratorOperation(PythonOperationBinder operation, DynamicMetaObject self) {
             PythonContext state = PythonContext.GetPythonContext(operation);
-            if (self.Value is PythonType
-                || typeof(PythonType).IsAssignableFrom(self.GetLimitType())) {
+            if (self.Value is UnionType) {
                 self = self.Restrict(self.GetLimitType());
                 return new DynamicMetaObject(
-                    Expression.Call(
-                        typeof(PythonOps).GetMethod(
-                            nameof(PythonOps.GetEnumeratorFromObject)),
-                        AstUtils.Constant(state.SharedContext),
-                        AstUtils.Convert(self.Expression, typeof(object))),
+                    Ast.Block(
+                        Ast.Throw(
+                            Ast.Call(
+                                typeof(PythonOps).GetMethod(nameof(PythonOps.TypeErrorForNotIterable)),
+                                Ast.Convert(self.Expression, typeof(object)))),
+                        Ast.Default(typeof(KeyValuePair<IEnumerator, IDisposable>))),
                     self.Restrictions);
             } else if (self.GetLimitType() == typeof(string)) {
                 self = self.Restrict(self.GetLimitType());
@@ -474,6 +474,14 @@ namespace IronPython.Runtime.Binding {
                     ),
                     self.Restrictions
                 );
+            } else if (self.Value is PythonType) {
+                self = self.Restrict(self.GetLimitType());
+                return new DynamicMetaObject(
+                    Expression.Call(
+                        typeof(PythonOps).GetMethod(nameof(PythonOps.GetEnumeratorFromObject)),
+                        AstUtils.Constant(state.SharedContext),
+                        AstUtils.Convert(self.Expression, typeof(object))),
+                    self.Restrictions);
             } else if ((self.Value is IEnumerable ||
                     typeof(IEnumerable).IsAssignableFrom(self.GetLimitType())) && !(self.Value is PythonGenerator)) {
                 self = self.Restrict(self.GetLimitType());

@@ -17,6 +17,7 @@ namespace IronPython.Compiler {
         private int[] _initialIndentation;
         private CompilationMode _compilationMode;
         private int _featureVersion = -1;
+        private bool _futureAnnotations;
 
         /// <summary>
         /// Creates a new PythonCompilerOptions with the default language features enabled.
@@ -117,6 +118,11 @@ namespace IronPython.Compiler {
         public bool SkipFirstLine {
             get { return _skipFirstLine; }
             set { _skipFirstLine = value; }
+        }
+
+        internal bool FutureAnnotations {
+            get => _futureAnnotations;
+            set => _futureAnnotations = value;
         }
 
         internal int FeatureVersion {

@@ -501,24 +501,18 @@ namespace IronPython.Runtime.Binding {
                         continue;
                     }
 
-                    bool positionalOnly = i < _func.Value.PositionalOnlyArgumentCount;
                     if (i < normalNoDefaults) {
-                        exprArgs[i] = ExtractNonDefaultValue(argName, positionalOnly);
+                        exprArgs[i] = ExtractNonDefaultValue(argName);
                         if (exprArgs[i] == null) {
                             // can't get a value, this is an invalid call.
                             return false;
                         }
-                    } else if (positionalOnly) {
-                        exprArgs[i] = ExtractPositionalOnlyDefault(
-                            argName,
-                            i - normalNoDefaults);
                     } else {
                         exprArgs[i] = ExtractDefaultValue(argName, i - normalNoDefaults);
                     }
                 }
 
                 var keywordOnlyArgumentCount = _func.Value.KeywordOnlyArgumentCount;
-                var missingKeywordOnly = new List<string>();
 
                 if (_func.Value.NeedsCodeTest) _needCodeTest = true;
 
@@ -532,26 +526,10 @@ namespace IronPython.Runtime.Binding {
                             exprArgs[i] = ExtractDictionaryArgument(argName);
                         }
                         if (exprArgs[i] == null) {
-                            missingKeywordOnly.Add(argName);
+                            // can't get a value, this is an invalid call.
+                            return false;
                         }
                     }
-                }
-
-                if (missingKeywordOnly.Count != 0) {
-                    var arguments = new List<Expression>();
-                    foreach (string name in missingKeywordOnly) {
-                        arguments.Add(AstUtils.Constant(name));
-                    }
-                    _error = _call.Throw(
-                        Ast.Call(
-                            typeof(PythonOps).GetMethod(
-                                nameof(PythonOps.MissingKeywordOnlyArgumentError)),
-                            AstUtils.Convert(
-                                GetFunctionParam(),
-                                typeof(PythonFunction)),
-                            Ast.NewArrayInit(typeof(string), arguments)),
-                        typeof(object));
-                    return false;
                 }
 
                 if (!TryFinishList(exprArgs, paramsArgs) ||
@@ -773,47 +751,22 @@ namespace IronPython.Runtime.Binding {
             /// Helper function to get a value (which has no default) from either the 
             /// params list or the dictionary (or both).
             /// </summary>
-            private Expression ExtractNonDefaultValue(
-                string name,
-                bool positionalOnly = false) {
+            private Expression ExtractNonDefaultValue(string name) {
                 if (_userProvidedParams != null) {
                     // expanded params
-                    if (_dict != null && !positionalOnly) {
+                    if (_dict != null) {
                         // expanded params & dict
                         return ExtractFromListOrDictionary(name);
                     } else {
                         return ExtractNextParamsArg();
                     }
-                } else if (_dict != null && !positionalOnly) {
+                } else if (_dict != null) {
                     // expanded dict
                     return ExtractDictionaryArgument(name);
                 }
 
                 // missing argument, no default, no expanded params or dict.
                 return null;
-            }
-
-            private Expression ExtractPositionalOnlyDefault(
-                string argName,
-                int dfltIndex) {
-                if (_userProvidedParams == null) {
-                    return Ast.Call(
-                        typeof(PythonOps).GetMethod(nameof(PythonOps.FunctionGetDefaultValue)),
-                        AstUtils.Convert(GetFunctionParam(), typeof(PythonFunction)),
-                        AstUtils.Constant(dfltIndex)
-                    );
-                }
-
-                EnsureParams();
-                _extractedDefault = true;
-                return Ast.Call(
-                    typeof(PythonOps).GetMethod(nameof(PythonOps.GetFunctionParameterValue)),
-                    AstUtils.Convert(GetFunctionParam(), typeof(PythonFunction)),
-                    AstUtils.Constant(dfltIndex),
-                    AstUtils.Constant(argName, typeof(string)),
-                    VariableOrNull(_params, typeof(Queue<object>)),
-                    AstUtils.Constant(null, typeof(PythonDictionary))
-                );
             }
 
             /// <summary>
@@ -826,6 +779,7 @@ namespace IronPython.Runtime.Binding {
                     typeof(PythonOps).GetMethod(nameof(PythonOps.ExtractDictionaryArgument)),
                         AstUtils.Convert(GetFunctionParam(), typeof(PythonFunction)),   // function
                         AstUtils.Constant(name, typeof(string)),                        // name
+                        AstUtils.Constant(Signature.ArgumentCount),                     // arg count
                         AstUtils.Convert(_dict, typeof(PythonDictionary))               // dictionary
                     );
             }
@@ -1116,32 +1070,6 @@ namespace IronPython.Runtime.Binding {
             }
 
             private void MakeUnexpectedKeywordError(Dictionary<string, Expression> namedArgs) {
-                var positionalOnlyNames = new List<string>();
-                foreach (string key in namedArgs.Keys) {
-                    int index = Array.IndexOf(_func.Value.ArgNames, key);
-                    if (index >= 0
-                        && index < _func.Value.PositionalOnlyArgumentCount) {
-                        positionalOnlyNames.Add(key);
-                    }
-                }
-                if (positionalOnlyNames.Count != 0) {
-                    var nameExpressions = new List<Expression>(positionalOnlyNames.Count);
-                    foreach (string positionalName in positionalOnlyNames) {
-                        nameExpressions.Add(AstUtils.Constant(positionalName));
-                    }
-                    _error = _call.Throw(
-                        Ast.Call(
-                            typeof(PythonOps).GetMethod(
-                                nameof(PythonOps.PositionalOnlyKeywordArgumentError)),
-                            AstUtils.Convert(GetFunctionParam(), typeof(PythonFunction)),
-                            Ast.NewArrayInit(
-                                typeof(string),
-                                nameExpressions)),
-                        typeof(object)
-                    );
-                    return;
-                }
-
                 string name = null;
                 foreach (string id in namedArgs.Keys) {
                     name = id;

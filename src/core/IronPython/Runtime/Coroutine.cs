@@ -189,11 +189,12 @@ namespace IronPython.Runtime {
         /// <c>await</c> in CPython.
         /// </summary>
         private bool InterruptCurrentAwait(Exception exception) {
-            // The awaited body already produced its outcome. Let the outer await
-            // observe that outcome instead of injecting a later cancellation into
-            // a coroutine that can no longer run.
+            // The awaited body already produced its outcome. The exception still
+            // belongs to the outer coroutine, which may already be advancing to
+            // its next await, so it must be delivered there rather than treated
+            // as consumed by the completed child.
             if (_task is { IsCompleted: true }) {
-                return true;
+                return false;
             }
             if (_task is not null
                 && _coordinator.TryGetAwait(out Task? nestedAwaited)
@@ -209,7 +210,8 @@ namespace IronPython.Runtime {
                     exception);
                 if (cancelled) return true;
             }
-            if (!_interrupts.Interrupt(exception)) {
+            bool interrupted = _interrupts.Interrupt(exception);
+            if (!interrupted) {
                 return false;
             }
             _coordinator.Resume();
@@ -279,18 +281,12 @@ namespace IronPython.Runtime {
         [PythonHidden]
         private static void CompleteFutureIfPending(object future) {
             CodeContext context = DefaultContext.Default;
-            if (!PythonOps.TryGetBoundAttr(
-                    context,
-                    future,
-                    "set_result",
-                    out object? setResult)) {
+            if (!PythonOps.TryGetBoundAttr(context, future, "done", out object? done) ||
+                PythonOps.IsTrue(PythonCalls.Call(context, done)) ||
+                !PythonOps.TryGetBoundAttr(context, future, "set_result", out object? setResult)) {
                 return;
             }
-            try {
-                PythonCalls.Call(context, setResult, (object?)null);
-            } catch {
-                // A concurrently cancelled or completed future is already settled.
-            }
+            PythonCalls.Call(context, setResult, (object?)null);
         }
 
 

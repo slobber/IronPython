@@ -31,18 +31,6 @@ namespace IronPython.Runtime.Binding {
         #region MetaObject Overrides
 
         public override DynamicMetaObject/*!*/ BindGetMember(GetMemberBinder/*!*/ member) {
-            if (Value.IsAstType || member.Name == "__type_params__") {
-                return new DynamicMetaObject(
-                    Ast.Call(
-                        AstUtils.Convert(Expression, typeof(PythonType)),
-                        typeof(PythonType).GetMethod(
-                            nameof(PythonType.__getattribute__))!,
-                        PythonContext.GetCodeContext(member),
-                        AstUtils.Constant(member.Name)),
-                    BindingRestrictions.GetInstanceRestriction(
-                        Expression,
-                        Value));
-            }
             return GetMemberWorker(member, PythonContext.GetCodeContext(member));
         }
 
@@ -63,26 +51,23 @@ namespace IronPython.Runtime.Binding {
             PerfTrack.NoteEvent(PerfTrack.Categories.BindingTarget, "Type SetMember");
             PythonContext state = PythonContext.GetPythonContext(member);
 
-            if (Value.IsAstType
-                || (Value.IsSystemType
-                    && PythonType.IsModuleMetadataAttribute(
-                        member.Name))) {
+            if (member.Name == "_fields"
+                && IronPython.Modules._ast.IsAstType(
+                    Value,
+                    typeof(IronPython.Modules._ast.AST))) {
                 return new DynamicMetaObject(
-                    Ast.Block(
-                        Ast.Call(
-                            AstUtils.Convert(Expression, typeof(PythonType)),
-                            typeof(PythonType).GetMethod(
-                                nameof(PythonType.__setattr__))!,
-                            PythonContext.GetCodeContext(member),
-                            AstUtils.Constant(member.Name),
-                            AstUtils.Convert(
-                                value.Expression,
-                                typeof(object))),
+                    Ast.Call(
+                        typeof(PythonOps).GetMethod(
+                            nameof(PythonOps.PythonTypeSetCustomMember)),
+                        AstUtils.Constant(state.SharedContext),
+                        AstUtils.Convert(
+                            Expression,
+                            typeof(PythonType)),
+                        AstUtils.Constant(member.Name),
                         AstUtils.Convert(
                             value.Expression,
                             typeof(object))),
-                    Restrictions
-                        .Merge(value.Restrictions)
+                    Restrictions.Merge(value.Restrictions)
                         .Merge(BindingRestrictions.GetInstanceRestriction(
                             Expression,
                             Value)));
@@ -125,17 +110,25 @@ namespace IronPython.Runtime.Binding {
         public override DynamicMetaObject/*!*/ BindDeleteMember(DeleteMemberBinder/*!*/ member) {
             PerfTrack.NoteEvent(PerfTrack.Categories.Binding, "Type DeleteMember " + Value.UnderlyingSystemType.FullName);
             PerfTrack.NoteEvent(PerfTrack.Categories.BindingTarget, "Type DeleteMember");
-            if (Value.IsAstType) {
+            if (member.Name == "_fields"
+                && IronPython.Modules._ast.IsAstType(
+                    Value,
+                    typeof(IronPython.Modules._ast.AST))) {
+                PythonContext state =
+                    PythonContext.GetPythonContext(member);
                 return new DynamicMetaObject(
                     Ast.Call(
-                        AstUtils.Convert(Expression, typeof(PythonType)),
-                        typeof(PythonType).GetMethod(
-                            nameof(PythonType.__delattr__))!,
-                        PythonContext.GetCodeContext(member),
+                        typeof(PythonOps).GetMethod(
+                            nameof(PythonOps.PythonTypeDeleteCustomMember)),
+                        AstUtils.Constant(state.SharedContext),
+                        AstUtils.Convert(
+                            Expression,
+                            typeof(PythonType)),
                         AstUtils.Constant(member.Name)),
-                    BindingRestrictions.GetInstanceRestriction(
-                        Expression,
-                        Value));
+                    Restrictions.Merge(
+                        BindingRestrictions.GetInstanceRestriction(
+                            Expression,
+                            Value)));
             }
             if (Value.IsSystemType) {
                 PythonContext state = PythonContext.GetPythonContext(member);
@@ -166,18 +159,6 @@ namespace IronPython.Runtime.Binding {
         #region IPythonGetable Members
 
         public DynamicMetaObject/*!*/ GetMember(PythonGetMemberBinder/*!*/ member, DynamicMetaObject/*!*/ codeContext) {
-            if (Value.IsAstType || member.Name == "__type_params__") {
-                return new DynamicMetaObject(
-                    Ast.Call(
-                        AstUtils.Convert(Expression, typeof(PythonType)),
-                        typeof(PythonType).GetMethod(
-                            nameof(PythonType.__getattribute__))!,
-                        codeContext.Expression,
-                        AstUtils.Constant(member.Name)),
-                    BindingRestrictions.GetInstanceRestriction(
-                        Expression,
-                        Value));
-            }
             return GetMemberWorker(member, codeContext.Expression);
         }
 

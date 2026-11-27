@@ -20,12 +20,6 @@ namespace IronPython.Runtime.Operations {
     /// Contains Python extension methods that are added to object
     /// </summary>
     public static class ObjectOps {
-        /// <summary>
-        /// Cooperative super().__init_subclass__() calls terminate at a real slot.
-        /// </summary>
-        [ClassMethod, StaticExtensionMethod]
-        public static void __init_subclass__(CodeContext context, PythonType cls) { }
-
         /// <summary> Types for which the pickle module has built-in support (from PEP 307 case 2)  </summary>
         [MultiRuntimeAware]
         private static HashSet<PythonType>? _nativelyPickleableTypes;
@@ -83,6 +77,13 @@ namespace IronPython.Runtime.Operations {
         }
 
         /// <summary>
+        /// The default class-creation hook does nothing. Keeping it on object makes
+        /// cooperative super().__init_subclass__() calls terminate at a real slot.
+        /// </summary>
+        [ClassMethod, StaticExtensionMethod]
+        public static void __init_subclass__(CodeContext context, PythonType cls) { }
+
+        /// <summary>
         /// Creates a new instance of the type
         /// </summary>
         [StaticExtensionMethod]
@@ -130,6 +131,34 @@ namespace IronPython.Runtime.Operations {
         }
 
         /// <summary>
+        /// Returns the default pickle state for an object.
+        /// </summary>
+        public static object? __getstate__(CodeContext/*!*/ context, object self) {
+            object? dict;
+            if (self is IPythonObject pythonObject) {
+                dict = pythonObject.Dict;
+            } else if (!PythonOps.TryGetBoundAttr(context, self, "__dict__", out dict)) {
+                dict = null;
+            }
+
+            PythonDictionary? slots = GetInitializedSlotValues(self);
+            if (slots != null && slots.Count == 0) {
+                slots = null;
+            }
+
+            if (dict == null && slots == null) {
+                return null;
+            }
+            if (slots == null) {
+                return dict;
+            }
+            if (dict == null) {
+                return PythonTuple.MakeTuple(null, slots);
+            }
+            return PythonTuple.MakeTuple(dict, slots);
+        }
+
+        /// <summary>
         /// Runs the pickle protocol
         /// </summary>
         public static object? __reduce_ex__(CodeContext/*!*/ context, object self) {
@@ -157,32 +186,12 @@ namespace IronPython.Runtime.Operations {
             }
         }
 
-        public static PythonList __dir__(CodeContext context, object self) {
-            PythonList names = new PythonList(
-                context,
-                DynamicHelpers.GetPythonType(self).GetDefaultMemberNames(context, self));
-            names.Sort(context);
-            return names;
-        }
-
         /// <summary>
         /// Returns the code representation of the object.  The default implementation returns
         /// a string which consists of the type and a unique numerical identifier.
         /// </summary>
-        public static string __repr__(CodeContext context, object self) {
-            PythonType type = DynamicHelpers.GetPythonType(self);
-            string typeName = type.Name;
-            if (!type.IsSystemType) {
-                object module = PythonType.Get__module__(context, type);
-                if (module is string moduleName
-                    && moduleName.Length > 0
-                    && moduleName != "builtins") {
-                    typeName = moduleName + "." + type.QualName;
-                } else {
-                    typeName = type.QualName;
-                }
-            }
-            return $"<{typeName} object at {PythonOps.HexId(self)}>";
+        public static string __repr__(object self) {
+            return $"<{PythonOps.GetPythonTypeName(self)} object at {PythonOps.HexId(self)}>";
         }
 
         /// <summary>

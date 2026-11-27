@@ -81,12 +81,28 @@ namespace IronPython.Modules {
             // TODO: implement this properly - https://github.com/IronLanguages/ironpython3/issues/1430
         }
 
+        public static Bytes source_hash(CodeContext/*!*/ context, long key, object source) {
+            if (source is not IBufferProtocol bufferProtocol) {
+                throw PythonOps.TypeError("expected a bytes-like object, got '{0}'", PythonOps.GetPythonTypeName(source));
+            }
+
+            using IPythonBuffer buffer = bufferProtocol.GetBuffer();
+            ulong hash = SipHash13(unchecked((ulong)key), 0, buffer.AsReadOnlySpan());
+            byte[] result = new byte[sizeof(ulong)];
+            BinaryPrimitives.WriteUInt64LittleEndian(result, hash);
+            return Bytes.Make(result);
+        }
+
         public static object init_frozen(string name) {
             return null;
         }
 
         public static object get_frozen_object(string name) {
             throw PythonOps.ImportError("No such frozen object named {0}", name);
+        }
+
+        public static object find_frozen(string name) {
+            return null;
         }
 
         public static int is_builtin(CodeContext/*!*/ context, string/*!*/ name) {
@@ -113,35 +129,20 @@ namespace IronPython.Modules {
             return false;
         }
 
-        public static void _fix_co_filename() {
-            throw new NotImplementedException();
-        }
-
-        public static Bytes source_hash(CodeContext/*!*/ context, long key, object source) {
-            if (source is not IBufferProtocol bufferProtocol) {
-                throw PythonOps.TypeError("expected a bytes-like object, got '{0}'", PythonOps.GetPythonTypeName(source));
-            }
-
-            using IPythonBuffer buffer = bufferProtocol.GetBuffer();
-            ulong hash = SipHash13(unchecked((ulong)key), 0, buffer.AsReadOnlySpan());
-            byte[] result = new byte[sizeof(ulong)];
-            BinaryPrimitives.WriteUInt64LittleEndian(result, hash);
-            return Bytes.Make(result);
-        }
-
-        public static object find_frozen(string name) {
-            return null;
-        }
-
         public static void _override_frozen_modules_for_tests(int @override) {
             // IronPython does not load CPython frozen modules. Keep the CPython
-            // test-support API available while treating both override modes as no-ops.
+            // test-support API available while treating both override modes as
+            // no-ops.
         }
 
         public static void _set_lazy_attributes(object module, string name) {
-            // Lazy values are installed directly by the compiler. The import system
-            // still calls this hook for every loaded module, so it must be safe even
-            // when warning handling passes a partially initialized module.
+            // Lazy values are installed directly by the compiler today. The import
+            // system still calls this hook for every loaded module, so it must be
+            // safe even when warning handling passes a partially initialized module.
+        }
+
+        public static void _fix_co_filename() {
+            throw new NotImplementedException();
         }
 
         private static ulong SipHash13(ulong k0, ulong k1, ReadOnlySpan<byte> source) {

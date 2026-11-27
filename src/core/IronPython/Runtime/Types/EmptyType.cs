@@ -44,6 +44,8 @@ namespace IronPython.Runtime.Types {
             return 0x1e1a6208;
         }
 
+        public string __reduce__() => "Ellipsis";
+
         #endregion
     }
 
@@ -79,6 +81,8 @@ namespace IronPython.Runtime.Types {
             return 0x1e1a1e98;
         }
 
+        public string __reduce__() => "NotImplemented";
+
         #endregion
     }
 
@@ -100,6 +104,14 @@ namespace IronPython.Runtime.Types {
 
         public static string __repr__(DynamicNull self) {
             return "None";
+        }
+
+        public static object __or__(DynamicNull self, object other) {
+            return UnionType.MakeUnion(null, other);
+        }
+
+        public static object __ror__(DynamicNull self, object other) {
+            return UnionType.MakeUnion(other, null);
         }
     }
 }

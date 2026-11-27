@@ -29,6 +29,9 @@ namespace IronPython.Runtime {
     public class PythonModule : IDynamicMetaObjectProvider, IPythonMembersList {
         private readonly PythonDictionary _dict;
         private Scope _scope;
+        private object _evaluatedAnnotate;
+        private PythonDictionary _annotations = new PythonDictionary();
+        private int _evaluatedAnnotationVersion;
 
         public PythonModule() {
             _dict = new PythonDictionary();
@@ -98,6 +101,47 @@ namespace IronPython.Runtime {
                 // never look in the dict for these...
                 case "__dict__": return __dict__;
                 case "__class__": return DynamicHelpers.GetPythonType(this);
+                case "__annotate__":
+                    if (_dict.TryGetValue("__annotate__", out res)) {
+                        return res;
+                    }
+                    return null;
+                case "__annotations__":
+                    if (_dict.TryGetValue("__annotate__", out object annotate)
+                        && annotate is not null
+                        && (
+                            !ReferenceEquals(_evaluatedAnnotate, annotate)
+                            || annotate is AnnotationFunction annotationFunction
+                                && annotationFunction.__version__ != _evaluatedAnnotationVersion
+                            || !_dict.TryGetValue("__annotations__", out object current)
+                            || current is not PythonDictionary currentDictionary
+                            || currentDictionary.Count == 0
+                        )) {
+                        try {
+                            res = PythonCalls.Call(
+                                context,
+                                annotate,
+                                ScriptingRuntimeHelpers.Int32ToObject(1));
+                        } catch (Exception e) when (
+                            e.Message.Contains("takes no arguments", StringComparison.Ordinal)) {
+                            throw PythonOps.TypeError(
+                                "__annotate__() takes 0 positional arguments but 1 was given");
+                        }
+                        if (res is not PythonDictionary annotations) {
+                            throw PythonOps.TypeError(
+                                "__annotate__() must return a dict, not {0}",
+                                PythonOps.GetPythonTypeName(res));
+                        }
+                        _annotations = annotations;
+                        _dict["__annotations__"] = annotations;
+                        _evaluatedAnnotate = annotate;
+                        if (annotate is AnnotationFunction currentAnnotationFunction) {
+                            _evaluatedAnnotationVersion =
+                                currentAnnotationFunction.__version__;
+                        }
+                        return res;
+                    }
+                    return _annotations;
             }
 
             if (_dict.TryGetValue(name, out res)) {
@@ -105,9 +149,8 @@ namespace IronPython.Runtime {
                     ? lazyImport.resolve(context)
                     : res;
             }
-
-            if (TryGetModuleLevelAttribute(context, name, out res)) {
-                return res;
+            if (_dict.TryGetValue("__getattr__", out object getAttribute)) {
+                return PythonCalls.Call(context, getAttribute, name);
             }
 
             // fall back to object to provide all of our other attributes (e.g. __setattr__, etc...)
@@ -133,8 +176,8 @@ namespace IronPython.Runtime {
                 return res is LazyImport lazyImport
                     ? lazyImport.resolve(context)
                     : res;
-            } else if (TryGetModuleLevelAttribute(context, name, out res)) {
-                return res;
+            } else if (_dict.TryGetValue("__getattr__", out object getAttribute)) {
+                return PythonCalls.Call(context, getAttribute, name);
             } else if (DynamicHelpers.GetPythonType(this).TryGetNonCustomMember(context, this, name, out res)) {
                 return res;
             } else if (DynamicHelpers.GetPythonType(this).TryResolveSlot(context, "__getattr__", out slot) &&
@@ -143,26 +186,6 @@ namespace IronPython.Runtime {
             }
 
             return OperationFailed.Value;
-        }
-
-        private bool TryGetModuleLevelAttribute(
-            CodeContext context,
-            string name,
-            out object result) {
-            if (name != "__getattr__"
-                && _dict.TryGetValue("__getattr__", out object getAttribute)
-                && getAttribute is not null) {
-                try {
-                    result = PythonCalls.Call(
-                        context,
-                        getAttribute,
-                        name)!;
-                    return true;
-                } catch (Exceptions.AttributeErrorException) {
-                }
-            }
-            result = null;
-            return false;
         }
 
         public void __setattr__(CodeContext/*!*/ context, string name, object value) {
@@ -180,7 +203,20 @@ namespace IronPython.Runtime {
 
             Debug.Assert(value != Uninitialized.Instance);
 
+            if (name == "__annotate__"
+                && value is not null
+                && !PythonOps.IsCallable(context, value)) {
+                throw PythonOps.TypeError("__annotate__ must be callable or None");
+            }
+
             _dict[name] = value;
+            if (name == "__annotations__") {
+                _annotations = value as PythonDictionary ?? new PythonDictionary();
+                _evaluatedAnnotate = null;
+                _dict.Remove("__annotate__");
+            } else if (name == "__annotate__" && value is not null) {
+                _annotations = new PythonDictionary();
+            }
         }
 
         public void __delattr__(CodeContext/*!*/ context, string name) {

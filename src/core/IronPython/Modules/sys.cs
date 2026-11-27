@@ -386,6 +386,29 @@ namespace IronPython.Modules {
                     fromlist));
         }
 
+        internal static bool ShouldImportLazily(
+            CodeContext context,
+            string name,
+            object fromlist,
+            bool moduleLevel) {
+            LazyImportState state = _lazyImportStates
+                .GetOrCreateValue(context.LanguageContext);
+            object filter;
+            lock (state) {
+                if (!moduleLevel || state.Mode != "all") {
+                    return false;
+                }
+                filter = state.Filter;
+            }
+            return filter is null
+                || PythonOps.IsTrue(PythonCalls.Call(
+                    context,
+                    filter,
+                    null,
+                    name,
+                    fromlist));
+        }
+
         public static void audit(CodeContext context, [NotNone] string eventName, [NotNone] params object[] args) {
             if (eventName is null) {
                 throw PythonOps.TypeError("audit() argument 1 must be str, not None");

@@ -296,7 +296,9 @@ namespace IronPython.Runtime.Operations {
         #region Representation and Formatting
 
         public static string SimpleRepr(object self) {
-            return ObjectOps.__repr__(DefaultContext.Default, self);
+            return String.Format("<{0} object at {1}>",
+                PythonOps.GetPythonTypeName(self),
+                PythonOps.HexId(self));
         }
 
         public static string FancyRepr(object self) {

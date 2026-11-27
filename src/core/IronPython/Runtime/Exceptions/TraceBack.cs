@@ -186,6 +186,16 @@ namespace IronPython.Runtime.Exceptions {
                 throw PythonOps.RuntimeError(
                     "cannot clear a suspended frame");
             }
+            if (_context is null
+                || ReferenceEquals(_context.Dict, _context.GlobalDict)) {
+                // Trace-listener frames expose locals through the debugger's
+                // scope view, and functions without locals use the module
+                // dictionary as their context dictionary. Removing entries
+                // here would also remove globals. Mark the frame cleared and
+                // let FrameLocalsProxy expose an empty local view instead.
+                _cleared = true;
+                return;
+            }
             PythonDictionary locals = GetLocalsDictionary();
             var names = new List<object>(locals.Count);
             foreach (KeyValuePair<object, object> item in locals) {

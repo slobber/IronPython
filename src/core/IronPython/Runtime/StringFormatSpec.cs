@@ -207,12 +207,11 @@ namespace IronPython.Runtime {
 
             if (Width != null) {
                 int width = Width.Value;
-                int textWidth = GetCodePointCount(text);
 
-                if (textWidth < width) {
+                if (text.Length < width) {
                     char fill = Fill ?? ' ';
                     int headerLen = 0, footerLen = 0;
-                    int fillLength = width - textWidth;
+                    int fillLength = width - text.Length;
 
                     switch (Alignment) {
                         case null:
@@ -237,16 +236,6 @@ namespace IronPython.Runtime {
                 }
             }
             return text;
-        }
-
-        private static int GetCodePointCount(string text) {
-            int count = text.Length;
-            for (int i = 1; i < text.Length; i++) {
-                if (char.IsSurrogatePair(text[i - 1], text[i])) {
-                    count--;
-                }
-            }
-            return count;
         }
 
         internal string/*!*/ AlignNumericText(string/*!*/ text, bool isZero, bool isPos) {

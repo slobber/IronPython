@@ -91,6 +91,23 @@ namespace IronPython.Runtime {
             }
         }
 
+        public MemoryView __buffer__(CodeContext context, int flags)
+            => new MemoryView(
+                this,
+                (BufferFlags)flags
+                    | BufferFlags.Format
+                    | BufferFlags.ND);
+
+        public void __release_buffer__(
+            CodeContext context,
+            [NotNone] MemoryView buffer) {
+            if (!ReferenceEquals(buffer.obj, this)) {
+                throw PythonOps.ValueError(
+                    "memoryview does not match its exporting object");
+            }
+            buffer.release(context);
+        }
+
         public void __init__(CodeContext context, object? source) {
             if (Converter.TryConvertToIndex(source, out int size, throwTypeError: false)) {
                 __init__(size);
@@ -199,6 +216,39 @@ namespace IronPython.Runtime {
             }
         }
 
+        public Bytes take_bytes(CodeContext context, object? n = null) {
+            int requested = 0;
+            if (n is not null) {
+                requested = Converter.ConvertToIndex(n);
+            }
+
+            lock (this) {
+                _bytes.CheckBuffer();
+                int count = _bytes.Count;
+                int takeCount = n is null
+                    ? count
+                    : requested >= 0
+                        ? requested
+                        : count + requested;
+                if (takeCount < 0 || takeCount > count) {
+                    throw PythonOps.IndexError(
+                        "bytearray index out of range");
+                }
+
+                byte[] data = new byte[takeCount];
+                for (int i = 0; i < takeCount; i++) {
+                    data[i] = _bytes[i];
+                }
+
+                if (takeCount == count) {
+                    _bytes.ClearAndRelease();
+                } else if (takeCount != 0) {
+                    _bytes.RemoveRange(0, takeCount);
+                }
+                return new Bytes(data);
+            }
+        }
+
         private void RemoveByte(byte value) {
             var idx = _bytes.IndexOfByte(value, 0, _bytes.Count);
             if (idx == -1)
@@ -273,29 +323,6 @@ namespace IronPython.Runtime {
         }
 
         public void clear() => Clear();
-
-        public void resize(int size) {
-            if (size < 0) {
-                throw PythonOps.ValueError("negative size");
-            }
-
-            lock (this) {
-                while (_bytes.Count > size) {
-                    _bytes.RemoveAt(_bytes.Count - 1);
-                }
-                while (_bytes.Count < size) {
-                    _bytes.Add(0);
-                }
-            }
-        }
-
-        public Bytes take_bytes() {
-            lock (this) {
-                Bytes result = Bytes.Make(_bytes.ToArray(0, _bytes.Count));
-                _bytes.Clear();
-                return result;
-            }
-        }
 
         public ByteArray copy() => CopyThis();
 
@@ -1002,28 +1029,6 @@ namespace IronPython.Runtime {
             if (prefix is IList<byte> blist) return startswith(blist, start, end);
             if (prefix is PythonTuple tuple) return startswith(tuple, start, end);
             throw PythonOps.TypeError("{0} first arg must be a bytes-like object or a tuple of bytes-like objects, not {1}", nameof(startswith), PythonOps.GetPythonTypeName(prefix));
-        }
-
-        public ByteArray removeprefix([BytesLike, NotNone] IList<byte> prefix) {
-            if (prefix.Count == 0 || !startswith(prefix)) {
-                return this;
-            }
-            return Slice(prefix.Count, _bytes.Count - prefix.Count);
-        }
-
-        public ByteArray removesuffix([BytesLike, NotNone] IList<byte> suffix) {
-            if (suffix.Count == 0 || !endswith(suffix)) {
-                return this;
-            }
-            return Slice(0, _bytes.Count - suffix.Count);
-        }
-
-        private ByteArray Slice(int start, int count) {
-            byte[] result = new byte[count];
-            for (int i = 0; i < count; i++) {
-                result[i] = _bytes[start + i];
-            }
-            return new ByteArray(result);
         }
 
         public ByteArray strip() {

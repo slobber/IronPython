@@ -553,64 +553,6 @@ namespace IronPython.Runtime {
             get { return _defaults; }
         }
 
-        internal Exception MissingArgumentError(int provided) {
-            int required = NormalArgumentCount - Defaults.Length;
-            int missing = required - provided;
-            var names = new List<string>(missing);
-            for (int i = provided; i < required; i++) {
-                names.Add(ArgNames[i]);
-            }
-            return MissingArgumentError(names);
-        }
-
-        internal Exception MissingArgumentErrorFromExpandedDictionary(
-            string missingName,
-            PythonDictionary provided) {
-            int required = NormalArgumentCount - Defaults.Length;
-            int firstMissing = Array.IndexOf(
-                ArgNames,
-                missingName,
-                0,
-                required);
-            if (firstMissing < 0) {
-                return MissingArgumentError(
-                    new List<string> { missingName });
-            }
-
-            var names = new List<string>();
-            for (int i = firstMissing; i < required; i++) {
-                if (i == firstMissing
-                    || !provided.ContainsKey(ArgNames[i])) {
-                    names.Add(ArgNames[i]);
-                }
-            }
-            return MissingArgumentError(names);
-        }
-
-        private Exception MissingArgumentError(List<string> names) {
-            string formatted;
-            if (names.Count == 1) {
-                formatted = $"'{names[0]}'";
-            } else if (names.Count == 2) {
-                formatted = $"'{names[0]}' and '{names[1]}'";
-            } else {
-                var quoted = new List<string>(names.Count);
-                foreach (string name in names) {
-                    quoted.Add($"'{name}'");
-                }
-                formatted = string.Join(
-                        ", ",
-                        quoted.GetRange(0, quoted.Count - 1))
-                    + $", and {quoted[^1]}";
-            }
-            return PythonOps.TypeError(
-                "{0}() missing {1} required positional argument{2}: {3}",
-                __name__,
-                names.Count,
-                names.Count == 1 ? string.Empty : "s",
-                formatted);
-        }
-
         internal Exception BadArgumentError(int count) {
             return BinderOps.TypeErrorForIncorrectArgumentCount(__name__, NormalArgumentCount, Defaults.Length, count, ExpandListPosition != -1, false);
         }

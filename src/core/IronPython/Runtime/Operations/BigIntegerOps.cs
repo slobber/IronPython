@@ -304,7 +304,34 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static string __repr__(BigInteger/*!*/ self) {
-            return self.ToString();
+            int limit = IronPython.Modules.SysModule.get_int_max_str_digits();
+            if (limit != 0) {
+                BigInteger magnitude = BigInteger.Abs(self);
+                if (magnitude > 9) {
+                    long bitLength = magnitude.GetBitLength();
+                    double guaranteedDigits =
+                        bitLength / 3.3219280948873626;
+                    if (guaranteedDigits > limit + 1) {
+                        ThrowIntegerStringConversionLimit(limit);
+                    }
+                }
+            }
+
+            string result = self.ToString();
+            if (limit != 0
+                && result.AsSpan(result[0] == '-' ? 1 : 0).Length
+                    > limit) {
+                ThrowIntegerStringConversionLimit(limit);
+            }
+            return result;
+        }
+
+        internal static void ThrowIntegerStringConversionLimit(int limit) {
+            throw PythonOps.ValueError(
+                "Exceeds the limit ({0} digits) for integer string conversion; "
+                + "use sys.set_int_max_str_digits() to increase the limit. "
+                + "Consider hexadecimal for large integers.",
+                limit);
         }
 
         public static object __getnewargs__(CodeContext context, BigInteger self) {
@@ -568,7 +595,7 @@ namespace IronPython.Runtime.Operations {
             } else {
                 if (x == BigInteger.Zero) {
                     if (y.Sign < 0)
-                        throw PythonOps.ZeroDivisionError("0.0 cannot be raised to a negative power");
+                        throw PythonOps.ZeroDivisionError("zero to a negative power");
                     return BigInteger.Zero;
                 } else if (x == BigInteger.One) {
                     return BigInteger.One;
@@ -737,7 +764,14 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static int bit_count(BigInteger self) {
-            return Int32Ops.BitCount(BigInteger.Abs(self));
+            byte[] bytes = BigInteger.Abs(self).ToByteArray(
+                isUnsigned: true,
+                isBigEndian: false);
+            int count = 0;
+            foreach (byte value in bytes) {
+                count += BitOperations.PopCount(value);
+            }
+            return count;
         }
 
         [PythonHidden]
@@ -865,7 +899,16 @@ namespace IronPython.Runtime.Operations {
             return spec.AlignNumericText(digits, self.IsZero, self.IsPositive());
         }
 
-        public static Bytes to_bytes(BigInteger value, int length, [NotNone] string byteorder, bool signed = false) {
+        public static Bytes to_bytes(BigInteger value)
+            => to_bytes(value, 1, "big", false);
+
+        public static Bytes to_bytes(BigInteger value, int length)
+            => to_bytes(value, length, "big", false);
+
+        public static Bytes to_bytes(BigInteger value, int length, [NotNone] string byteorder)
+            => to_bytes(value, length, byteorder, false);
+
+        public static Bytes to_bytes(BigInteger value, int length, [NotNone] string byteorder, bool signed) {
             // TODO: signed should be a keyword only argument
 
             bool isLittle = (byteorder == "little");
@@ -913,8 +956,16 @@ namespace IronPython.Runtime.Operations {
             static void ThrowOverflow() => throw PythonOps.OverflowError("int too big to convert");
         }
 
-        [ClassMethod, StaticExtensionMethod]
-        public static object from_bytes(CodeContext context, PythonType type, object? bytes, [NotNone] string byteorder, bool signed = false) {
+        [ClassMethod]
+        public static object from_bytes(CodeContext context, [NotNone] PythonType cls, object? bytes)
+            => from_bytes(context, cls, bytes, "big", false);
+
+        [ClassMethod]
+        public static object from_bytes(CodeContext context, [NotNone] PythonType cls, object? bytes, [NotNone] string byteorder)
+            => from_bytes(context, cls, bytes, byteorder, false);
+
+        [ClassMethod]
+        public static object from_bytes(CodeContext context, [NotNone] PythonType cls, object? bytes, [NotNone] string byteorder, bool signed) {
             // TODO: signed should be a keyword only argument
 
             bool isLittle = byteorder == "little";
@@ -931,9 +982,9 @@ namespace IronPython.Runtime.Operations {
             var val = new BigInteger(bytesArr);
 #endif
 
-            if (type == TypeCache.BigInteger) return val;
+            if (cls == TypeCache.BigInteger) return val;
 
-            return PythonTypeOps.CallParams(context, type, val);
+            return PythonTypeOps.CallParams(context, cls, val);
         }
 
         #endregion

@@ -30,6 +30,7 @@ namespace IronPython.Runtime {
 
         private GeneratorFinalizer? _finalizer;                     // finalizer object
         private TraceBackFrame? _tracedFrame;
+        private TraceBackFrame? _generatorFrame;
 
         private ExceptionState _state = new ExceptionState();
 
@@ -143,6 +144,11 @@ namespace IronPython.Runtime {
         [LightThrowing]
         // The signature (type[, value[, traceback]]) is deprecated in CPython 3.12
         public object? @throw(object? type, object? value, object? traceback) {
+            PythonOps.Warn(
+                Context,
+                PythonExceptions.DeprecationWarning,
+                "the (type, exc, tb) signature of throw() is deprecated, "
+                + "use the single-arg form");
             return @throw(type, value, traceback, false);
         }
 
@@ -239,7 +245,7 @@ namespace IronPython.Runtime {
             // This function body is the psuedo code straight from Pep 342.
             try {
                 object? res = @throw(new GeneratorExitException(), null, null, finalizing);
-                Exception? lightEh = LightExceptions.GetLightException(res);
+                Exception lightEh = LightExceptions.GetLightException(res);
                 if (lightEh != null) {
                     if (lightEh is StopIterationException || lightEh is GeneratorExitException) {
                         return null;
@@ -263,19 +269,26 @@ namespace IronPython.Runtime {
             }
         }
 
-        public int gi_running {
+        public bool gi_running {
             get {
-                if (Active) {
-                    return 1;
-                }
-
-                return 0;
+                return Active;
             }
         }
 
-        public TraceBackFrame gi_frame {
+        public TraceBackFrame? gi_frame {
             get {
-                return new TraceBackFrame(_function.Context, _function.Context.GlobalDict, new PythonDictionary(), gi_code);
+                if (Active || Closed) {
+                    return null;
+                }
+                if (_generatorFrame is null) {
+                    _generatorFrame = new TraceBackFrame(
+                        _function.Context,
+                        _function.Context.GlobalDict,
+                        _function.Context.Dict,
+                        gi_code);
+                    _generatorFrame.SetGenerator(this);
+                }
+                return _generatorFrame;
             }
         }
 
@@ -285,6 +298,18 @@ namespace IronPython.Runtime {
         public string __name__ {
             get {
                 return _function.__name__;
+            }
+        }
+
+        public string __qualname__ {
+            get {
+                return _function.__qualname__;
+            }
+        }
+
+        public bool gi_suspended {
+            get {
+                return State != GeneratorRewriter.NotStarted && !Closed && !Active;
             }
         }
 
@@ -350,7 +375,7 @@ namespace IronPython.Runtime {
                 try {
                     // This may run the users generator.
                     object? res = close(true);
-                    Exception? ex = LightExceptions.GetLightException(res);
+                    Exception ex = LightExceptions.GetLightException(res);
                     if (ex != null) {
                         HandleFinalizerException(ex);
                     }
@@ -640,8 +665,14 @@ namespace IronPython.Runtime {
         private int _active; // 1 while a thread is running the body; set by CheckSetActive, cleared by ClearActive
 
         private bool GetNext() {
-            _next(_data);
-            return State != GeneratorRewriter.Finished;
+            _activeGenerators ??= new Stack<PythonGenerator>();
+            _activeGenerators.Push(this);
+            try {
+                _next(_data);
+                return State != GeneratorRewriter.Finished;
+            } finally {
+                _activeGenerators.Pop();
+            }
         }
 
         internal bool CanSetSysExcInfo {

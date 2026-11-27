@@ -27,6 +27,7 @@ namespace IronPython.Compiler.Ast {
     using AstUtils = Microsoft.Scripting.Ast.Utils;
 
     public abstract class ScopeStatement : Statement {
+        private readonly List<SourceSpan> _tracebackSpans = [];
         private FunctionCode? _funcCode;            // the function code object created for this scope
 
         private ClosureInfo[]? _closureVariables;                       // closed over variables, bool indicates if we accessed it in this scope.
@@ -113,6 +114,15 @@ namespace IronPython.Compiler.Ast {
 
         internal bool NeedsLocalContext
             => NeedsLocalsDictionary || ContainsNestedFreeVariables || ContainsSuperCall;
+
+        internal void AddTracebackSpan(SourceSpan span) {
+            if (!_tracebackSpans.Contains(span)) {
+                _tracebackSpans.Add(span);
+            }
+        }
+
+        internal IReadOnlyList<SourceSpan> TracebackSpans
+            => _tracebackSpans;
 
         internal virtual string[] ParameterNames => [];
 

@@ -61,6 +61,47 @@ namespace IronPython.Modules {
 
         public static bool _is_deleted(object value) => false;
 
+        internal static bool IsAstType(
+            PythonType pythonType,
+            Type astType) {
+            return pythonType.Name == astType.Name
+                && astType.IsAssignableFrom(
+                    pythonType.UnderlyingSystemType);
+        }
+
+        internal static string GetExprDoc(CodeContext context) {
+            PythonType exprType = DynamicHelpers.GetPythonTypeFromType(
+                typeof(expr));
+            PythonList subclasses = exprType.__subclasses__(context);
+            if (subclasses.Count == 0) {
+                return string.Empty;
+            }
+
+            var lines = new List<string>();
+            for (int i = 0; i < subclasses.Count; i++) {
+                string text = PythonOps.GetBoundAttr(
+                    context,
+                    subclasses[i],
+                    "__doc__") as string ?? string.Empty;
+                lines.Add(i == 0 ? "expr = " + text : "     | " + text);
+            }
+            return string.Join("\n", lines);
+        }
+
+        internal static string NormalizeAstDocumentation(
+            string documentation) {
+            if (string.IsNullOrEmpty(documentation)) {
+                return string.Empty;
+            }
+            string[] lines = documentation
+                .Replace("\r\n", "\n")
+                .Replace('\r', '\n')
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return lines.Length == 0
+                ? string.Empty
+                : lines[lines.Length - 1];
+        }
+
         private class ThrowingErrorSink : ErrorSink {
             public static new readonly ThrowingErrorSink/*!*/ Default = new ThrowingErrorSink();
 
@@ -401,6 +442,39 @@ namespace IronPython.Modules {
                         "Instantiating abstract AST node class AST is deprecated");
                 }
                 return cls.CreateInstance(context);
+            }
+
+            public static object CreateInstance(
+                CodeContext context,
+                PythonType pythonType,
+                PythonDictionary keywordArgs,
+                object[] positionalArgs) {
+                AST instance = (AST)pythonType.CreateInstance(context);
+                AstNodeInitializer.Initialize(
+                    context,
+                    instance,
+                    positionalArgs,
+                    keywordArgs);
+                return instance;
+            }
+
+            public object __replace__(
+                CodeContext context,
+                [ParamDictionary] PythonDictionary keywordArgs) {
+                AST replacement =
+                    (AST)DynamicHelpers.GetPythonType(this)
+                        .CreateInstance(context);
+                PythonDictionary state = getstate();
+                foreach (KeyValuePair<object, object> item
+                    in keywordArgs) {
+                    state[item.Key] = item.Value;
+                }
+                AstNodeInitializer.Initialize(
+                    context,
+                    replacement,
+                    Array.Empty<object>(),
+                    state);
+                return replacement;
             }
 
             public void __init__(

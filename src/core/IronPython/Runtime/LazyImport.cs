@@ -7,8 +7,8 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
-using IronPython.Modules;
 using IronPython.Runtime.Operations;
+using IronPython.Modules;
 
 using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
@@ -43,9 +43,7 @@ namespace IronPython.Runtime {
         public object resolve(CodeContext context) => Load(context);
 
         [SpecialName]
-        public object GetCustomMember(
-            CodeContext context,
-            [NotNone] string name) {
+        public object GetCustomMember(CodeContext context, [NotNone] string name) {
             if (name == "resolve") {
                 return new LazyImportResolveMethod(this);
             }
@@ -54,41 +52,32 @@ namespace IronPython.Runtime {
 
         public object __call__(
             CodeContext context,
-            [NotNone] params object?[] args) {
-            return PythonCalls.Call(context, Load(context), args)!;
-        }
+            [NotNone] params object?[] args)
+            => PythonCalls.Call(context, Load(context), args)!;
 
         public object __call__(
             CodeContext context,
             [ParamDictionary] IDictionary<object, object> keywordArguments,
-            [NotNone] params object?[] args) {
-            return PythonCalls.CallWithKeywordArgs(
+            [NotNone] params object?[] args)
+            => PythonCalls.CallWithKeywordArgs(
                 context,
                 Load(context),
                 args,
                 keywordArguments)!;
-        }
 
-        public object __eq__(CodeContext context, object? other) {
-            return PythonOps.Equal(context, Load(context), other);
-        }
+        public object __eq__(CodeContext context, object? other)
+            => PythonOps.Equal(context, Load(context), other);
 
-        public object __ne__(CodeContext context, object? other) {
-            return !PythonOps.IsTrue(
-                PythonOps.Equal(context, Load(context), other));
-        }
+        public object __ne__(CodeContext context, object? other)
+            => !PythonOps.IsTrue(PythonOps.Equal(context, Load(context), other));
 
-        public string __repr__(CodeContext context) {
-            return _memberName is null
+        public string __repr__(CodeContext context)
+            => _memberName is null
                 ? $"<lazy import module '{_moduleName}'>"
                 : $"<lazy import {_moduleName}.{_memberName}>";
-        }
 
         private object Load(CodeContext context) {
-            if (_value is not null) {
-                return _value;
-            }
-
+            if (_value is not null) return _value;
             lock (_sync) {
                 if (_value is null) {
                     if (_memberName is null) {
@@ -124,12 +113,8 @@ namespace IronPython.Runtime {
                             PythonTuple.MakeTuple(_memberName),
                             _level,
                             _globals);
-                        _value = PythonOps.ImportFrom(
-                            context,
-                            module,
-                            _memberName);
+                        _value = PythonOps.ImportFrom(context, module, _memberName);
                     }
-
                     SysModule.UntrackLazyModule(
                         context,
                         _memberName is null
@@ -148,12 +133,9 @@ namespace IronPython.Runtime {
             _target = target;
         }
 
-        public object __call__(CodeContext context) {
-            return _target.resolve(context);
-        }
+        public object __call__(CodeContext context) => _target.resolve(context);
 
-        public string __repr__() {
-            return $"<built-in method resolve of lazy_import object at 0x{RuntimeHelpers.GetHashCode(_target):X}>";
-        }
+        public string __repr__() =>
+            $"<built-in method resolve of lazy_import object at 0x{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_target):X}>";
     }
 }

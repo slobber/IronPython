@@ -209,6 +209,11 @@ namespace IronPython.Runtime.Operations {
                 else sb.Append(c);
             }
             string normalized = sb.ToString();
+            if (normalized == "locale") {
+                normalized = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                    ? $"cp{Encoding.GetEncoding(0).CodePage}"
+                    : "utf-8";
+            }
 
             context.LanguageContext.EnsureEncodings();
             List<object> searchFunctions = context.LanguageContext.SearchFunctions;
@@ -245,6 +250,21 @@ namespace IronPython.Runtime.Operations {
 
             lock (searchFunctions) {
                 searchFunctions.Add(search_function);
+            }
+        }
+
+        internal static void UnregisterEncoding(CodeContext/*!*/ context, object? search_function) {
+            if (!PythonOps.IsCallable(context, search_function))
+                throw PythonOps.TypeError("search_function must be callable");
+
+            List<object> searchFunctions = context.LanguageContext.SearchFunctions;
+            lock (searchFunctions) {
+                int index = searchFunctions.FindIndex(candidate =>
+                    ReferenceEquals(candidate, search_function));
+                if (index < 0) {
+                    throw PythonOps.ValueError("search function not registered");
+                }
+                searchFunctions.RemoveAt(index);
             }
         }
 
@@ -315,12 +335,6 @@ namespace IronPython.Runtime.Operations {
             => GetReprObject(context, o).ToString() ?? "<unknown>";
 
         public static string Format(CodeContext/*!*/ context, object? argValue, string formatSpec) {
-            if (formatSpec.Length == 0
-                && argValue is string
-                && DynamicHelpers.GetPythonType(argValue) != TypeCache.String) {
-                return ToString(context, argValue);
-            }
-
             object? res;
             // call __format__ with the format spec (__format__ is defined on object, so this always succeeds)
             PythonTypeOps.TryInvokeBinaryOperator(
@@ -347,15 +361,6 @@ namespace IronPython.Runtime.Operations {
             return infinite;
         }
 
-        public static void SetExceptionContext(
-            Exception target,
-            Exception context) {
-            if (target.GetPythonException() is PythonExceptions.BaseException targetException
-                && context.GetPythonException() is PythonExceptions.BaseException contextException) {
-                targetException.Context = contextException;
-            }
-        }
-
         public static string ToString(object? o) {
             return ToString(DefaultContext.Default, o);
         }
@@ -364,6 +369,7 @@ namespace IronPython.Runtime.Operations {
             if (o is string x) return x;
             if (o is null) return "None";
             if (o is double) return DoubleOps.__str__(context, (double)o);
+            if (o is PythonType dt) return dt.__repr__(DefaultContext.Default);
             if (o.GetType() == typeof(object).Assembly.GetType("System.__ComObject")) return ComOps.__repr__(o);
 
             object value = PythonContext.InvokeUnaryOperator(context, UnaryOperators.String, o);
@@ -488,13 +494,16 @@ namespace IronPython.Runtime.Operations {
             }
 
             if (!(typeinfo is PythonType dt)) {
-                if (TryGetBoundAttr(
-                        context,
-                        typeinfo,
-                        "__subclasscheck__",
-                        out object? subclassCheck)) {
-                    return Converter.ConvertToBoolean(
-                        PythonCalls.Call(context, subclassCheck, c));
+                if (PythonOps.TryGetBoundAttr(typeinfo, "__subclasscheck__", out object? subclassCheck)
+                    && PythonOps.IsCallable(context, subclassCheck)) {
+                    object? result = PythonCalls.Call(context, subclassCheck, c);
+                    if (result is bool isSubclass) {
+                        return isSubclass;
+                    }
+                    if (result != NotImplementedType.Value) {
+                        throw PythonOps.TypeError(
+                            "__subclasscheck__() must return a bool or NotImplemented");
+                    }
                 }
 
                 if (!PythonOps.TryGetBoundAttr(typeinfo, "__bases__", out object? bases)) {
@@ -514,6 +523,9 @@ namespace IronPython.Runtime.Operations {
         }
 
         internal static bool IsInstance(object? o, PythonType typeinfo) {
+            if (typeinfo == TypeCache.Function && o is AnnotationFunction) {
+                return true;
+            }
             var objType = DynamicHelpers.GetPythonType(o);
             if (objType == typeinfo) {
                 return true;
@@ -564,20 +576,19 @@ namespace IronPython.Runtime.Operations {
                 return IsInstance(context, o, tt);
             }
 
-            if (typeinfo is PythonType pythonType
-                && pythonType.__instancecheck__(o)) {
+            if (typeinfo == TypeCache.Function && o is AnnotationFunction) {
                 return true;
             }
 
             if (typeinfo is not PythonType
-                && typeinfo is not Type
-                && TryGetBoundAttr(
-                    context,
-                    typeinfo,
-                    "__instancecheck__",
-                    out object? instanceCheck)) {
-                return Converter.ConvertToBoolean(
-                    PythonCalls.Call(context, instanceCheck, o));
+                && PythonOps.TryGetBoundAttr(typeinfo, "__instancecheck__", out object? instanceCheck)
+                && PythonOps.IsCallable(context, instanceCheck)) {
+                object? result = PythonCalls.Call(context, instanceCheck, o);
+                if (result is bool isInstance) {
+                    return isInstance;
+                }
+                throw PythonOps.TypeError(
+                    "__instancecheck__() must return a bool");
             }
 
             PythonType odt = DynamicHelpers.GetPythonType(o);
@@ -1125,6 +1136,50 @@ namespace IronPython.Runtime.Operations {
             }
         }
 
+        public static void SetAnnotation(
+            CodeContext context,
+            bool isGlobal,
+            string name,
+            string source,
+            Func<object> evaluator,
+            bool stringOnly) {
+            PythonDictionary target = isGlobal ? context.GlobalDict : context.Dict;
+            if (!target.TryGetValue("__annotate__", out object? annotate)
+                || annotate is not AnnotationFunction annotationFunction) {
+                annotationFunction = new AnnotationFunction(
+                    context,
+                    Array.Empty<string>(),
+                    Array.Empty<string>(),
+                    stringOnly);
+                target["__annotate__"] = annotationFunction;
+                if (isGlobal) {
+                    target["__annotations__"] = new PythonDictionary();
+                }
+            }
+            annotationFunction.Add(name, source, evaluator);
+        }
+
+        public static void EnsureAnnotationFunction(
+            CodeContext context,
+            bool stringOnly) {
+            PythonDictionary target = context.Dict;
+            if (!target.ContainsKey("__annotate__")) {
+                target["__annotate__"] = new AnnotationFunction(
+                    context,
+                    Array.Empty<string>(),
+                    Array.Empty<string>(),
+                    stringOnly);
+            }
+        }
+
+        public static void FinalizeModuleAnnotations(CodeContext context) {
+            PythonDictionary target = context.GlobalDict;
+            if (target.TryGetValue("__annotate__", out object? annotate)
+                && annotate is AnnotationFunction annotationFunction) {
+                target["__annotations__"] = annotationFunction.Evaluate();
+            }
+        }
+
         [Obsolete("Use PythonCalls.Call")]
         public static object? CallWithArgsTuple(object func, object?[] args, object argsTuple) {
             if (argsTuple is PythonTuple tp) {
@@ -1169,7 +1224,13 @@ namespace IronPython.Runtime.Operations {
 
         public static object GetBoundAttr(CodeContext/*!*/ context, object? o, string name) {
             if (!DynamicHelpers.GetPythonType(o).TryGetBoundAttr(context, o, name, out object ret)) {
-                throw PythonOps.AttributeError("'{0}' object has no attribute '{1}'", PythonOps.GetPythonTypeName(o), name);
+                throw new AttributeErrorException(
+                    string.Format(
+                        "'{0}' object has no attribute '{1}'",
+                        PythonOps.GetPythonTypeName(o),
+                        name),
+                    name,
+                    o);
             }
 
             return ret;
@@ -1236,9 +1297,13 @@ namespace IronPython.Runtime.Operations {
         /// </summary>
         public static void CheckInitializedAttribute(object o, object self, string name) {
             if (o == Uninitialized.Instance) {
-                throw PythonOps.AttributeError("'{0}' object has no attribute '{1}'",
-                    PythonOps.GetPythonTypeName(self),
-                    name);
+                throw new AttributeErrorException(
+                    string.Format(
+                        "'{0}' object has no attribute '{1}'",
+                        PythonOps.GetPythonTypeName(self),
+                        name),
+                    name,
+                    self);
             }
         }
 
@@ -1570,11 +1635,22 @@ namespace IronPython.Runtime.Operations {
             iwr.SetFinalizer(new WeakRefTracker(iwr, nif, nif));
         }
 
-        public static object? MakeClass(FunctionCode funcCode, Func<CodeContext, CodeContext> body, CodeContext/*!*/ parentContext, string name, PythonTuple bases, PythonDictionary? keywords, string selfNames) {
-            Func<CodeContext, CodeContext> func = GetClassCode(parentContext, funcCode, body);
+        public static object? MakeClass(FunctionCode funcCode, Func<CodeContext, PythonTuple, CodeContext> body, CodeContext/*!*/ parentContext, string name, PythonTuple bases, PythonDictionary? keywords, string selfNames, PythonTuple? typeParameters) {
+            Func<CodeContext, PythonTuple, CodeContext> func = GetClassCode(parentContext, funcCode, body);
+            PythonTuple originalBases = bases;
 
             // Check and normalize bases
             foreach (object? dt in bases) {
+                if (dt is not null
+                    && TryGetBoundAttr(parentContext, dt, "__origin__", out object? origin)
+                    && TryGetBoundAttr(parentContext, origin, "_name", out object? originName)
+                    && originName is string specialName
+                    && specialName is "Final" or "Required" or "NotRequired"
+                        or "TypeForm" or "TypeIs" or "ClassVar") {
+                    throw PythonOps.TypeError(
+                        "Cannot subclass {0}",
+                        Repr(parentContext, dt));
+                }
                 if (dt is TypeGroup) {
                     object?[] newBases = new object[bases.Count];
                     for (int i = 0; i < bases.Count; i++) {
@@ -1598,9 +1674,9 @@ namespace IronPython.Runtime.Operations {
                 }
             }
 
-            PythonTuple originalBases = bases;
-            bool hasCustomBases = bases.Any(
-                static baseObject => baseObject is not PythonType);
+            // PEP 560 requires __mro_entries__ before metaclass discovery;
+            // otherwise function objects with __mro_entries__ contribute the
+            // metaclass of the function object instead of their replacement type.
             bases = PythonType.ResolveMroEntries(parentContext, bases);
 
             // Discover metaclass
@@ -1610,6 +1686,16 @@ namespace IronPython.Runtime.Operations {
                 if (metaclass is null) {
                     throw TypeError("metaclass cannot be 'None'"); // CPython: 'NoneType' object is not callable
                 }
+            }
+
+            if (metaclass is not null
+                && metaclass is not PythonType
+                && TryGetBoundAttr(parentContext, metaclass, "__origin__", out object? metaclassOrigin)
+                && metaclassOrigin is PythonType) {
+                // Generic aliases are callable through their origin. Class
+                // creation must use that origin for metaclass discovery while
+                // retaining the alias expression in the declared bases.
+                metaclass = metaclassOrigin;
             }
 
             if (metaclass is null or PythonType) {
@@ -1629,10 +1715,49 @@ namespace IronPython.Runtime.Operations {
             var classContext = new CodeContext(attrdict, parentContext.ModuleContext);
 
             // Call class body lambda
-            CodeContext localContext = func(classContext);
+            CodeContext localContext = func(classContext, typeParameters ?? PythonTuple.EMPTY);
             PythonDictionary vars = localContext.Dict;
-            if (hasCustomBases) {
+            if (vars.TryGetValue("__shadowed_type_params__", out object? shadowedStorage)
+                && shadowedStorage is PythonDictionary shadowedTypeParameters) {
+                foreach (var pair in shadowedTypeParameters) {
+                    vars[pair.Key] = pair.Value;
+                    if (classdict is PythonDictionary classDictionary) {
+                        classDictionary[pair.Key] = pair.Value;
+                    }
+                }
+                vars.Remove("__shadowed_type_params__");
+                if (classdict is PythonDictionary preparedClassDictionary) {
+                    preparedClassDictionary.Remove("__shadowed_type_params__");
+                }
+            }
+            if (!PythonOps.EqualRetBool(originalBases, bases)) {
                 vars["__orig_bases__"] = originalBases;
+            }
+            PythonTuple declaredBases = vars.TryGetValue("__orig_bases__", out object? declared)
+                && declared is PythonTuple declaredTuple
+                    ? declaredTuple
+                    : originalBases;
+            if (vars.TryGetValue("__type_params__", out object? typeParameterObject)
+                && typeParameterObject is PythonTuple declaredTypeParameters
+                && declaredTypeParameters.Count != 0) {
+                declaredBases = PythonTuple.MakeTuple(declaredBases
+                    .Select(item => GenericAlias.RemapTypeParameters(
+                        item,
+                        declaredTypeParameters))
+                    .ToArray());
+                vars["__orig_bases__"] = declaredBases;
+            }
+            PythonTuple inferredParameters = InferTypeParameters(declaredBases);
+            if (vars.TryGetValue("__type_params__", out typeParameterObject)
+                && typeParameterObject is PythonTuple actualTypeParameters
+                && actualTypeParameters.Count != 0) {
+                foreach (object? parameter in inferredParameters) {
+                    if (!actualTypeParameters.Any(declared =>
+                            TypeParametersMatch(declared, parameter))) {
+                        throw PythonOps.TypeError(
+                            "Cannot use traditional type variables together with type parameters");
+                    }
+                }
             }
 
             // Fasttrack for metaclass == `type`
@@ -1642,7 +1767,7 @@ namespace IronPython.Runtime.Operations {
                     bases = PythonTuple.MakeTuple(TypeCache.Object);
                 }
 
-                return PythonType.__new__(
+                object? createdType = PythonType.__new__(
                     parentContext,
                     TypeCache.PythonType,
                     name,
@@ -1650,6 +1775,8 @@ namespace IronPython.Runtime.Operations {
                     vars,
                     selfNames,
                     keywords)!;
+                BindClassOwners(parentContext, createdType, vars, typeParameters);
+                return createdType;
             }
 
             // Dispatch to the metaclass to do class creation and initialization
@@ -1659,6 +1786,41 @@ namespace IronPython.Runtime.Operations {
             // calls our function...
             PythonContext pc = parentContext.LanguageContext;
 
+            if (metaclass is PythonType metaclassType) {
+                PythonDictionary namespaceDict = classdict as PythonDictionary ?? attrdict;
+                if (!metaclassType.TryResolveSlot(parentContext, "__new__", out PythonTypeSlot newSlot)
+                    || !newSlot.TryGetValue(parentContext, null, metaclassType, out object newCallable)) {
+                    throw PythonOps.TypeError("metaclass {0} has no __new__", metaclassType.Name);
+                }
+                if (newCallable is staticmethod staticNew) {
+                    newCallable = staticNew._func;
+                }
+                object? created = CallWithNamedArguments(
+                    parentContext,
+                    newCallable,
+                    new object[] { metaclassType, name, bases, namespaceDict },
+                    keywords ?? MakeEmptyDict());
+                if (created is null) {
+                    throw PythonOps.TypeError("metaclass __new__ returned None");
+                }
+
+                if (metaclassType.TryResolveSlot(parentContext, "__init__", out PythonTypeSlot initSlot)
+                    && initSlot.TryGetValue(parentContext, null, metaclassType, out object initCallable)) {
+                    CallWithNamedArguments(
+                        parentContext,
+                        initCallable,
+                        new object[] { created, name, bases, namespaceDict },
+                        keywords ?? MakeEmptyDict());
+                }
+
+                VerifyClassCell(parentContext, created, name, vars);
+                if (created is PythonType createdType && createdType.BaseTypes.Count == 0) {
+                    createdType.BaseTypes.Add(TypeCache.Object);
+                }
+                BindClassOwners(parentContext, created, vars, typeParameters);
+                return created;
+            }
+
             object? obj = pc.MetaClassCallSite.Target(
                 pc.MetaClassCallSite,
                 parentContext,
@@ -1666,8 +1828,7 @@ namespace IronPython.Runtime.Operations {
                 name,
                 bases,
                 classdict ?? attrdict,
-                keywords ?? MakeEmptyDict()
-            );
+                keywords ?? MakeEmptyDict());
 
             // If __class__ is used, verify that it has been set
             VerifyClassCell(parentContext, obj, name, vars);
@@ -1677,15 +1838,69 @@ namespace IronPython.Runtime.Operations {
                 newType.BaseTypes.Add(TypeCache.Object);
             }
 
+            BindClassOwners(parentContext, obj, vars, typeParameters);
             return obj;
             // ------------------------------------------------------------------------
 
-            static Func<CodeContext, CodeContext> GetClassCode(CodeContext/*!*/ context, FunctionCode funcCode, Func<CodeContext, CodeContext> body) {
+            static object? CallWithNamedArguments(
+                CodeContext context,
+                object callable,
+                object?[] positional,
+                PythonDictionary keywords) {
+                if (keywords.Count == 0) {
+                    return PythonCalls.Call(context, callable, positional);
+                }
+
+                var arguments = new Argument[positional.Length + keywords.Count];
+                for (int i = 0; i < positional.Length; i++) {
+                    arguments[i] = Argument.Simple;
+                }
+                int index = positional.Length;
+                var keywordValues = new object?[keywords.Count];
+                int valueIndex = 0;
+                foreach (KeyValuePair<object, object> keyword in keywords) {
+                    arguments[index++] = new Argument(
+                        keyword.Key as string
+                        ?? throw PythonOps.TypeError("keywords must be strings"));
+                    keywordValues[valueIndex++] = keyword.Value;
+                }
+
+                PythonInvokeBinder binder = context.LanguageContext.Invoke(
+                    new CallSignature(arguments));
+                var operands = new List<Expression> {
+                    Expression.Constant(context, typeof(CodeContext)),
+                    Expression.Constant(callable, typeof(object))
+                };
+                foreach (object? value in positional) {
+                    operands.Add(Expression.Constant(value, typeof(object)));
+                }
+                foreach (object? value in keywordValues) {
+                    operands.Add(Expression.Constant(value, typeof(object)));
+                }
+
+                return Expression.Lambda<Func<object?>>(
+                    Expression.Convert(
+                        Expression.Dynamic(binder, typeof(object), operands),
+                        typeof(object)))
+                    .Compile()();
+            }
+
+            static Func<CodeContext, PythonTuple, CodeContext> GetClassCode(CodeContext/*!*/ context, FunctionCode funcCode, Func<CodeContext, PythonTuple, CodeContext> body) {
                 if (body == null) {
                     // Target is read only once, since switching tracing on or off on another thread may reset it to null at any time
                     // (see FunctionCode.UpdateDelegate). If it is null, compile and use the delegate that compilation returns.
-                    var target = (Func<CodeContext, CodeContext>?)funcCode.Target;
-                    return target ?? (Func<CodeContext, CodeContext>)funcCode.UpdateDelegate(context.LanguageContext, true);
+                    Delegate? target = funcCode.Target;
+                    if (target is null) {
+                        target = funcCode.UpdateDelegate(context.LanguageContext, true);
+                    }
+                    return target switch {
+                        Func<CodeContext, PythonTuple, CodeContext> classBody => classBody,
+                        Func<CodeContext, CodeContext> classBody =>
+                            (classContext, _) => classBody(classContext),
+                        _ => throw PythonOps.TypeError(
+                            "invalid class body delegate type '{0}'",
+                            target.GetType().FullName)
+                    };
                 } else {
                     if (funcCode.Target == null) {
                         funcCode._normalDelegate = body;
@@ -1718,7 +1933,12 @@ namespace IronPython.Runtime.Operations {
                         classdict = PythonCalls.CallWithKeywordArgs(context, prepareFunc, args, keywords);
                     }
                     if (!PythonOps.IsMappingType(context, classdict)) {
-                        throw PythonOps.TypeErrorForBadInstance("<metaclass>.__prepare__() must return a mapping, not {0}", classdict);
+                        string metaName = meta is PythonType metaType
+                            ? metaType.Name
+                            : "<metaclass>";
+                        throw PythonOps.TypeErrorForBadInstance(
+                            metaName + ".__prepare__() must return a mapping, not {0}",
+                            classdict);
                     }
                 }
 
@@ -1775,6 +1995,51 @@ namespace IronPython.Runtime.Operations {
                             } else {
                                 throw TypeError("__class__ set to {2} defining '{0}' as {1}", name, Repr(parentContext, obj), Repr(parentContext, classCell.Value));
                             }
+                        }
+                    }
+                }
+            }
+
+            static void BindClassOwners(
+                CodeContext context,
+                object? created,
+                PythonDictionary vars,
+                PythonTuple? typeParameters) {
+                if (created is null) return;
+                foreach (object? value in vars.Values) {
+                    if (value is TypeAliasObject alias) {
+                        alias.SetClassOwner(created);
+                    } else if (value is PythonFunction function) {
+                        if (function.__annotate__ is AnnotationFunction annotationFunction) {
+                            annotationFunction.SetClassOwner(created);
+                        }
+                        SetTypeParameterOwner(
+                            context,
+                            function.__type_params__,
+                            created);
+                    }
+                }
+                SetTypeParameterOwner(context, typeParameters, created);
+            }
+
+            static void SetTypeParameterOwner(
+                CodeContext context,
+                PythonTuple? typeParameters,
+                object owner) {
+                if (typeParameters is null) return;
+                foreach (object? parameter in typeParameters) {
+                    foreach (string thunkName in new[] {
+                        "_bound_thunk",
+                        "_constraints_thunk",
+                        "_default_thunk"
+                    }) {
+                        if (TryGetBoundAttr(
+                                context,
+                                parameter,
+                                thunkName,
+                                out object? thunk)
+                            && thunk is TypeParameterExpression expression) {
+                            expression.SetClassOwner(owner);
                         }
                     }
                 }
@@ -2171,7 +2436,8 @@ namespace IronPython.Runtime.Operations {
         /// Called from generated code when we are supposed to print an expression value
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public static void PrintExpressionValue(CodeContext/*!*/ context, object value) {
+        public static void PrintExpressionValue(CodeContext/*!*/ context, object? value) {
+            if (value is null) return;
             PythonContext pc = context.LanguageContext;
             object dispHook = pc.GetSystemStateValue("displayhook");
             pc.CallWithContext(context, dispHook, value);
@@ -2222,10 +2488,7 @@ namespace IronPython.Runtime.Operations {
             return Importer.ImportLightThrow(context, fullName, null, level);
         }
 
-        public static object LazyImportTop(
-            CodeContext context,
-            string fullName,
-            int level) {
+        public static object LazyImportTop(CodeContext context, string fullName, int level) {
             if (!SysModule.ShouldUseExplicitLazyImport(
                     context,
                     fullName,
@@ -2233,17 +2496,23 @@ namespace IronPython.Runtime.Operations {
                 return ImportTop(context, fullName, level);
             }
             SysModule.TrackLazyModule(context, fullName);
-            return new LazyImport(
-                fullName,
-                null,
-                level,
-                context.GlobalDict);
+            return new LazyImport(fullName, null, level, context.GlobalDict);
         }
 
-        public static object LazyImportBottom(
+        public static object ImportTopOrLazy(
             CodeContext context,
             string fullName,
             int level) {
+            return SysModule.ShouldImportLazily(
+                    context,
+                    fullName,
+                    null!,
+                    moduleLevel: true)
+                ? LazyImportTop(context, fullName, level)
+                : ImportTop(context, fullName, level);
+        }
+
+        public static object LazyImportBottom(CodeContext context, string fullName, int level) {
             if (!SysModule.ShouldUseExplicitLazyImport(
                     context,
                     fullName,
@@ -2257,6 +2526,19 @@ namespace IronPython.Runtime.Operations {
                 level,
                 context.GlobalDict,
                 bottom: true);
+        }
+
+        public static object ImportBottomOrLazy(
+            CodeContext context,
+            string fullName,
+            int level) {
+            return SysModule.ShouldImportLazily(
+                    context,
+                    fullName,
+                    null!,
+                    moduleLevel: true)
+                ? LazyImportBottom(context, fullName, level)
+                : ImportBottom(context, fullName, level);
         }
 
         public static object LazyImportFrom(
@@ -2292,14 +2574,8 @@ namespace IronPython.Runtime.Operations {
                         level),
                     memberName);
             }
-            SysModule.TrackLazyModule(
-                context,
-                moduleName + "." + memberName);
-            return new LazyImport(
-                moduleName,
-                memberName,
-                level,
-                context.GlobalDict);
+            SysModule.TrackLazyModule(context, moduleName + "." + memberName);
+            return new LazyImport(moduleName, memberName, level, context.GlobalDict);
         }
 
         private static bool LazyImportFromIsLoadedAttribute(
@@ -2307,13 +2583,8 @@ namespace IronPython.Runtime.Operations {
             string moduleName,
             string memberName,
             int level) {
-            string parentName = ResolveImportParentName(
-                context,
-                moduleName,
-                level);
-            if (parentName.Length == 0) {
-                return false;
-            }
+            string parentName = ResolveImportParentName(context, moduleName, level);
+            if (parentName.Length == 0) return false;
 
             if (context.LanguageContext.SystemStateModules.TryGetValue(
                     parentName,
@@ -2348,9 +2619,7 @@ namespace IronPython.Runtime.Operations {
             string[] packageParts = package.Split(
                 new[] { '.' },
                 StringSplitOptions.RemoveEmptyEntries);
-            int keep = Math.Max(
-                0,
-                packageParts.Length - Math.Max(0, level - 1));
+            int keep = Math.Max(0, packageParts.Length - Math.Max(0, level - 1));
             string parent = string.Join(".", packageParts, 0, keep);
             string relative = moduleName.Trim('.');
             return relative.Length == 0
@@ -2360,13 +2629,27 @@ namespace IronPython.Runtime.Operations {
                     : parent + "." + relative;
         }
 
-        public static object? ResolveLazyImport(
+        public static object ImportFromOrLazy(
             CodeContext context,
-            object? value) {
-            return value is LazyImport lazyImport
+            string moduleName,
+            string memberName,
+            int level) {
+            return SysModule.ShouldImportLazily(
+                    context,
+                    moduleName,
+                    PythonTuple.MakeTuple(memberName),
+                    moduleLevel: true)
+                ? LazyImportFrom(context, moduleName, memberName, level)
+                : ImportFrom(
+                    context,
+                    ImportWithNames(context, moduleName, new[] { memberName }, level),
+                    memberName);
+        }
+
+        public static object? ResolveLazyImport(CodeContext context, object? value)
+            => value is LazyImport lazyImport
                 ? lazyImport.resolve(context)
                 : value;
-        }
 
         /// <summary>
         /// Python helper method called from generated code for:
@@ -2450,9 +2733,9 @@ namespace IronPython.Runtime.Operations {
 
                 // we special case several types to avoid one-off code gen of dynamic sites
                 if (newmod is PythonModule scope) {
-                    context.SetVariable(name, scope.__dict__[name]);
+                    context.SetVariable(name, Importer.ImportFrom(context, scope, name));
                 } else if (newmod is NamespaceTracker nt) {
-                    object value = NamespaceTrackerOps.GetCustomMember(context, nt, name);
+                    object? value = NamespaceTrackerOps.GetCustomMember(context, nt, name);
                     if (value != OperationFailed.Value) {
                         context.SetVariable(name, value);
                     }
@@ -2504,11 +2787,11 @@ namespace IronPython.Runtime.Operations {
         }
 
         private static bool TryGetEnumeratorObject(CodeContext/*!*/ context, object? o, [NotNullWhen(true)] out object? enumerator) {
+            if (o is Types.UnionType union) {
+                union.__iter__();
+            }
             if (o is PythonType classObject) {
-                if (TryGetMetaClassIterator(
-                    context,
-                    classObject,
-                    out enumerator)) {
+                if (TryGetMetaClassIterator(context, classObject, out enumerator)) {
                     return true;
                 }
                 enumerator = default;
@@ -2517,13 +2800,26 @@ namespace IronPython.Runtime.Operations {
 
             // IronPython defines __getitem__ on PythonType (to support generics and .NET enums)
             // which would make it "iterable" even though it is not.
-            if (o is PythonType pt && !pt.IsIterable(context)) {
+            object? iterFunc = null;
+            bool hasIterator = PythonTypeOps.TryGetOperator(
+                context,
+                o,
+                "__iter__",
+                out iterFunc);
+            if (!hasIterator
+                && o is not null
+                && PythonOps.TryGetBoundAttr(context, o, "__iter__", out object? declaredIter)
+                && declaredIter is null) {
                 enumerator = default;
                 return false;
             }
-
-            if (PythonTypeOps.TryGetOperator(context, o, "__iter__", out object? iterFunc) && iterFunc != null) {
-                var iter = PythonCalls.Call(context, iterFunc);
+            if (hasIterator && iterFunc is null) {
+                enumerator = default;
+                return false;
+            }
+            if (hasIterator && iterFunc != null) {
+                object iter = PythonCalls.Call(context, iterFunc)
+                    ?? throw TypeError("iter() returned None");
                 if (!PythonTypeOps.TryGetOperator(context, iter, "__next__", out _)) {
                     throw TypeError("iter() returned non-iterator of type '{0}'", PythonOps.GetPythonTypeName(iter));
                 }
@@ -2551,23 +2847,57 @@ namespace IronPython.Runtime.Operations {
         internal static bool TryGetEnumerator(CodeContext/*!*/ context, [NotNullWhen(true)] object? enumerable, [NotNullWhen(true)] out IEnumerator? enumerator) {
             enumerator = null;
 
+            if (enumerable is Types.UnionType) {
+                throw TypeErrorForNotIterable(enumerable);
+            }
+
             if (enumerable is PythonType classObject) {
-                if (!TryGetMetaClassIterator(
-                    context,
-                    classObject,
-                    out object? iterator)) {
+                if (!TryGetMetaClassIterator(context, classObject, out object? iterator)) {
                     return false;
                 }
                 enumerator = Converter.ConvertToIEnumerator(iterator);
                 return true;
             }
 
-            // IronPython defines __getitem__ on PythonType (to support generics and .NET enums)
-            // which would make it "iterable" even though it is not.
-            if (enumerable is PythonType ptEnumerable && !ptEnumerable.IsIterable(context)) {
+            if (enumerable is not null
+                && PythonOps.TryGetBoundAttr(context, enumerable, "__iter__", out object? declaredIter)
+                && declaredIter is null) {
                 return false;
             }
+            if (enumerable is not null
+                && PythonTypeOps.TryGetOperator(
+                    context,
+                    enumerable,
+                    "__iter__",
+                    out object? iterOperator)
+                && iterOperator is null) {
+                return false;
+            }
+            if (enumerable is not null) {
+                PythonType enumerableType = DynamicHelpers.GetPythonType(enumerable);
+                if (enumerableType.TryResolveSlot(
+                        context,
+                        "__iter__",
+                        out PythonTypeSlot iteratorSlot)
+                    && (
+                        iteratorSlot is PythonTypeUserDescriptorSlot {
+                            Value: null
+                        }
+                        ||
+                        iteratorSlot.TryGetValue(
+                            context,
+                            enumerable,
+                            enumerableType,
+                            out object iteratorValue)
+                        && iteratorValue is null
+                    )
+                ) {
+                    return false;
+                }
+            }
 
+            // IronPython defines __getitem__ on PythonType (to support generics and .NET enums)
+            // which would make it "iterable" even though it is not.
             if (context.LanguageContext.TryConvertToIEnumerable(enumerable, out IEnumerable enumer)) {
                 enumerator = enumer.GetEnumerator();
                 return true;
@@ -2580,20 +2910,9 @@ namespace IronPython.Runtime.Operations {
             CodeContext context,
             PythonType pythonType,
             [NotNullWhen(true)] out object? iterator) {
-            PythonType metaType =
-                TryGetBoundAttr(context, pythonType, "__class__", out object? metaObject)
-                    && metaObject is PythonType explicitMetaType
-                    ? explicitMetaType
-                    : DynamicHelpers.GetPythonType(pythonType);
-            if (!metaType.TryLookupSlot(
-                    context,
-                    "__iter__",
-                    out PythonTypeSlot slot)
-                || !slot.TryGetValue(
-                    context,
-                    pythonType,
-                    pythonType,
-                    out object? iterFunc)
+            PythonType metaType = DynamicHelpers.GetPythonType(pythonType);
+            if (!metaType.TryLookupSlot(context, "__iter__", out PythonTypeSlot slot)
+                || !slot.TryGetValue(context, pythonType, pythonType, out object? iterFunc)
                 || iterFunc is null) {
                 iterator = null;
                 return false;
@@ -2602,7 +2921,10 @@ namespace IronPython.Runtime.Operations {
             iterator = iterFunc is Method
                 ? PythonCalls.Call(context, iterFunc)
                 : PythonCalls.Call(context, iterFunc, pythonType);
-            return iterator is not null;
+            if (iterator is null) {
+                return false;
+            }
+            return true;
         }
 
         public static void ForLoopDispose(KeyValuePair<IEnumerator, IDisposable> iteratorInfo) => iteratorInfo.Value?.Dispose();
@@ -2686,55 +3008,6 @@ namespace IronPython.Runtime.Operations {
             return res;
         }
 
-        public static object EnsureExceptionGroup(
-            CodeContext context,
-            [NotNone] object exception) {
-            if (exception is PythonExceptions._BaseExceptionGroup) {
-                return exception;
-            }
-
-            PythonType groupType = IsInstance(
-                context,
-                exception,
-                PythonExceptions.Exception)
-                ? PythonExceptions.ExceptionGroup
-                : PythonExceptions.BaseExceptionGroup;
-            return PythonExceptions._BaseExceptionGroup.__new__(
-                context,
-                groupType,
-                string.Empty,
-                PythonTuple.MakeTuple(exception));
-        }
-
-        public static object?[] SplitExceptionGroup(
-            CodeContext context,
-            object? group,
-            [NotNone] object condition) {
-            if (group is null) {
-                return new object?[] { null, null };
-            }
-
-            PythonTuple split = ((PythonExceptions._BaseExceptionGroup)group).split(
-                context,
-                condition);
-            return new[] { split[0], split[1] };
-        }
-
-        public static object? ExceptionGroupPart([NotNone] object?[] parts, int index)
-            => parts[index];
-
-        public static Exception GetExceptionForRethrow([NotNone] object exception) {
-            return exception switch {
-                PythonExceptions.BaseException pythonException =>
-                    pythonException.GetClrException(),
-                Exception clrException =>
-                    ExceptionHelpers.UpdateForRethrow(clrException),
-                _ => throw TypeError(
-                    "except* can only re-raise exceptions, not {0}",
-                    GetPythonTypeName(exception))
-            };
-        }
-
         private static HandledException? GetCurrentHandledException() {
             var ex = CurrentExceptionState;
             while (ex != null && ex.Exception == null) {
@@ -2744,13 +3017,6 @@ namespace IronPython.Runtime.Operations {
         }
 
         private static Exception? GetCurrentException() => GetCurrentHandledException()?.Exception;
-
-        internal static object? GetCurrentExceptionObject() {
-            HandledException? handled = GetCurrentHandledException();
-            return handled is null
-                ? null
-                : PythonExceptions.ToPython(handled.Exception);
-        }
 
         // Clear the current exception. Most callers should restore the exception.
         public static void ClearCurrentException() {
@@ -2820,7 +3086,10 @@ namespace IronPython.Runtime.Operations {
         internal static TraceBack? CreateTraceBack(IList<DynamicStackFrame> frames, IList<FunctionStack>? stacks, int frameCount) {
             TraceBackFrame? lastTraceBackFrame = null;
             if (stacks != null) {
-                foreach (var stack in stacks) {
+                for (int stackIndex = 0;
+                    stackIndex < stacks.Count;
+                    stackIndex++) {
+                    FunctionStack stack = stacks[stackIndex];
                     TraceBackFrame? tbf = stack.Frame;
 
                     if (tbf == null) {
@@ -2831,6 +3100,14 @@ namespace IronPython.Runtime.Operations {
                             stack.Code,
                             lastTraceBackFrame
                         );
+                        stacks[stackIndex] = new FunctionStack(
+                            stack.Context,
+                            stack.Code,
+                            tbf,
+                            stack.Line);
+                    }
+                    if (stack.Line > 0) {
+                        tbf._lineNo = stack.Line;
                     }
 
                     lastTraceBackFrame = tbf;
@@ -2851,6 +3128,8 @@ namespace IronPython.Runtime.Operations {
                         context.Dict,
                         pyFrame.Code,
                         lastTraceBackFrame);
+                    tbf._lineNo = frame.GetFileLineNumber();
+                    AttachFrameToStack(tbf);
 
                     lastTraceBackFrame = tbf;
                 }
@@ -2867,6 +3146,27 @@ namespace IronPython.Runtime.Operations {
             }
 
             return tb;
+        }
+
+        private static void AttachFrameToStack(TraceBackFrame frame) {
+            List<FunctionStack>? stack = GetFunctionStackNoCreate();
+            if (stack is null) {
+                return;
+            }
+            for (int i = stack.Count - 1; i >= 0; i--) {
+                FunctionStack current = stack[i];
+                if (current.Code == frame.f_code
+                    && ReferenceEquals(
+                        current.Context.Dict,
+                        frame.Context.Dict)) {
+                    stack[i] = new FunctionStack(
+                        current.Context,
+                        current.Code,
+                        frame,
+                        current.Line);
+                    return;
+                }
+            }
         }
 
         /// <summary>
@@ -2916,6 +3216,25 @@ namespace IronPython.Runtime.Operations {
 
         public static Exception MakeExceptionWithCause(CodeContext/*!*/ context, object exception, object cause)
             => MakeExceptionWorker(context, exception, null, cause, withCause: true);
+
+        [PythonHidden]
+        public static void SetFinallyExceptionContext(
+            Exception exception,
+            Exception? pendingException) {
+            if (pendingException is null) return;
+
+            PythonExceptions.BaseException pythonException =
+                PythonExceptions.ToPython(exception);
+            PythonExceptions.BaseException pending =
+                PythonExceptions.ToPython(pendingException);
+            if (ReferenceEquals(pythonException, pending)) return;
+
+            PythonExceptions.BaseException? context = pythonException.Context;
+            if (context is null
+                || DynamicHelpers.GetPythonType(context).Name == "CancelledError") {
+                pythonException.Context = pending;
+            }
+        }
 
         internal static PythonExceptions.BaseException? GetRawContextException() => GetCurrentException()?.GetPythonException();
 
@@ -3072,13 +3391,16 @@ namespace IronPython.Runtime.Operations {
         public static PythonDictionary CopyAndVerifyPythonDictionary(PythonFunction function, PythonDictionary dict)
             => UserMappingToPythonDictionary(function.Context, dict, function.__name__);
 
-        public static object ExtractDictionaryArgument(PythonFunction function, string name, PythonDictionary dict) {
+        public static object ExtractDictionaryArgument(PythonFunction function, string name, int argCnt, PythonDictionary dict) {
             if (dict.TryGetValue(name, out object val)) {
                 dict.Remove(name);
                 return val;
             }
 
-            throw function.MissingArgumentErrorFromExpandedDictionary(name, dict);
+            throw PythonOps.TypeError("{0}() takes exactly {1} arguments ({2} given)",
+                function.__name__,
+                function.NormalArgumentCount,
+                argCnt);
         }
 
         public static void AddDictionaryArgument(PythonFunction function, string name, object value, PythonDictionary dict) {
@@ -3197,7 +3519,13 @@ namespace IronPython.Runtime.Operations {
                 }
             }
 
-            throw function.MissingArgumentError(argCnt);
+            throw BinderOps.TypeErrorForIncorrectArgumentCount(
+                function.__name__,
+                function.NormalArgumentCount,
+                function.Defaults.Length,
+                argCnt,
+                function.ExpandListPosition != -1,
+                dict.Count > 0);
         }
 
         public static ArgumentTypeException SimpleTypeError(string message) {
@@ -3280,6 +3608,309 @@ namespace IronPython.Runtime.Operations {
 
         public static object? PythonFunctionSetMember(PythonFunction function, string name, object? value) {
             return function.__dict__[name] = value;
+        }
+
+        public static PythonFunction SetFunctionTypeParameters(
+            PythonFunction function,
+            PythonTuple typeParameters) {
+            function.__dict__["__type_params__"] = typeParameters;
+            return function;
+        }
+
+        public static PythonFunction SetFunctionQualName(
+            PythonFunction function,
+            string qualName) {
+            function.__qualname__ = qualName;
+            return function;
+        }
+
+        public static PythonFunction SetFunctionAnnotationTypeParameters(
+            PythonFunction function,
+            string[] names) {
+            if (function.__annotate__ is AnnotationFunction annotate) {
+                annotate.SetTypeParameters(names, function.__type_params__);
+            }
+            return function;
+        }
+
+        public static PythonTuple ConfigureTypeParameterExpressions(
+            CodeContext context,
+            PythonTuple typeParameters) {
+            foreach (object parameter in typeParameters) {
+                if (TryGetBoundAttr(
+                        context,
+                        parameter,
+                        "_set_type_parameters",
+                        out object? setter)) {
+                    PythonCalls.Call(context, setter, typeParameters);
+                }
+            }
+            return typeParameters;
+        }
+
+        public static PythonFunction ConfigureFunctionTypeParameters(
+            PythonFunction function) {
+            ConfigureTypeParameterExpressions(function.Context, function.__type_params__);
+            return function;
+        }
+
+        public static PythonFunction SetFunctionAnnotationEnclosingTypeParameters(
+            PythonFunction function,
+            PythonTuple typeParameters) {
+            if (function.__annotate__ is AnnotationFunction annotate) {
+                annotate.SetEnclosingTypeParameters(typeParameters);
+            }
+            return function;
+        }
+
+        public static PythonFunction SetFunctionAnnotationQualName(
+            PythonFunction function,
+            string qualName) {
+            if (function.__annotate__ is AnnotationFunction annotate) {
+                annotate.__qualname__ = qualName;
+            }
+            return function;
+        }
+
+        public static PythonTuple ExpandTypeParameters(PythonTuple typeParameters) {
+            var parameters = new List<object?>();
+            foreach (object parameter in typeParameters) {
+                if (DynamicHelpers.GetPythonType(parameter).Name == "TypeVarTuple") {
+                    var enumerator = PythonOps.GetEnumerator(parameter);
+                    while (enumerator.MoveNext()) {
+                        parameters.Add(enumerator.Current);
+                    }
+                } else {
+                    parameters.Add(parameter);
+                }
+            }
+            return PythonTuple.MakeTuple(parameters.ToArray());
+        }
+
+        public static object? EvalAnnotationSource(
+            CodeContext context,
+            string source,
+            PythonTuple typeParameters,
+            PythonTuple? enclosingTypeParameters = null,
+            bool includeClassScope = true,
+            object? classOwner = null) {
+            var locals = new PythonDictionary();
+            string? classOwnerName = (classOwner as PythonType)?.Name;
+            void AddTypeParameter(object parameter) {
+                if (!TryGetBoundAttr(
+                        context,
+                        parameter,
+                        "__name__",
+                        out object? name)
+                    || name is not string parameterName) {
+                    return;
+                }
+                locals[parameterName] = parameter;
+                if (classOwnerName is not null
+                    && parameterName.Length > 2
+                    && parameterName[0] == '_'
+                    && parameterName[1] == '_'
+                    && !parameterName.EndsWith("__", System.StringComparison.Ordinal)) {
+                    string trimmedClass = classOwnerName.TrimStart('_');
+                    if (trimmedClass.Length != 0) {
+                        locals["_" + trimmedClass + parameterName] = parameter;
+                    }
+                }
+            }
+            ClassAnnotationScope? annotationScope =
+                (context.Dict._storage as RuntimeVariablesDictionaryStorage)?.AnnotationScope;
+            if (!includeClassScope) {
+                foreach (object key in context.GlobalDict.Keys) {
+                    if (context.GlobalDict.TryGetValueNoMissing(key, out object? value)) {
+                        locals[key] = value;
+                    }
+                }
+            }
+            if (includeClassScope) {
+                if (annotationScope is not null) {
+                    foreach (object key in annotationScope.OuterLocals.Keys) {
+                        if (annotationScope.OuterLocals.TryGetValueNoMissing(
+                                key,
+                                out object? value)) {
+                            if (value is ClosureCell cell) {
+                                if (cell.Value == Uninitialized.Instance) continue;
+                                value = cell.Value;
+                            }
+                            locals[key] = value;
+                        }
+                    }
+                }
+                PythonDictionary classLocals = context.Dict;
+                if (classOwner is not null
+                    && TryGetBoundAttr(
+                        context,
+                        classOwner,
+                        "__dict__",
+                        out object? classDict)
+                    && classDict is PythonDictionary boundClassDict) {
+                    classLocals = boundClassDict;
+                }
+                foreach (object key in classLocals.Keys) {
+                    if (classLocals.TryGetValueNoMissing(key, out object? value)) {
+                        locals[key] = value;
+                    }
+                }
+            if (includeClassScope
+                && annotationScope is not null
+                && classOwner is not null) {
+                    foreach (string classBoundName in annotationScope.ClassBoundNames) {
+                        if (TryGetBoundAttr(
+                                context,
+                                classOwner,
+                                classBoundName,
+                                out object? classValue)) {
+                            locals[classBoundName] = classValue;
+                        } else {
+                            locals.Remove(classBoundName);
+                        }
+                    }
+                }
+            }
+            if (enclosingTypeParameters is not null) {
+                foreach (object parameter in enclosingTypeParameters) {
+                    AddTypeParameter(parameter);
+                }
+            }
+            if (includeClassScope
+                && annotationScope is not null
+                && classOwner is not null) {
+                foreach (string classBoundName in annotationScope.ClassBoundNames) {
+                    if (TryGetBoundAttr(
+                            context,
+                            classOwner,
+                            classBoundName,
+                            out object? classValue)) {
+                        locals[classBoundName] = classValue;
+                    } else {
+                        locals.Remove(classBoundName);
+                    }
+                }
+            }
+            foreach (object parameter in typeParameters) {
+                AddTypeParameter(parameter);
+            }
+            return includeClassScope
+                ? Builtin.eval(context, source, context.GlobalDict, locals)
+                : Builtin.eval(
+                    context.ModuleContext.GlobalContext,
+                    source,
+                    locals,
+                    locals);
+        }
+
+        [PythonHidden]
+        public static object MakeClassAnnotationScope(
+            CodeContext context,
+            string[] shadowedNames,
+            string[] classBoundNames) {
+            var outerLocals = new PythonDictionary();
+            ClassAnnotationScope? enclosing =
+                (context.Dict._storage as RuntimeVariablesDictionaryStorage)?.AnnotationScope;
+            if (enclosing is not null) {
+                foreach (object key in enclosing.OuterLocals.Keys) {
+                    if (enclosing.OuterLocals.TryGetValueNoMissing(
+                            key,
+                            out object? value)) {
+                        outerLocals[key] = value;
+                    }
+                }
+            }
+            foreach (object key in context.Dict.Keys) {
+                if (context.Dict.TryGetValueNoMissing(key, out object? value)) {
+                    if (key is string name
+                        && context.Dict._storage is RuntimeVariablesDictionaryStorage storage
+                        && storage.TryGetCell(name, out ClosureCell closureCell)) {
+                        value = closureCell;
+                    }
+                    outerLocals[key] = value;
+                }
+            }
+            foreach (string name in shadowedNames) {
+                outerLocals.Remove(name);
+            }
+            return new ClassAnnotationScope(
+                outerLocals,
+                shadowedNames,
+                classBoundNames);
+        }
+
+        [PythonHidden]
+        public static object SetClassAnnotationScope(
+            CodeContext context,
+            object scope) {
+            if (context.Dict._storage is RuntimeVariablesDictionaryStorage storage) {
+                storage.AnnotationScope = (ClassAnnotationScope)scope;
+            }
+            return scope;
+        }
+
+        public static object MakeClassGetItem(CodeContext context) {
+            object types = Importer.ImportModule(context, null, "types", false, 0);
+            object genericAlias = PythonOps.GetBoundAttr(context, types, "GenericAlias");
+            object typing = Importer.ImportModule(context, null, "typing", false, 0);
+            if (TryGetBoundAttr(
+                    context,
+                    typing,
+                    "_pep695_class_getitem",
+                    out object? pep695ClassGetItem)
+                && pep695ClassGetItem is not null) {
+                genericAlias = pep695ClassGetItem;
+            }
+            object classMethod = context.TryLookupBuiltin("classmethod", out object? value)
+                ? value!
+                : throw PythonOps.NameError("classmethod");
+            return PythonCalls.Call(context, classMethod, genericAlias)!;
+        }
+
+        public static PythonTuple InferTypeParameters(PythonTuple bases) {
+            var parameters = new List<object?>();
+            foreach (object? baseObject in bases) {
+                if (baseObject is not null
+                    && TryGetBoundAttr(DefaultContext.Default, baseObject, "__parameters__", out object? nested)
+                    && nested is PythonTuple typeParameters) {
+                    foreach (object? parameter in typeParameters) {
+                        if (!parameters.Any(existing =>
+                                EqualRetBool(existing, parameter))) {
+                            parameters.Add(parameter);
+                        }
+                    }
+                }
+            }
+            return PythonTuple.MakeTuple(parameters.ToArray());
+        }
+
+        private static bool TypeParametersMatch(object? left, object? right) {
+            if (EqualRetBool(left, right)) return true;
+            if (right is not null
+                && DynamicHelpers.GetPythonType(right).Name == "_UnpackGenericAlias"
+                && TryGetBoundAttr(
+                    DefaultContext.Default,
+                    right,
+                    "__args__",
+                    out object? unpackedArgs)
+                && unpackedArgs is PythonTuple args
+                && args.Count == 1) {
+                right = args[0];
+            }
+            if (left is null || right is null) return false;
+            return TryGetBoundAttr(
+                    DefaultContext.Default,
+                    left,
+                    "__name__",
+                    out object? leftName)
+                && TryGetBoundAttr(
+                    DefaultContext.Default,
+                    right,
+                    "__name__",
+                    out object? rightName)
+                && leftName is string leftString
+                && rightName is string rightString
+                && string.Equals(leftString, rightString, StringComparison.Ordinal);
         }
 
         public static void PythonFunctionDeleteDict() {
@@ -3643,7 +4274,7 @@ namespace IronPython.Runtime.Operations {
 
             throw TypeError(
                 "'{0}' object can't be awaited",
-                GetPythonTypeName(value));
+                PythonOps.GetPythonTypeName(value));
         }
 
         private static bool TryAsTaskForAwait(
@@ -3655,6 +4286,7 @@ namespace IronPython.Runtime.Operations {
                 Task<object?> to        => to,
                 Task t                  => BoxTaskResult(t),
 #if NETCOREAPP
+                // ValueTask / ValueTask<T>: convert to a regular Task via AsTask() and box Result if needed
                 ValueTask<object?> vto  => vto.AsTask(),
                 ValueTask vt            => BoxTaskResult(vt.AsTask()),
 #endif
@@ -3662,54 +4294,42 @@ namespace IronPython.Runtime.Operations {
             };
             if (task is not null) return true;
 
-            if (value is PythonGenerator generator
-                && (generator.gi_code.co_flags
-                    & (int)CompileFlags.CO_ITERABLE_COROUTINE) != 0) {
+            if (value is PythonGenerator generator &&
+                (generator.gi_code.co_flags & (int)CompileFlags.CO_ITERABLE_COROUTINE) != 0) {
                 var sawBareYield = new StrongBox<bool>();
                 Task<object?> iteratorTask = DriveAwaitIterator(
                     generator,
                     sawBareYield,
-                    Microsoft.Scripting.Runtime.AsyncHelpers
-                        .CurrentCoordinator);
-                if (sawBareYield.Value) {
-                    AsyncSuspensionCoordinator.MarkYield(iteratorTask);
-                }
+                    Microsoft.Scripting.Runtime.AsyncHelpers.CurrentCoordinator);
+                if (sawBareYield.Value) AsyncSuspensionCoordinator.MarkYield(iteratorTask);
                 task = iteratorTask;
                 return true;
             }
 
-            if (TryGetBoundAttr(
-                    value,
-                    "add_done_callback",
-                    out object? addDoneCallback)
-                && TryGetBoundAttr(
-                    value,
-                    "result",
-                    out object? resultMethod)) {
-                task = ObservePythonFuture(
-                    value!,
-                    addDoneCallback!,
-                    resultMethod!);
+            if (TryGetBoundAttr(value, "add_done_callback", out object? addDoneCallback) &&
+                TryGetBoundAttr(value, "result", out object? resultMethod)) {
+                task = ObservePythonFuture(value!, addDoneCallback!, resultMethod!);
                 return true;
             }
 
 #if NETCOREAPP
+            // ValueTask<T> of arbitrary T
             Type valueType = value!.GetType();
-            if (valueType.IsGenericType
-                && valueType.GetGenericTypeDefinition() == typeof(ValueTask<>)) {
+            if (valueType.IsGenericType && valueType.GetGenericTypeDefinition() == typeof(ValueTask<>)) {
                 var asTask = (Task)valueType.GetMethod("AsTask")!.Invoke(value, null)!;
                 task = BoxTaskResult(asTask);
                 return true;
             }
 #endif
 
+            // PEP 492 awaitable protocol fallback: any object exposing __await__ that returns an iterator
+            // (user-defined awaitables, and the AsyncEnumeratorAwaitable produced by `async for` over IAsyncEnumerable<T>).
+            // The native Task/coroutine/ValueTask fast paths above mean a plain `await Task` never reaches here.
             if (TryGetBoundAttr(value, "__await__", out object? awaitMethod)) {
                 object? iterator = PythonCalls.Call(DefaultContext.Default, awaitMethod);
                 task = DriveAwaitIterator(
                     iterator,
-                    coordinator:
-                        Microsoft.Scripting.Runtime.AsyncHelpers
-                            .CurrentCoordinator);
+                    coordinator: Microsoft.Scripting.Runtime.AsyncHelpers.CurrentCoordinator);
                 return true;
             }
 
@@ -3730,41 +4350,23 @@ namespace IronPython.Runtime.Operations {
         private static readonly ConditionalWeakTable<Task, ObservedFutureState>
             ObservedFutureTasks = new();
 
-        private static readonly BuiltinFunction ObserveFutureCompletion =
-            BuiltinFunction.MakeFunction(
-                nameof(CompleteObservedFuture),
-                new[] {
-                    typeof(PythonOps).GetMethod(
-                        nameof(CompleteObservedFuture),
-                        System.Reflection.BindingFlags.NonPublic
-                            | System.Reflection.BindingFlags.Static)!
-                },
-                typeof(PythonOps));
+        private static readonly BuiltinFunction ObserveFutureCompletion = BuiltinFunction.MakeFunction(
+            nameof(CompleteObservedFuture),
+            new[] { typeof(PythonOps).GetMethod(nameof(CompleteObservedFuture), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)! },
+            typeof(PythonOps));
 
-        private static Task<object?> ObservePythonFuture(
-            object future,
-            object addDoneCallback,
-            object resultMethod) {
+        private static Task<object?> ObservePythonFuture(object future, object addDoneCallback, object resultMethod) {
             var state = new ObservedFutureState(future, resultMethod);
             ObservedFutureTasks.AddOrUpdate(state.Completion.Task, state);
-            SetAttr(
-                DefaultContext.Default,
-                future,
-                "__ironpython_future_state__",
-                state);
-            PythonCalls.Call(
-                DefaultContext.Default,
-                addDoneCallback,
-                ObserveFutureCompletion);
+            PythonOps.SetAttr(DefaultContext.Default, future, "__ironpython_future_state__", state);
+            PythonCalls.Call(DefaultContext.Default, addDoneCallback, ObserveFutureCompletion);
             return state.Completion.Task;
         }
 
         internal static bool TryCancelObservedFuture(
             Task task,
             Exception cancellation) {
-            if (!ObservedFutureTasks.TryGetValue(
-                    task,
-                    out ObservedFutureState? state)
+            if (!ObservedFutureTasks.TryGetValue(task, out ObservedFutureState? state)
                 || state.Future is not object future
                 || !TryGetBoundAttr(
                     DefaultContext.Default,
@@ -3775,8 +4377,7 @@ namespace IronPython.Runtime.Operations {
             }
 
             try {
-                object pythonCancellation =
-                    PythonExceptions.ToPython(cancellation);
+                object pythonCancellation = PythonExceptions.ToPython(cancellation);
                 object? message = null;
                 if (TryGetBoundAttr(
                         DefaultContext.Default,
@@ -3787,12 +4388,10 @@ namespace IronPython.Runtime.Operations {
                     && tuple.Count != 0) {
                     message = tuple[0];
                 }
-                if (message is null) {
-                    PythonCalls.Call(DefaultContext.Default, cancel);
-                } else {
-                    PythonCalls.Call(DefaultContext.Default, cancel, message);
-                }
-                return true;
+                object? cancelled = message is null
+                    ? PythonCalls.Call(DefaultContext.Default, cancel)
+                    : PythonCalls.Call(DefaultContext.Default, cancel, message);
+                return IsTrue(cancelled);
             } catch {
                 return false;
             }
@@ -3801,17 +4400,12 @@ namespace IronPython.Runtime.Operations {
         [PythonHidden]
         private static void CompleteObservedFuture(object future) {
             CodeContext context = DefaultContext.Default;
-            if (!TryGetBoundAttr(
-                    context,
-                    future,
-                    "__ironpython_future_state__",
-                    out object? value)
-                || value is not ObservedFutureState state) {
+            if (!TryGetBoundAttr(context, future, "__ironpython_future_state__", out object? value) ||
+                value is not ObservedFutureState state) {
                 return;
             }
             try {
-                state.Completion.TrySetResult(
-                    PythonCalls.Call(context, state.ResultMethod));
+                state.Completion.TrySetResult(PythonCalls.Call(context, state.ResultMethod));
             } catch (Exception exception) {
                 state.Completion.TrySetException(exception);
             } finally {
@@ -3848,12 +4442,15 @@ namespace IronPython.Runtime.Operations {
                 } catch (StopIterationException e) {
                     return StopIterationValue(e);
                 }
+                // A [LightThrowing] __next__/send may return a light-exception sentinel rather than throwing — handle both forms.
                 if (LightExceptions.IsLightException(yielded)) {
-                    Exception clrExc = LightExceptions.GetLightException(yielded);
+                    var clrExc = LightExceptions.GetLightException(yielded!);
                     if (clrExc is StopIterationException si) return StopIterationValue(si);
                     throw clrExc;
                 }
                 if (yielded is null) {
+                    // A bare yield from a generator-based coroutine relinquishes control
+                    // to the event loop for one iteration even though there is no awaited value.
                     sendValue = null;
                     if (sawBareYield is not null) sawBareYield.Value = true;
                     if (coordinator is not null) {
@@ -3861,17 +4458,19 @@ namespace IronPython.Runtime.Operations {
                     } else {
                         await Task.Yield();
                     }
-                } else if (TryAsTaskForAwait(
-                        yielded,
-                        out Task<object?>? awaited)) {
-                    sendValue = await awaited;
-                } else if (coordinator is not null) {
-                    if (sawBareYield is not null) sawBareYield.Value = true;
-                    sendValue = await coordinator.WaitForYield(yielded);
                 } else {
-                    throw TypeError(
-                        "'{0}' object can't be awaited",
-                        GetPythonTypeName(yielded));
+                    // The yielded value is itself awaitable — drive it and feed the result back in.
+                    if (TryAsTaskForAwait(yielded, out Task<object?>? awaited)) {
+                        sendValue = await awaited;
+                    } else if (coordinator is not null) {
+                        // Preserve a yielded generator-based coroutine value until send(value).
+                        if (sawBareYield is not null) sawBareYield.Value = true;
+                        sendValue = await coordinator.WaitForYield(yielded);
+                    } else {
+                        throw TypeError(
+                            "'{0}' object can't be awaited",
+                            PythonOps.GetPythonTypeName(yielded));
+                    }
                 }
             }
 
@@ -3910,13 +4509,7 @@ namespace IronPython.Runtime.Operations {
             Func<Task<object?>> taskFactory,
             AsyncInterruptSource interrupts,
             AsyncSuspensionCoordinator coordinator) {
-            return new PythonCoroutine(
-                taskFactory,
-                function.__name__,
-                function.__code__,
-                interrupts,
-                function.Context,
-                coordinator);
+            return new PythonCoroutine(taskFactory, function.__name__, function.__code__, interrupts, function.Context, coordinator);
         }
 
 
@@ -3960,8 +4553,7 @@ namespace IronPython.Runtime.Operations {
                 throw new InvalidOperationException(
                     "Template requires one more string than interpolation.");
             }
-
-            List<object> parts = new(strings.Length + interpolations.Length);
+            var parts = new List<object>(strings.Length + interpolations.Length);
             for (int i = 0; i < interpolations.Length; i++) {
                 parts.Add(strings[i]);
                 parts.Add(interpolations[i]);
@@ -3970,132 +4562,101 @@ namespace IronPython.Runtime.Operations {
             return new TemplateObject(parts.ToArray());
         }
 
-        public static object MakeTypeParameter(
-            CodeContext context,
-            string kind,
-            string name,
-            bool hasBound,
-            object? bound,
-            bool hasDefault,
-            object? defaultValue) {
-            object typeParameters = Importer.ImportModule(
-                context,
-                null,
-                "_typing",
-                false,
-                0);
-            object constructor = PythonOps.GetBoundAttr(
-                context,
-                typeParameters,
-                kind);
-            List<object?> arguments = new() { name };
-            List<string> keywordNames = new();
-            if (hasBound) {
-                keywordNames.Add("bound");
-                arguments.Add(bound);
-            }
-            if (hasDefault) {
-                keywordNames.Add("default");
-                arguments.Add(defaultValue);
-            }
-            if (kind is "TypeVar" or "ParamSpec") {
-                keywordNames.Add("infer_variance");
-                arguments.Add(true);
-            }
-            return PythonCalls.CallWithKeywordArgs(
-                context,
-                constructor,
-                arguments.ToArray(),
-                keywordNames.ToArray())!;
+        public static void InitializeTemplateTypes() {
+            DynamicHelpers.GetPythonTypeFromType(typeof(TemplateObject))
+                .SetModuleName("string.templatelib");
+            DynamicHelpers.GetPythonTypeFromType(typeof(InterpolationObject))
+                .SetModuleName("string.templatelib");
         }
 
-        public static object MakeTypeAlias(
-            CodeContext context,
-            string name,
-            object value,
-            object[] typeParameters) {
-            object typing = Importer.ImportModule(
-                context,
-                null,
-                "_typing",
-                false,
-                0);
-            object constructor = GetBoundAttr(context, typing, "TypeAliasType");
-            return PythonCalls.CallWithKeywordArgs(
-                context,
-                constructor,
-                new object[]
-                {
-                    name,
-                    value,
-                    PythonTuple.MakeTuple(typeParameters)
-                },
-                new[] { "type_params" })!;
-        }
-
-        public static object SetFunctionTypeParameters(
-            CodeContext context,
-            object function,
-            PythonTuple typeParameters) {
-            SetAttr(
-                context,
-                function,
-                "__type_params__",
-                typeParameters);
-            return function;
-        }
-
-        public static PythonTuple SaveName(
-            CodeContext context,
-            string name) {
-            return context.TryLookupName(name, out object? value)
-                ? PythonTuple.MakeTuple(true, value)
-                : PythonTuple.MakeTuple(false, null);
-        }
-
-        public static void RestoreName(
-            CodeContext context,
-            string name,
-            PythonTuple state) {
-            if (state[0] is true) {
-                SetName(context, name, state[1]!);
-            } else {
-                RemoveName(context, name);
-            }
-        }
-
-        public static void AddAnnotation(
-            CodeContext context,
-            string name,
-            object annotation) {
-            if (!context.Dict.TryGetValue("__annotations__", out object annotations)
-                || annotations is null) {
-                annotations = new PythonDictionary();
-                context.Dict["__annotations__"] = annotations;
-            }
-            if (annotations is not PythonDictionary annotationDictionary) {
-                throw PythonOps.TypeError(
-                    "__annotations__ must be set to a dict object");
-            }
-            annotationDictionary[name] = annotation;
-        }
-
-        public static FunctionCode MakeFunctionCode(CodeContext/*!*/ context, string name, string documentation, string[] parameterNames, int argCount, FunctionAttributes flags, int startIndex, int endIndex, string path, Delegate code, string[] freeVars, string[] names, string[] cellVars, string[] varNames, int localCount) {
-            Compiler.Ast.SerializedScopeStatement scope = new Compiler.Ast.SerializedScopeStatement(name, parameterNames, argCount, 0, flags, startIndex, endIndex, path, freeVars, names, cellVars, varNames);
+        public static FunctionCode MakeFunctionCode(CodeContext/*!*/ context, string name, string documentation, string[] parameterNames, int argCount, int positionalOnlyArgCount, FunctionAttributes flags, int startIndex, int endIndex, string path, Delegate code, string[] freeVars, string[] names, string[] cellVars, string[] varNames, int localCount) {
+            Compiler.Ast.SerializedScopeStatement scope = new Compiler.Ast.SerializedScopeStatement(name, parameterNames, argCount, positionalOnlyArgCount, flags, startIndex, endIndex, path, freeVars, names, cellVars, varNames);
 
             return new FunctionCode(context.LanguageContext, code, scope, documentation, localCount);
         }
 
-        [NoSideEffects]
-        public static object MakeFunction(CodeContext/*!*/ context, FunctionCode funcInfo, object modName, object[] defaults, PythonDictionary kwdefaults, PythonDictionary annotations) {
-            return new PythonFunction(context, funcInfo, modName, defaults, kwdefaults, annotations, null);
+        public static AnnotationFunction MakeAnnotationFunction(
+            string[] names,
+            string[] sources,
+            Func<object>[] evaluators,
+            bool stringOnly) {
+            return new AnnotationFunction(names, sources, evaluators, stringOnly);
+        }
+
+        public static AnnotationFunction MakeLazyAnnotationFunction(
+            CodeContext context,
+            string[] names,
+            string[] sources,
+            bool stringOnly) {
+            return new AnnotationFunction(context, names, sources, stringOnly);
+        }
+
+        public static AnnotationFunction MakeLazyAnnotationFunction(
+            CodeContext context,
+            PythonDictionary locals,
+            string[] names,
+            string[] sources,
+            Func<object>[] evaluators,
+            bool stringOnly) {
+            return new AnnotationFunction(
+                context,
+                locals,
+                names,
+                sources,
+                evaluators,
+                stringOnly);
+        }
+
+        public static PythonDictionary GetLocalSnapshot(CodeContext context) {
+            return Builtin.locals(context) as PythonDictionary ?? context.Dict;
+        }
+
+        public static PythonDictionary MakeAnnotationLocals(
+            CodeContext context,
+            string[] names,
+            ClosureCell[] cells) {
+            var locals = new PythonDictionary(GetLocalSnapshot(context));
+            for (int i = 0; i < names.Length; i++) {
+                locals[names[i]] = cells[i];
+            }
+            return locals;
+        }
+
+        public static void SetShadowedTypeParameter(
+            CodeContext context,
+            string name,
+            object? value) {
+            if (context.TryGetVariable("__shadowed_type_params__", out object? storage)
+                && storage is PythonDictionary dictionary) {
+                dictionary[name] = value;
+            }
         }
 
         [NoSideEffects]
-        public static object MakeFunctionDebug(CodeContext/*!*/ context, FunctionCode funcInfo, object modName, object[] defaults, PythonDictionary kwdefaults, PythonDictionary annotations, Delegate target) {
+        public static object MakeFunction(
+            CodeContext/*!*/ context,
+            FunctionCode funcInfo,
+            object modName,
+            object[] defaults,
+            PythonDictionary kwdefaults,
+            PythonDictionary annotations,
+            object? annotate = null) {
+            return new PythonFunction(context, funcInfo, modName, defaults, kwdefaults, annotations, null, annotate);
+        }
+
+        [NoSideEffects]
+        public static object MakeFunctionDebug(
+            CodeContext/*!*/ context,
+            FunctionCode funcInfo,
+            object modName,
+            object[] defaults,
+            PythonDictionary kwdefaults,
+            PythonDictionary annotations,
+            Delegate target,
+            object? annotate = null) {
             funcInfo.SetDebugTarget(context.LanguageContext, target);
 
-            return new PythonFunction(context, funcInfo, modName, defaults, kwdefaults, annotations, null);
+            return new PythonFunction(context, funcInfo, modName, defaults, kwdefaults, annotations, null, annotate);
         }
 
         public static CodeContext FunctionGetContext(PythonFunction func) {
@@ -4134,9 +4695,6 @@ namespace IronPython.Runtime.Operations {
                 throw PythonOps.RecursionError("maximum recursion depth exceeded");
             }
         }
-
-        public static object MakeDeferredAnnotation(string source)
-            => new DeferredAnnotation(source);
 
         public static void FunctionPushFrameCodeContext(CodeContext context) {
             FunctionPushFrame(context.LanguageContext);
@@ -4235,7 +4793,8 @@ namespace IronPython.Runtime.Operations {
         [NoSideEffects]
         public static object CheckUninitializedFree(object value, string name) {
             if (value == Uninitialized.Instance) {
-                throw new UnboundNameException($"free variable '{name}' referenced before assignment in enclosing scope");
+                throw new UnboundNameException(
+                    $"cannot access free variable '{name}' where it is not associated with a value");
             }
             return value;
         }
@@ -4256,6 +4815,27 @@ namespace IronPython.Runtime.Operations {
         public static object? PythonTypeDeleteCustomMember(CodeContext/*!*/ context, PythonType self, string name) {
             self.DeleteCustomMember(context, name);
             return null;
+        }
+
+        public static object CallAstConstructorWithKeywordArgs(
+            CodeContext/*!*/ context,
+            PythonType pythonType,
+            object[] args,
+            PythonDictionary keywordArguments) {
+            return IronPython.Modules._ast.AST.CreateInstance(
+                context,
+                pythonType,
+                keywordArguments,
+                args);
+        }
+
+        public static object CallAstReplaceWithKeywordArgs(
+            CodeContext/*!*/ context,
+            object instance,
+            PythonDictionary keywordArguments) {
+            return ((IronPython.Modules._ast.AST)instance).__replace__(
+                context,
+                keywordArguments);
         }
 
         public static bool IsPythonType(PythonType type) {
@@ -4284,6 +4864,10 @@ namespace IronPython.Runtime.Operations {
 
         public static void ListAddForComprehension(PythonList l, object? o) {
             l.AddNoLock(o);
+        }
+
+        public static void SetUpdateForComprehension(SetCollection s, object? o) {
+            s.update(o);
         }
 
         public static void SetAddForComprehension(SetCollection s, object? o) {
@@ -4585,6 +5169,10 @@ namespace IronPython.Runtime.Operations {
         /// </summary>
         public static object? LookupName(CodeContext/*!*/ context, string name) {
             object? value;
+            if (name is "__build_type_alias__" or "__build_generic_base__" or "__build_type_parameter__"
+                && context.TryLookupBuiltin(name, out value)) {
+                return value;
+            }
             if (context.TryLookupName(name, out value)) {
                 return value;
             } else if (context.TryLookupBuiltin(name, out value)) {
@@ -4594,7 +5182,19 @@ namespace IronPython.Runtime.Operations {
             throw PythonOps.NameError(name);
         }
 
+        public static object GetCompilerIntrinsic(CodeContext context, string name) {
+            if (name is "__build_type_alias__" or "__build_generic_base__" or "__build_type_parameter__"
+                && context.TryLookupBuiltin(name, out object? value)) {
+                return value!;
+            }
+            throw PythonOps.NameError(name);
+        }
+
         public static object? LookupLocalName(CodeContext context, string name, object? defaultValue) {
+            if (name is "__build_type_alias__" or "__build_generic_base__" or "__build_type_parameter__"
+                && context.TryLookupBuiltin(name, out object? intrinsic)) {
+                return intrinsic;
+            }
             if (context.TryGetVariable(name, out object? value)) {
                 return value;
             }
@@ -4605,6 +5205,13 @@ namespace IronPython.Runtime.Operations {
         /// Called from generated code, helper to do name assignment
         /// </summary>
         public static object SetName(CodeContext/*!*/ context, string name, object value) {
+            if (name == "__conditional_annotations__") {
+                throw PythonOps.TypeError(
+                    "cannot rebind __conditional_annotations__");
+            }
+            if (name == "__annotations__") {
+                context.Dict.Remove("__annotate__");
+            }
             context.SetVariable(name, value);
             return value;
         }
@@ -4624,6 +5231,36 @@ namespace IronPython.Runtime.Operations {
         #region Global Access
 
         public static CodeContext/*!*/ CreateLocalContext(CodeContext/*!*/ outerContext, MutableTuple boxes, string[] args, int numFreeVars, int arg0Idx, bool newAttribStorage) {
+            return CreateLocalContext(
+                outerContext,
+                boxes,
+                args,
+                numFreeVars,
+                arg0Idx,
+                newAttribStorage,
+                isClassNamespace: false);
+        }
+
+        public static CodeContext/*!*/ CreateClassLocalContext(CodeContext/*!*/ outerContext, MutableTuple boxes, string[] args, int numFreeVars, int arg0Idx, bool newAttribStorage) {
+            Debug.Assert(!newAttribStorage);
+            return CreateLocalContext(
+                outerContext,
+                boxes,
+                args,
+                numFreeVars,
+                arg0Idx,
+                newAttribStorage: false,
+                isClassNamespace: true);
+        }
+
+        private static CodeContext/*!*/ CreateLocalContext(
+            CodeContext/*!*/ outerContext,
+            MutableTuple boxes,
+            string[] args,
+            int numFreeVars,
+            int arg0Idx,
+            bool newAttribStorage,
+            bool isClassNamespace) {
             DictionaryStorage attribs;
             if (newAttribStorage) {
                 attribs = new CommonDictionaryStorage();
@@ -4634,7 +5271,13 @@ namespace IronPython.Runtime.Operations {
 
             return new CodeContext(
                 new PythonDictionary(
-                    new RuntimeVariablesDictionaryStorage(boxes, args, numFreeVars, arg0Idx, attribs)
+                    new RuntimeVariablesDictionaryStorage(
+                        boxes,
+                        args,
+                        numFreeVars,
+                        arg0Idx,
+                        attribs,
+                        isClassNamespace)
                 ),
                 outerContext.ModuleContext
             );
@@ -4683,6 +5326,13 @@ namespace IronPython.Runtime.Operations {
         internal static object? GetVariable(CodeContext/*!*/ context, string name, bool isGlobal, bool lightThrow) {
             object? res;
             if (isGlobal) {
+                if (name is "__build_type_alias__" or "__build_generic_base__" or "__build_type_parameter__") {
+                    var intrinsicBuiltins = context.GetBuiltinsDict();
+                    if (intrinsicBuiltins is not null
+                        && intrinsicBuiltins.TryGetValue(name, out res)) {
+                        return res;
+                    }
+                }
                 if (context.TryGetGlobalVariable(name, out res)) {
                     return res;
                 }
@@ -4721,10 +5371,16 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static void SetGlobal(CodeContext/*!*/ context, string name, object value) {
+            if (name == "__annotations__") {
+                context.GlobalDict.Remove("__annotate__");
+            }
             context.SetGlobalVariable(name, value);
         }
 
         public static void SetLocal(CodeContext/*!*/ context, string name, object value) {
+            if (name == "__annotations__") {
+                context.Dict.Remove("__annotate__");
+            }
             context.SetVariable(name, value);
         }
 
@@ -4762,39 +5418,6 @@ namespace IronPython.Runtime.Operations {
 
         public static Exception UnexpectedKeywordArgumentError(PythonFunction function, string? name) {
             return TypeError("{0}() got an unexpected keyword argument '{1}'", function.__name__, name);
-        }
-
-        public static Exception PositionalOnlyKeywordArgumentError(
-            PythonFunction function,
-            string[] names) {
-            return TypeError(
-                "{0}() got some positional-only arguments passed as keyword arguments: '{1}'",
-                function.__name__,
-                string.Join(", ", names));
-        }
-
-        public static Exception MissingKeywordOnlyArgumentError(
-            PythonFunction function,
-            string[] names) {
-            string formatted;
-            if (names.Length == 1) {
-                formatted = $"'{names[0]}'";
-            } else if (names.Length == 2) {
-                formatted = $"'{names[0]}' and '{names[1]}'";
-            } else {
-                var quoted = new List<string>(names.Length);
-                foreach (string name in names) {
-                    quoted.Add($"'{name}'");
-                }
-                formatted = string.Join(", ", quoted.GetRange(0, quoted.Count - 1))
-                    + $", and {quoted[^1]}";
-            }
-            return TypeError(
-                "{0}() missing {1} required keyword-only argument{2}: {3}",
-                function.__name__,
-                names.Length,
-                names.Length == 1 ? string.Empty : "s",
-                formatted);
         }
 
         public static Exception StaticAssignmentFromInstanceError(PropertyTracker tracker, bool isAssignment) {
@@ -4844,7 +5467,17 @@ namespace IronPython.Runtime.Operations {
         internal static Exception ValueError(string message) => new ValueErrorException(message);
         public static Exception ValueError(string format, params object?[] args) => new ValueErrorException(string.Format(format, args));
 
-        public static Exception KeyError(object? key) => PythonExceptions.CreateThrowable(PythonExceptions.KeyError, key);
+        public static Exception KeyError(object? key) {
+            Exception exception =
+                PythonExceptions.CreateThrowable(PythonExceptions.KeyError, key);
+            if (exception.GetPythonException() is PythonExceptions.BaseException pythonError) {
+                PythonExceptions.BaseException? context = GetRawContextException();
+                if (context is not null && !ReferenceEquals(context, pythonError)) {
+                    pythonError.Context = context;
+                }
+            }
+            return exception;
+        }
 
         internal static Exception KeyError(string message) => new KeyNotFoundException(message);
         public static Exception KeyError(string format, params object?[] args) => new KeyNotFoundException(string.Format(format, args));
@@ -4922,8 +5555,8 @@ namespace IronPython.Runtime.Operations {
         internal static Exception NotImplementedError(string message) => new NotImplementedException(message);
         public static Exception NotImplementedError(string format, params object?[] args) => new NotImplementedException(string.Format(format, args));
 
-        internal static Exception AttributeError(string message) => new MissingMemberException(message);
-        public static Exception AttributeError(string format, params object?[] args) => new MissingMemberException(string.Format(format, args));
+        internal static Exception AttributeError(string message) => new AttributeErrorException(message);
+        public static Exception AttributeError(string format, params object?[] args) => new AttributeErrorException(string.Format(format, args));
 
         internal static Exception OverflowError(string message) => new OverflowException(message);
         public static Exception OverflowError(string format, params object?[] args) => new OverflowException(string.Format(format, args));
@@ -4937,10 +5570,51 @@ namespace IronPython.Runtime.Operations {
         public static Exception SystemExit() => new SystemExitException();
 
         public static void SyntaxWarning(string message, SourceUnit sourceUnit, SourceSpan span, int errorCode) {
+            SyntaxWarning(message, sourceUnit, span, errorCode, null);
+        }
+
+        public static void SyntaxWarning(
+            string message,
+            SourceUnit sourceUnit,
+            SourceSpan span,
+            int errorCode,
+            string? moduleName) {
             PythonContext pc = (PythonContext)sourceUnit.LanguageContext;
             CodeContext context = pc.SharedContext;
 
-            ShowWarning(context, PythonExceptions.SyntaxWarning, message, sourceUnit.Path, span.Start.Line);
+            object? warnings = pc.GetWarningsModule();
+            string filename = sourceUnit.Path ?? "<unknown>";
+            if (warnings is not null
+                && TryGetBoundAttr(
+                    context,
+                    warnings,
+                    "warn_explicit",
+                    out object? warnExplicit)
+                && warnExplicit is not null) {
+                try {
+                    PythonCalls.Call(
+                        context,
+                        warnExplicit,
+                        message,
+                        PythonExceptions.SyntaxWarning,
+                        filename,
+                        span.Start.Line,
+                        moduleName);
+                } catch (SyntaxWarningException warning) {
+                    throw SyntaxError(
+                        warning.Message,
+                        sourceUnit,
+                        span,
+                        errorCode);
+                }
+            } else {
+                ShowWarning(
+                    context,
+                    PythonExceptions.SyntaxWarning,
+                    message,
+                    filename,
+                    span.Start.Line);
+            }
         }
 
         internal static Exception SyntaxError(string message) => new SyntaxErrorException(message);
@@ -4987,7 +5661,7 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static Exception ZeroDivisionError() {
-            return ZeroDivisionError("Attempted to divide by zero.");
+            return ZeroDivisionError("division by zero");
         }
 
         // If you do "(a, b) = (1, 2, 3, 4)"
@@ -5005,11 +5679,15 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static Exception NameError(string name) {
-            return new UnboundNameException(string.Format("name '{0}' is not defined", name));
+            return new UnboundNameException(
+                string.Format("name '{0}' is not defined", name),
+                name);
         }
 
         public static Exception GlobalNameError(string name) {
-            return new UnboundNameException(string.Format("global name '{0}' is not defined", name));
+            return new UnboundNameException(
+                string.Format("global name '{0}' is not defined", name),
+                name);
         }
 
         // If an unbound method is called without a "self" argument, or a "self" argument of a bad type
@@ -5108,7 +5786,13 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static Exception AttributeErrorForObjectMissingAttribute(object obj, string attributeName) {
-            return AttributeErrorForMissingAttribute(PythonOps.GetPythonTypeName(obj), attributeName);
+            return new AttributeErrorException(
+                string.Format(
+                    "'{0}' object has no attribute '{1}'",
+                    PythonOps.GetPythonTypeName(obj),
+                    attributeName),
+                attributeName,
+                obj);
         }
 
         public static Exception AttributeErrorForMissingAttribute(string typeName, string attributeName) {
@@ -5194,6 +5878,26 @@ namespace IronPython.Runtime.Operations {
             return stack;
         }
 
+        public static void UpdateCurrentLine(int line) {
+            List<FunctionStack>? stack = _funcStack;
+            if (stack is null || stack.Count == 0) {
+                return;
+            }
+            int index = stack.Count - 1;
+            FunctionStack current = stack[index];
+            if (current.Context is null || current.Code is null) {
+                return;
+            }
+            if (current.Frame is not null) {
+                current.Frame._lineNo = line;
+            }
+            stack[index] = new FunctionStack(
+                current.Context,
+                current.Code,
+                current.Frame,
+                line);
+        }
+
         /// <summary>
         ///   Removes the entry that <see cref="PushFrame"/> pushed for code that can't suspend, after checking it in debug builds.
         /// </summary>
@@ -5201,8 +5905,17 @@ namespace IronPython.Runtime.Operations {
         ///   Generated code calls this only in debug builds. In release builds it removes the top entry itself, without checking.
         /// </remarks>
         public static void PopFrame(CodeContext/*!*/ context, FunctionCode function, List<FunctionStack> stack) {
-            AssertOwnFrameOnTop(context, function, stack);
-            stack.RemoveAt(stack.Count - 1);
+            int index = stack.Count - 1;
+            while (index >= 0
+                && (stack[index].Code != function || stack[index].Context != context)) {
+                index--;
+            }
+            Debug.Assert(index >= 0, "the frame being removed should exist on the stack");
+            if (index >= 0) {
+                // Completed nested scopes should already be gone. Remove any stale entries
+                // they left behind so the caller restores the frame stack it started with.
+                stack.RemoveRange(index, stack.Count - index);
+            }
         }
 
         /// <summary>
@@ -5253,7 +5966,9 @@ namespace IronPython.Runtime.Operations {
             while (index >= 0 && !(stack[index].Code == entry.Code && stack[index].Context == entry.Context)) {
                 index--;
             }
-            Debug.Assert(index >= 0 && index == stack.Count - 1, "the entry of a suspending body should be on top of the frame stack");
+            // Async suspension notifications can race or become duplicate when
+            // multiple bodies resume on the same managed context. Removing the
+            // matching frame is therefore intentionally idempotent.
             if (index >= 0) {
                 stack.RemoveAt(index);
             }

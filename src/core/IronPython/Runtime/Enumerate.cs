@@ -28,14 +28,14 @@ namespace IronPython.Runtime {
         private readonly IEnumerator _iter;
         private object _index;
 
-        public Enumerate(CodeContext context, object iterable) {
-            _iter = PythonOps.GetEnumerator(context, iterable);
+        public Enumerate(CodeContext context, object iter) {
+            _iter = PythonOps.GetEnumerator(context, iter);
             _index = ScriptingRuntimeHelpers.Int32ToObject(-1);
         }
 
-        public Enumerate(CodeContext context, object iterable, object start) {
+        public Enumerate(CodeContext context, object iter, object start) {
             object index = PythonOps.Index(start);
-            _iter = PythonOps.GetEnumerator(context, iterable);
+            _iter = PythonOps.GetEnumerator(context, iter);
             _index = context.LanguageContext.Operation(Binding.PythonOperationKind.Subtract, index, ScriptingRuntimeHelpers.Int32ToObject(1));
         }
 

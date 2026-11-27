@@ -377,18 +377,18 @@ namespace IronPython.Runtime {
 
         public FunctionCode replace(
             [ParamDictionary] IDictionary<object, object> changes) {
-            FunctionCode result = (FunctionCode)MemberwiseClone();
+            var result = (FunctionCode)MemberwiseClone();
             foreach (KeyValuePair<object, object> change in changes) {
                 string name = change.Key as string
-                    ?? throw PythonOps.TypeError(
-                        "code.replace() keywords must be strings");
-                if (name == "co_flags") {
-                    result._flagsOverride =
-                        (FunctionAttributes)Converter.ConvertToInt32(change.Value);
-                } else {
-                    throw PythonOps.NotImplementedError(
-                        "code.replace() does not support changing {0}",
-                        name);
+                    ?? throw PythonOps.TypeError("code.replace() keywords must be strings");
+                switch (name) {
+                    case "co_flags":
+                        result._flagsOverride = (FunctionAttributes)Converter.ConvertToInt32(change.Value);
+                        break;
+                    default:
+                        throw PythonOps.NotImplementedError(
+                            "code.replace() does not support changing {0}",
+                            name);
                 }
             }
             return result;
@@ -416,8 +416,6 @@ namespace IronPython.Runtime {
 
         internal bool HasFreeVariables
             => _lambda?.FreeVariables is { Count: > 0 };
-
-        internal int GetTracebackPositionIndex(int line) => -1;
 
         internal bool IsModule {
             get {
@@ -533,22 +531,43 @@ namespace IronPython.Runtime {
         }
 
         public IEnumerable<object> co_positions() {
-            yield return PythonTuple.MakeTuple(
-                Span.Start.Line,
-                Span.End.Line,
-                Math.Max(Span.Start.Column - 1, 0),
-                Math.Max(Span.End.Column - 1, 0));
+            foreach (SourceSpan span in GetTracebackSpans()) {
+                yield return PythonTuple.MakeTuple(
+                    span.Start.Line,
+                    span.End.Line,
+                    Math.Max(span.Start.Column - 1, 0),
+                    Math.Max(span.End.Column - 1, 0));
+            }
         }
 
+        internal int GetTracebackPositionIndex(int line) {
+            IReadOnlyList<SourceSpan> spans = GetTracebackSpans();
+            for (int i = 1; i < spans.Count; i++) {
+                if (spans[i].Start.Line == line) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private IReadOnlyList<SourceSpan> GetTracebackSpans() {
+            var spans = new List<SourceSpan> { Span };
+            spans.AddRange(_lambda.TracebackSpans);
+            return spans;
+        }
+
+        /// <summary>
+        /// IronPython has no CPython bytecode stream, so there are no bytecode
+        /// line ranges to expose. Keeping this iterator available lets standard
+        /// library consumers such as dis use their normal empty-code path.
+        /// </summary>
         public IEnumerable<PythonTuple> co_lines() {
             yield break;
         }
 
         public object _varname_from_oparg(int oparg) {
             PythonTuple names = co_varnames;
-            return oparg >= 0 && oparg < names.Count
-                ? names[oparg]
-                : null;
+            return oparg >= 0 && oparg < names.Count ? names[oparg] : null;
         }
 
         /// <summary>
@@ -578,7 +597,11 @@ namespace IronPython.Runtime {
         /// </summary>
         public string co_name {
             get {
-                return _lambda.Name;
+                return _lambda.Name.StartsWith(
+                    "<lambda$",
+                    StringComparison.Ordinal)
+                    ? "<lambda>"
+                    : _lambda.Name;
             }
         }
 
@@ -692,7 +715,29 @@ namespace IronPython.Runtime {
                 throw new SyntaxErrorException("unexpected EOF while parsing",
                     sourceUnit, new SourceSpan(new SourceLocation(0, 1, 1), new SourceLocation(0, 1, 1)), 0, Severity.Error);
             }
-            return ((RunnableScriptCode)code).GetFunctionCode(register);
+            if (code is null) {
+                string message = sourceUnit.CodeProperties
+                    == ScriptCodeParseResult.IncompleteStatement
+                        ? "incomplete input"
+                        : "invalid syntax";
+                throw new SyntaxErrorException(
+                    message,
+                    sourceUnit,
+                    new SourceSpan(
+                        new SourceLocation(0, 1, 1),
+                        new SourceLocation(0, 1, 1)),
+                    ErrorCodes.SyntaxError,
+                    Severity.Error);
+            }
+            FunctionCode functionCode =
+                ((RunnableScriptCode)code).GetFunctionCode(register);
+            if (options.FutureAnnotations) {
+                functionCode._flagsOverride =
+                    (FunctionAttributes)(
+                        (int)functionCode.Flags
+                        | (int)CompileFlags.CO_FUTURE_ANNOTATIONS);
+            }
+            return functionCode;
         }
 
         #endregion
@@ -713,12 +758,42 @@ namespace IronPython.Runtime {
 
         public override bool Equals(object obj) {
             // overridden because CPython defines this on code objects
-            return base.Equals(obj);
+            if (obj is not FunctionCode other) return false;
+            if (ReferenceEquals(this, other)) return true;
+            return Equals(co_code, other.co_code)
+                && Equals(co_consts, other.co_consts)
+                && Equals(co_names, other.co_names)
+                && Equals(co_varnames, other.co_varnames)
+                && Equals(co_freevars, other.co_freevars)
+                && Equals(co_cellvars, other.co_cellvars)
+                && string.Equals(co_filename, other.co_filename, StringComparison.Ordinal)
+                && string.Equals(co_name, other.co_name, StringComparison.Ordinal)
+                && string.Equals(co_qualname, other.co_qualname, StringComparison.Ordinal)
+                && co_firstlineno == other.co_firstlineno
+                && co_argcount == other.co_argcount
+                && co_posonlyargcount == other.co_posonlyargcount
+                && co_kwonlyargcount == other.co_kwonlyargcount
+                && co_flags == other.co_flags;
         }
 
         public override int GetHashCode() {
             // overridden because CPython defines this on code objects
-            return base.GetHashCode();
+            var hash = new HashCode();
+            hash.Add(co_code);
+            hash.Add(co_consts);
+            hash.Add(co_names);
+            hash.Add(co_varnames);
+            hash.Add(co_freevars);
+            hash.Add(co_cellvars);
+            hash.Add(co_filename, StringComparer.Ordinal);
+            hash.Add(co_name, StringComparer.Ordinal);
+            hash.Add(co_qualname, StringComparer.Ordinal);
+            hash.Add(co_firstlineno);
+            hash.Add(co_argcount);
+            hash.Add(co_posonlyargcount);
+            hash.Add(co_kwonlyargcount);
+            hash.Add(co_flags);
+            return hash.ToHashCode();
         }
 
         [return: MaybeNotImplemented]
@@ -844,7 +919,7 @@ namespace IronPython.Runtime {
         /// <remarks>
         ///   A function gets a call target that compiles its delegate on the first call. A class body cannot get one, since its
         ///   delegate has a different signature (<c>Func&lt;CodeContext, CodeContext&gt;</c>); it gets a null target instead, as when it
-        ///   has not been compiled yet, which makes <see cref="PythonOps.MakeClass"/> compile it the next time the class is created.
+        ///   has not been compiled yet, which makes <c>PythonOps.MakeClass</c> compile it the next time the class is created.
         /// </remarks>
         private void SetLazyTarget() {
             if (_lambda is Compiler.Ast.ClassDefinition) {
@@ -993,7 +1068,8 @@ namespace IronPython.Runtime {
             if (context.RecursionLimit != Int32.MaxValue) {
                 if (finalTarget is Func<CodeContext, CodeContext> ||
                     finalTarget is Func<FunctionCode, object> ||
-                    finalTarget is LookupCompilationDelegate) {
+                    finalTarget is LookupCompilationDelegate ||
+                    finalTarget.Method.ReturnType == typeof(CodeContext)) {
                     // no recursion enforcement on classes or modules
                     return finalTarget;
                 }
@@ -1096,6 +1172,7 @@ namespace IronPython.Runtime {
                     ArrayUtils.ConvertAll(_lambda.ParameterNames, (x) => Expression.Constant(x))
                 ),
                 Expression.Constant(_lambda.ArgCount),
+                Expression.Constant(_lambda.PositionalOnlyArgCount),
                 Expression.Constant(Flags),
                 Expression.Constant(_lambda.IndexSpan.Start),
                 Expression.Constant(_lambda.IndexSpan.End),

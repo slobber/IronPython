@@ -145,6 +145,11 @@ namespace IronPython.Runtime {
         [PythonHidden]
         public bool TryGetValue(object key, out object value) {
             if (_storage.TryGetValue(key, out value)) {
+                if (value is IDeletedValueMarker) {
+                    throw PythonOps.AttributeError(
+                        "{0}",
+                        key);
+                }
                 return true;
             }
 
@@ -281,6 +286,10 @@ namespace IronPython.Runtime {
         }
 
         internal void SetItem(object key, object value) {
+            if (key is string name && name == "__conditional_annotations__") {
+                throw PythonOps.TypeError(
+                    "cannot rebind __conditional_annotations__");
+            }
             _storage.Add(ref _storage, key, value);
         }
 
@@ -380,11 +389,11 @@ namespace IronPython.Runtime {
                 }
                 return proxyResult;
             }
-            if (other is not IDictionary<object, object> dictionary) {
+            if (other is not IDictionary<object, object>) {
                 return NotImplementedType.Value;
             }
             var result = new PythonDictionary(this);
-            foreach (KeyValuePair<object, object> pair in dictionary) {
+            foreach (KeyValuePair<object, object> pair in (IDictionary<object, object>)other) {
                 result[pair.Key] = pair.Value;
             }
             return result;
@@ -399,11 +408,11 @@ namespace IronPython.Runtime {
                 }
                 return proxyResult;
             }
-            if (other is not IDictionary<object, object> dictionary) {
+            if (other is not IDictionary<object, object>) {
                 return NotImplementedType.Value;
             }
-            var result = other is PythonDictionary pyDict
-                ? new PythonDictionary(pyDict)
+            var result = other is PythonDictionary dictionary
+                ? new PythonDictionary(dictionary)
                 : new PythonDictionary(context, other);
             foreach (KeyValuePair<object, object> pair in this) {
                 result[pair.Key] = pair.Value;
