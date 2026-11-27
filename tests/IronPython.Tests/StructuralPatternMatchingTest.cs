@@ -90,6 +90,17 @@ namespace IronPython.Tests {
         }
 
         [Test]
+        public void SupportsAssignmentExpressionAsMatchSubject() {
+            ScriptScope scope = Execute(
+                "match captured := (1, 2):\n" +
+                "    case (left, right):\n" +
+                "        result = captured == (left, right)\n" +
+                "matched = result\n");
+
+            Assert.That(scope.GetVariable<bool>("matched"), Is.True);
+        }
+
+        [Test]
         public void RejectsOverlappingClassPositionalAndKeywordAttributesAtRuntime() {
             ScriptScope scope = Execute(
                 "class Point:\n" +

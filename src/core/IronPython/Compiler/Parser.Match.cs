@@ -39,8 +39,7 @@ namespace IronPython.Compiler {
                     if (kind is TokenKind.NewLine
                         or TokenKind.EndOfFile
                         or TokenKind.Assign
-                        or TokenKind.Semicolon
-                        or TokenKind.Walrus) {
+                        or TokenKind.Semicolon) {
                         return false;
                     }
                 }
