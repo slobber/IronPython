@@ -59,6 +59,14 @@ Do not reuse:
   document for the active method mapping.
 - [x] 15.15 Arbitrary decorator expressions.
 - [x] 15.21 Starred unpacking in `for` iterables.
+- [x] 15.1 Generalized unpacking.
+- [x] 15.4 Numeric underscores.
+- [x] 15.10 Assignment expressions.
+- [x] 15.11 Positional-only parameters.
+- [x] 15.12 f-string debug expressions.
+- [x] 15.13 `continue` in `finally`.
+- [x] 15.14 Dictionary union operators.
+- [x] 15.18 `zip(strict=True)`.
 - [x] 14.1-14.5 Matrix-multiplication parsing, dispatch, reflected/in-place
   operators, `operator` functions, and unsupported-operand diagnostics are
   covered by the restored runtime test.

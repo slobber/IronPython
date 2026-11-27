@@ -369,6 +369,59 @@ namespace IronPython.Runtime {
             DictionaryOps.update(context, this, otherArgs);
         }
 
+        [return: MaybeNotImplemented]
+        public object __or__(CodeContext context, object other) {
+            if (other is Types.MappingProxy proxy) {
+                var proxyResult = new PythonDictionary(this);
+                foreach (KeyValuePair<object, object> pair in proxy.GetDictionary(context)) {
+                    if (pair.Key is not null) {
+                        proxyResult[pair.Key] = pair.Value;
+                    }
+                }
+                return proxyResult;
+            }
+            if (other is not IDictionary<object, object> dictionary) {
+                return NotImplementedType.Value;
+            }
+            var result = new PythonDictionary(this);
+            foreach (KeyValuePair<object, object> pair in dictionary) {
+                result[pair.Key] = pair.Value;
+            }
+            return result;
+        }
+
+        [return: MaybeNotImplemented]
+        public object __ror__(CodeContext context, object other) {
+            if (other is Types.MappingProxy proxy) {
+                var proxyResult = new PythonDictionary(proxy.GetDictionary(context));
+                foreach (KeyValuePair<object, object> pair in this) {
+                    proxyResult[pair.Key] = pair.Value;
+                }
+                return proxyResult;
+            }
+            if (other is not IDictionary<object, object> dictionary) {
+                return NotImplementedType.Value;
+            }
+            var result = other is PythonDictionary pyDict
+                ? new PythonDictionary(pyDict)
+                : new PythonDictionary(context, other);
+            foreach (KeyValuePair<object, object> pair in this) {
+                result[pair.Key] = pair.Value;
+            }
+            return result;
+        }
+
+        public PythonDictionary __ior__(CodeContext context, object other) {
+            if (other is IDictionary<object, object> dictionary) {
+                foreach (KeyValuePair<object, object> pair in dictionary) {
+                    this[pair.Key] = pair.Value;
+                }
+            } else {
+                DictionaryOps.update(context, this, other);
+            }
+            return this;
+        }
+
         private static object fromkeysAny(CodeContext/*!*/ context, PythonType cls, object o, object value) {
             PythonDictionary pyDict;
             object dict;

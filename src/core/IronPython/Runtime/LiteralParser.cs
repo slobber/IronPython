@@ -234,9 +234,16 @@ namespace IronPython.Runtime {
             return false;
         }
 
-        private static bool TryReadFStringValue(Parser parser, ReadOnlySpan<char> data, out int consumed, [NotNullWhen(true)] out Expression? value, [NotNullWhen(false)] out string? error) {
+        private static bool TryReadFStringValue(
+            Parser parser,
+            ReadOnlySpan<char> data,
+            out int consumed,
+            [NotNullWhen(true)] out Expression? value,
+            out string? debugText,
+            [NotNullWhen(false)] out string? error) {
             consumed = default;
             value = default;
+            debugText = default;
             error = default;
 
             bool inString = false;
@@ -326,6 +333,30 @@ namespace IronPython.Runtime {
                         return true;
                     }
                     return false;
+                } else if (ch == '=' && parentheses.Length == 0) {
+                    if (i < data.Length && data[i] == '=') {
+                        i++;
+                        continue;
+                    }
+
+                    int debugEnd = i;
+                    while (debugEnd < data.Length
+                        && data[debugEnd] is ' ' or '\t' or '\f' or '\r' or '\n') {
+                        debugEnd++;
+                    }
+                    if (debugEnd < data.Length
+                        && data[debugEnd] is '}' or '!' or ':') {
+                        if (TryParseExpression(
+                            parser,
+                            data.Slice(0, i - 1),
+                            out value,
+                            out error)) {
+                            debugText = data.Slice(0, debugEnd).ToString();
+                            consumed = debugEnd;
+                            return true;
+                        }
+                        return false;
+                    }
                 } else if (ch == '#') {
                     error = "f-string expression part cannot include '#'";
                     return false;
@@ -405,7 +436,13 @@ namespace IronPython.Runtime {
                         buf.Clear();
                     }
 
-                    if (!TryReadFStringValue(parser, data.Slice(i), out consumed, out Expression? expression, out error)) return false;
+                    if (!TryReadFStringValue(
+                        parser,
+                        data.Slice(i),
+                        out consumed,
+                        out Expression? expression,
+                        out string? debugText,
+                        out error)) return false;
                     i += consumed;
                     ch = data[i++];
 
@@ -428,7 +465,16 @@ namespace IronPython.Runtime {
                         return false;
                     }
 
-                    expressions.Add(new FormattedValueExpression(expression, conversion == default ? null : conversion, formatSpecExpression));
+                    if (debugText is not null) {
+                        expressions.Add(new ConstantExpression(debugText));
+                        if (conversion == default) {
+                            conversion = 'r';
+                        }
+                    }
+                    expressions.Add(new FormattedValueExpression(
+                        expression,
+                        conversion == default ? null : conversion,
+                        formatSpecExpression));
                     continue;
                 } else if (ch == '}') {
                     if (depth != 0) {

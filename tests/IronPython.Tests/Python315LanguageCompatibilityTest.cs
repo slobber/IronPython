@@ -1,0 +1,91 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the Apache 2.0 License.
+// See the LICENSE file in the project root for more information.
+
+using IronPython.Hosting;
+using Microsoft.Scripting.Hosting;
+using NUnit.Framework;
+
+namespace IronPython.Tests {
+    [TestFixture]
+    public sealed class Python315LanguageCompatibilityTest {
+        [Test]
+        public void SupportsCoreModernLanguageFeatures() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "walrus = (value := 3)\n" +
+                "def positional(value, /, other):\n" +
+                "    return value + other\n" +
+                "positional_ok = positional(1, 2) == 3\n" +
+                "debug = 42\n" +
+                "debug_text = f'{debug = }'\n" +
+                "merged = {'a': 1} | {'b': 2}\n" +
+                "updated = {'a': 1}\n" +
+                "updated |= {'b': 2}\n" +
+                "merged_ok = merged == {'a': 1, 'b': 2}\n" +
+                "updated_ok = updated == {'a': 1, 'b': 2}\n" +
+                "number = 1_000\n" +
+                "items = []\n" +
+                "for item in range(3):\n" +
+                "    try:\n" +
+                "        continue\n" +
+                "    finally:\n" +
+                "        items.append(item)\n" +
+                "finally_ok = items == [0, 1, 2]\n",
+                scope);
+
+            Assert.Multiple(() => {
+                Assert.That(scope.GetVariable<int>("walrus"), Is.EqualTo(3));
+                Assert.That(scope.GetVariable<bool>("positional_ok"), Is.True);
+                Assert.That(
+                    scope.GetVariable<string>("debug_text"),
+                    Is.EqualTo("debug = 42"));
+                Assert.That(
+                    scope.GetVariable<bool>("merged_ok"),
+                    Is.True);
+                Assert.That(
+                    scope.GetVariable<bool>("updated_ok"),
+                    Is.True);
+                Assert.That(scope.GetVariable<int>("number"), Is.EqualTo(1000));
+                Assert.That(
+                    scope.GetVariable<bool>("finally_ok"),
+                    Is.True);
+            });
+        }
+
+        [Test]
+        public void SupportsGeneralizedUnpackingAndZipStrict() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "merged = [0, *[1, 2], 3]\n" +
+                "mapping = {'a': 1, **{'b': 2}}\n" +
+                "zipped = list(zip([1], [2], strict=True))\n" +
+                "merged_ok = merged == [0, 1, 2, 3]\n" +
+                "mapping_ok = mapping == {'a': 1, 'b': 2}\n" +
+                "zipped_ok = zipped == [(1, 2)]\n" +
+                "zip_error = None\n" +
+                "try:\n" +
+                "    list(zip([1], [2, 3], strict=True))\n" +
+                "except ValueError as exc:\n" +
+                "    zip_error = type(exc).__name__\n",
+                scope);
+
+            Assert.Multiple(() => {
+                Assert.That(
+                    scope.GetVariable<bool>("merged_ok"),
+                    Is.True);
+                Assert.That(
+                    scope.GetVariable<bool>("mapping_ok"),
+                    Is.True);
+                Assert.That(
+                    scope.GetVariable<bool>("zipped_ok"),
+                    Is.True);
+                Assert.That(
+                    scope.GetVariable<string>("zip_error"),
+                    Is.EqualTo("ValueError"));
+            });
+        }
+    }
+}
