@@ -3072,13 +3072,13 @@ namespace IronPython.Runtime.Operations {
         public static PythonDictionary CopyAndVerifyPythonDictionary(PythonFunction function, PythonDictionary dict)
             => UserMappingToPythonDictionary(function.Context, dict, function.__name__);
 
-        public static object ExtractDictionaryArgument(PythonFunction function, string name, int argCnt, PythonDictionary dict) {
+        public static object ExtractDictionaryArgument(PythonFunction function, string name, PythonDictionary dict) {
             if (dict.TryGetValue(name, out object val)) {
                 dict.Remove(name);
                 return val;
             }
 
-            throw function.MissingArgumentError(argCnt);
+            throw function.MissingArgumentErrorFromExpandedDictionary(name, dict);
         }
 
         public static void AddDictionaryArgument(PythonFunction function, string name, object value, PythonDictionary dict) {

@@ -826,7 +826,6 @@ namespace IronPython.Runtime.Binding {
                     typeof(PythonOps).GetMethod(nameof(PythonOps.ExtractDictionaryArgument)),
                         AstUtils.Convert(GetFunctionParam(), typeof(PythonFunction)),   // function
                         AstUtils.Constant(name, typeof(string)),                        // name
-                        AstUtils.Constant(Signature.ArgumentCount),                     // arg count
                         AstUtils.Convert(_dict, typeof(PythonDictionary))               // dictionary
                     );
             }

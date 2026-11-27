@@ -504,6 +504,29 @@ namespace IronPython.Runtime {
                 names.Add(ArgNames[i]);
             }
 
+            return MissingArgumentError(names);
+        }
+
+        internal Exception MissingArgumentErrorFromExpandedDictionary(
+            string missingName,
+            PythonDictionary provided) {
+            int required = NormalArgumentCount - Defaults.Length;
+            int firstMissing = Array.IndexOf(ArgNames, missingName, 0, required);
+            if (firstMissing < 0) {
+                return MissingArgumentError(new List<string> { missingName });
+            }
+
+            var names = new List<string>();
+            for (int i = firstMissing; i < required; i++) {
+                if (i == firstMissing || !provided.ContainsKey(ArgNames[i])) {
+                    names.Add(ArgNames[i]);
+                }
+            }
+
+            return MissingArgumentError(names);
+        }
+
+        private Exception MissingArgumentError(List<string> names) {
             string formatted;
             if (names.Count == 1) {
                 formatted = $"'{names[0]}'";
@@ -521,8 +544,8 @@ namespace IronPython.Runtime {
             return PythonOps.TypeError(
                 "{0}() missing {1} required positional argument{2}: {3}",
                 __name__,
-                missing,
-                missing == 1 ? string.Empty : "s",
+                names.Count,
+                names.Count == 1 ? string.Empty : "s",
                 formatted);
         }
 

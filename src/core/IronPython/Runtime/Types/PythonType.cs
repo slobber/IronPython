@@ -361,7 +361,7 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                     && pts.TryGetValue(context, null, meta, out object value)
                 ) {
                     object[] args = { meta, name, bases, dict };
-                    type = keywordArguments is null || keywordArguments.Count == 0
+                    return keywordArguments is null || keywordArguments.Count == 0
                         ? PythonCalls.Call(context, value, args)
                         : PythonCalls.CallWithKeywordArgs(
                             context,
@@ -545,6 +545,7 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             PythonTuple bases,
             IDictionary<object, object> keywordArguments) {
             if (bases.Count == 0) {
+                RejectInitSubclassKeywordArguments(type, keywordArguments);
                 return;
             }
 
@@ -571,7 +572,10 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 declaringType = baseType;
                 break;
             }
-            if (slot is null || declaringType is null) {
+            if (slot is null
+                || declaringType is null
+                || ReferenceEquals(declaringType, TypeCache.Object)) {
+                RejectInitSubclassKeywordArguments(type, keywordArguments);
                 return;
             }
 
@@ -596,6 +600,18 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                     new object[] { type },
                     keywordArguments);
             }
+        }
+
+        private static void RejectInitSubclassKeywordArguments(
+            PythonType type,
+            IDictionary<object, object> keywordArguments) {
+            if (keywordArguments is null || keywordArguments.Count == 0) {
+                return;
+            }
+
+            throw PythonOps.TypeError(
+                "{0}.__init_subclass__() takes no keyword arguments",
+                type.Name);
         }
 
         public static object __new__(CodeContext/*!*/ context, object cls, object o) {
