@@ -88,6 +88,19 @@ Do not reuse:
 
 ## Local Windows validation
 
+Current clean-branch checkpoint (`4d665abb`):
+
+- `net10.0` and `net11.0` test assemblies build successfully on Windows x64.
+- `CPython.test_binascii` passes 237 tests with 17 skipped on both frameworks.
+- Python 3.15 integer and import-bootstrap paths now accept iterable
+  `int.from_bytes` inputs and can import `urllib.parse`.
+- Windows `_overlapped` startup now accepts CPython's `INFINITE` value, and
+  `_winapi.INFINITE` is exposed as the unsigned sentinel.
+- Remaining release blockers are not waived: legacy IronPython module tests
+  lose module globals after repeated in-process execution, and four
+  `test_asyncio.test_waitfor` cases still differ. Tasks 19.1, 19.2, 19.4, and
+  19.12 therefore remain open.
+
 Last full `net10.0` IronPython regression pass on 2026-11-28:
 
 - 221 test modules: 169 passed, 40 failed, 12 skipped.
