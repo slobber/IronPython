@@ -12,8 +12,20 @@
     </ItemGroup>
 
     <ItemGroup>
-      <ApplicationFiles Include="$(StageDir)/net462/*.exe" />
-      <ApplicationFiles Include="$(StageDir)/net462/**/*.dll" />
+      <ApplicationFiles Include="$(StageDir)/net10.0/ipy" Condition="Exists('$(StageDir)/net10.0/ipy')" />
+      <ApplicationFiles Include="$(StageDir)/net10.0/ipy.exe" Condition="Exists('$(StageDir)/net10.0/ipy.exe')" />
+      <ApplicationFiles Include="$(StageDir)/net10.0/ipy.deps.json" />
+      <ApplicationFiles Include="$(StageDir)/net10.0/ipy.runtimeconfig.json" />
+      <ApplicationFiles Include="$(StageDir)/net10.0/*.exe" Condition="'$(OS)' == 'Windows_NT'" />
+      <ApplicationFiles Include="$(StageDir)/net10.0/*.dll" Exclude="$(StageDir)/net10.0/IronPython.SQLite.dll;$(StageDir)/net10.0/IronPython.Wpf.dll" />
+      <ExtensionFiles Include="$(StageDir)/net10.0/DLLs/*.dll" />
+      <ExtensionRuntimeFiles Include="$(StageDir)/net10.0/DLLs/runtimes/linux-*/**/*" />
+      <RuntimeFiles Include="$(StageDir)/net10.0/runtimes/**/*" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <UnixExecutableFiles Include="$(StageDir)/net10.0/ipy" Condition="Exists('$(StageDir)/net10.0/ipy')" />
+      <UnixExecutableFiles Include="$(StageDir)/net10.0/ipy.exe" Condition="Exists('$(StageDir)/net10.0/ipy.exe')" />
     </ItemGroup>
 
     <ItemGroup>
@@ -21,7 +33,7 @@
     </ItemGroup>
 
     <!-- Build the application deb -->
-    <Exec Command="chmod 777 $(StageDir)/net462/*.exe" />
+    <Exec Command="chmod 755 %(UnixExecutableFiles.Identity)" Condition="'@(UnixExecutableFiles)' != ''" />
     <Exec Command="rm -rf $(PackageTempFolder)" />
     <Exec Command="mkdir -p $(PackageTempFolder)/DEBIAN" />
     <Exec Command="cp $(PackageDebFolder)/DEBIAN/* $(PackageTempFolder)/DEBIAN"/>
@@ -33,17 +45,20 @@
     <ItemGroup>
       <StdLibOutputFiles Include="$(StageDir)/$(StdLibDirName)/**/*.py" />
     </ItemGroup>
-    <Exec Command="dos2unix %(StdLibOutputFiles.Identity)" />
-    <Exec Command="dos2unix $(PackageTempFolder)/DEBIAN/control"/>
+    <Exec Command="sed -i 's/\r$//' %(StdLibOutputFiles.Identity)" />
+    <Exec Command="sed -i 's/\r$//' $(PackageTempFolder)/DEBIAN/control"/>
 
     <Copy SourceFiles="@(ScriptFiles)" DestinationFolder="$(PackageTempFolder)/usr/bin/"/>
-    <Copy SourceFiles="@(ApplicationFiles)" DestinationFolder="$(PackageTempFolder)/usr/share/ironpython3.4/%(ApplicationFiles.RecursiveDir)"/>
-    <Copy SourceFiles="@(StdLibFiles)" DestinationFolder="$(PackageTempFolder)/usr/lib/ironpython3.4/%(StdLibFiles.RecursiveDir)"/>
+    <Copy SourceFiles="@(ApplicationFiles)" DestinationFolder="$(PackageTempFolder)/usr/share/cyberstone-ironpython3.15/%(ApplicationFiles.RecursiveDir)"/>
+    <Copy SourceFiles="@(ExtensionFiles)" DestinationFolder="$(PackageTempFolder)/usr/share/cyberstone-ironpython3.15/DLLs/"/>
+    <Copy SourceFiles="@(ExtensionRuntimeFiles)" DestinationFolder="$(PackageTempFolder)/usr/share/cyberstone-ironpython3.15/DLLs/runtimes/%(ExtensionRuntimeFiles.RecursiveDir)"/>
+    <Copy SourceFiles="@(RuntimeFiles)" DestinationFolder="$(PackageTempFolder)/usr/share/cyberstone-ironpython3.15/runtimes/%(RuntimeFiles.RecursiveDir)"/>
+    <Copy SourceFiles="@(StdLibFiles)" DestinationFolder="$(PackageTempFolder)/usr/lib/cyberstone-ironpython3.15/%(StdLibFiles.RecursiveDir)"/>
 
     <Exec Command="fakeroot dpkg-deb -v --build $(PackageTempFolder)"/>
     <Copy
       SourceFiles="$(PackageDebFolder)/$(TempFolder).deb"
-      DestinationFiles="$(PackageDir)/ironpython_$(PackageVersion).deb"/>
+      DestinationFiles="$(PackageDir)/cyberstone-ironpython_$(PackageVersion).deb"/>
     <Delete Files="$(PackageDebFolder)/$(TempFolder).deb"/>
 
     <RemoveDir Directories="$(PackageTempFolder)" />

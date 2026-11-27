@@ -29,6 +29,14 @@ Do not reuse:
 - [x] 2.4 `sys.implementation.version` uses the product version.
 - [x] 2.5 `LanguageVersion` reports Python 3.15.2.
 - [x] 2.6 Product baseline is `3.15.2-alpha1`.
+- [x] 2.7 Main product projects target `net10.0` and `net11.0`.
+- [x] 2.9 Remove `Console32` and `Window32` from the solution.
+- [x] 2.11 The default test framework list is `net10.0` and `net11.0`.
+- [x] 2.12 Obsolete main-product TFM property files are removed.
+- [x] 2.13 Package targets use the net10/net11 output layout.
+- [x] 2.14 x86 executable solution entries are removed.
+- [x] 2.19 Build and tests consume the Python 3.15 sibling standard library.
+- [x] 2.20 The external standard-library directory is `IronPython.StdLib`.
 - [x] 9.1 The handwritten parser lineage remains the production parser.
 - [x] 9.2 Pyright-aligned modern syntax port has started; see the migration
   document for the active method mapping.
