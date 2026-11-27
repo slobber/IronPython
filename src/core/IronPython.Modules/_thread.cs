@@ -26,6 +26,7 @@ namespace IronPython.Modules {
         private static readonly object _stackSizeKey = new object();
         private static object _threadCountKey = new object();
         [ThreadStatic] private static List<@lock>? _sentinelLocks;
+        [ThreadStatic] private static object? _profileHook;
 
         [SpecialName]
         public static void PerformModuleReload(PythonContext/*!*/ context, PythonDictionary/*!*/ dict) {
@@ -100,6 +101,10 @@ namespace IronPython.Modules {
 
         public static int get_native_id() {
             return Environment.CurrentManagedThreadId;
+        }
+
+        public static void setprofile(object? function) {
+            _profileHook = function;
         }
 
         /// <summary>
