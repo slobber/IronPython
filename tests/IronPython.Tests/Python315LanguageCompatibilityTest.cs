@@ -323,6 +323,7 @@ namespace IronPython.Tests {
             engine.Execute(
                 "class Box[T: int = bool]:\n" +
                 "    value: T\n" +
+                "T = 'outer'\n" +
                 "type Pair[T] = tuple[T, T]\n" +
                 "def identity[T](value: T) -> T:\n" +
                 "    return value\n" +
@@ -338,6 +339,7 @@ namespace IronPython.Tests {
                 "    and Pair.__value__.__origin__ is tuple\n" +
                 "    and identity.__type_params__[0].__name__ == 'T'\n" +
                 "    and identity.__annotations__['return'] is identity.__type_params__[0]\n" +
+                "    and T == 'outer'\n" +
                 "    and identity(3) == 3\n" +
                 ")\n",
                 scope);
@@ -404,12 +406,67 @@ namespace IronPython.Tests {
                 "    and _opcode.get_executor(object(), 0) is None\n" +
                 "    and _sysconfig.config_vars()['VERSION'] == '3.15'\n" +
                 "    and replaced_code.co_flags == 32\n" +
+                "    and 'prefix'.removeprefix('pre') == 'fix'\n" +
+                "    and 'suffix'.removesuffix('fix') == 'suf'\n" +
+                "    and 'SOABI' in _sysconfig.config_vars()\n" +
                 ")\n",
                 scope);
 
             Assert.That(
                 scope.GetVariable<bool>("runtime_helpers_ok"),
                 Is.True);
+        }
+
+        [Test]
+        public void SupportsExceptionGroups() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "group = ExceptionGroup(\n" +
+                "    'failures', [ValueError(1), TypeError(2)]\n" +
+                ")\n" +
+                "base_group = BaseExceptionGroup(\n" +
+                "    'base', [KeyboardInterrupt()]\n" +
+                ")\n" +
+                "match, rest = group.split(ValueError)\n" +
+                "exception_groups_ok = (\n" +
+                "    type(group) is ExceptionGroup\n" +
+                "    and len(group.exceptions) == 2\n" +
+                "    and str(group) == 'failures (2 sub-exceptions)'\n" +
+                "    and type(base_group) is BaseExceptionGroup\n" +
+                "    and match.subgroup(ValueError) is match\n" +
+                "    and type(rest) is ExceptionGroup\n" +
+                "    and len(rest.exceptions) == 1\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("exception_groups_ok"),
+                Is.True);
+        }
+
+        [Test]
+        public void SupportsFutureAnnotationsAndModuleGetAttr() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "from __future__ import annotations\n" +
+                "annotated: MissingType\n" +
+                "annotations_ok = __annotations__['annotated'] == 'MissingType'\n" +
+                "import types\n" +
+                "module = types.ModuleType('dynamic')\n" +
+                "module.__getattr__ = lambda name: name.upper()\n" +
+                "module_getattr_ok = module.answer == 'ANSWER'\n",
+                scope);
+
+            Assert.Multiple(() => {
+                Assert.That(
+                    scope.GetVariable<bool>("annotations_ok"),
+                    Is.True);
+                Assert.That(
+                    scope.GetVariable<bool>("module_getattr_ok"),
+                    Is.True);
+            });
         }
     }
 }

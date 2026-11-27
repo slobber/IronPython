@@ -7,6 +7,7 @@
 using System.Collections.Generic;
 
 using IronPython.Compiler.Ast;
+using IronPython.Runtime;
 using Microsoft.Scripting;
 
 namespace IronPython.Compiler {
@@ -135,6 +136,27 @@ namespace IronPython.Compiler {
             }
 
             ConstantExpression deferred = new(annotation);
+            deferred.SetLoc(_globalParent, expression.IndexSpan);
+            return deferred;
+        }
+
+        private Expression DeferAnnotation(Expression expression) {
+            return (_languageFeatures & ModuleOptions.FutureAnnotations) != 0
+                ? StringizeAnnotation(expression)
+                : DeferClassAnnotation(expression);
+        }
+
+        private Expression StringizeAnnotation(Expression expression) {
+            string source = _sourceUnit.GetCode();
+            if (expression.StartIndex < 0
+                || expression.EndIndex > source.Length
+                || expression.EndIndex <= expression.StartIndex) {
+                return expression;
+            }
+            ConstantExpression deferred = new(
+                source.Substring(
+                    expression.StartIndex,
+                    expression.EndIndex - expression.StartIndex));
             deferred.SetLoc(_globalParent, expression.IndexSpan);
             return deferred;
         }

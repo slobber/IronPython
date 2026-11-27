@@ -539,6 +539,7 @@ namespace IronPython.Runtime {
 
                 return Value;
             }
+            set => Value = value;
         }
 
         #region ICodeFormattable Members

@@ -7,6 +7,8 @@
 using System;
 using System.Collections.Generic;
 
+using IronPython.Runtime;
+
 using MSAst = System.Linq.Expressions;
 
 namespace IronPython.Compiler.Ast {
@@ -33,10 +35,23 @@ namespace IronPython.Compiler.Ast {
 
         public override MSAst.Expression Reduce() {
             List<MSAst.Expression> body = new(TypeParameters.Count + 2);
+            List<MSAst.ParameterExpression> blockVariables =
+                new(TypeParameters.Count);
             MSAst.Expression[] typeParameterValues =
                 new MSAst.Expression[TypeParameters.Count];
             for (int i = 0; i < TypeParameters.Count; i++) {
                 TypeParameterExpression typeParameter = TypeParameters[i];
+                MSAst.ParameterExpression savedName = Ast.Variable(
+                    typeof(PythonTuple),
+                    $"$savedTypeParam{i}");
+                blockVariables.Add(savedName);
+                body.Add(
+                    Ast.Assign(
+                        savedName,
+                        Ast.Call(
+                            AstMethods.SaveName,
+                            Parent.LocalContext,
+                            Ast.Constant(typeParameter.Name))));
                 body.Add(
                     AssignValue(
                         Parent.GetVariableExpression(
@@ -64,13 +79,14 @@ namespace IronPython.Compiler.Ast {
             for (int i = TypeParameters.Count - 1; i >= 0; i--) {
                 body.Add(
                     Ast.Call(
-                        AstMethods.RemoveName,
+                        AstMethods.RestoreName,
                         Parent.LocalContext,
-                        Ast.Constant(TypeParameters[i].Name)));
+                        Ast.Constant(TypeParameters[i].Name),
+                        blockVariables[i]));
             }
 
             return GlobalParent.AddDebugInfoAndVoid(
-                Ast.Block(body.ToArray()),
+                Ast.Block(blockVariables, body.ToArray()),
                 Span);
         }
 

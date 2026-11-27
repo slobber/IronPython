@@ -29,9 +29,11 @@ using Generic = System.Collections.Generic;
 
 [assembly: PythonModule("_ast", typeof(IronPython.Modules._ast))]
 namespace IronPython.Modules {
-    public static class _ast {
+    public static partial class _ast {
         public const string __version__ = "62047";
         public const int PyCF_ONLY_AST = 0x400;
+
+        public static bool _is_deleted(object value) => false;
 
         private class ThrowingErrorSink : ErrorSink {
             public static new readonly ThrowingErrorSink/*!*/ Default = new ThrowingErrorSink();
@@ -120,6 +122,8 @@ namespace IronPython.Modules {
         public abstract class AST {
             protected int? _lineno; // both lineno and col_offset are expected to be int, in cpython anything is accepted
             protected int? _col_offset;
+            protected int? _end_lineno;
+            protected int? _end_col_offset;
 
             public PythonTuple _fields { get; protected set; } = PythonTuple.EMPTY;
 
@@ -141,6 +145,16 @@ namespace IronPython.Modules {
                     throw PythonOps.AttributeErrorForMissingAttribute(PythonOps.GetPythonTypeName(this), "col_offset");
                 }
                 set { _col_offset = value; }
+            }
+
+            public int? end_lineno {
+                get => _end_lineno;
+                set => _end_lineno = value;
+            }
+
+            public int? end_col_offset {
+                get => _end_col_offset;
+                set => _end_col_offset = value;
             }
 
             public void __setstate__(PythonDictionary state) {
@@ -197,7 +211,12 @@ namespace IronPython.Modules {
 
                 // IronPython counts from 1; CPython counts from 0
                 _col_offset = node.Start.Column - 1;
+                _end_lineno = node.End.Line;
+                _end_col_offset = node.End.Column - 1;
             }
+
+            internal void SetSourceLocation(Node node)
+                => GetSourceLocation(node);
 
             internal static PythonList ConvertStatements(Statement stmt) {
                 return ConvertStatements(stmt, false);
@@ -228,7 +247,9 @@ namespace IronPython.Modules {
 
             internal static stmt Convert(Statement stmt) {
                 stmt ast = stmt switch {
-                    FunctionDefinition s => new FunctionDef(s),
+                    FunctionDefinition s => s.IsAsync
+                        ? new AsyncFunctionDef(s)
+                        : new FunctionDef(s),
                     ReturnStatement s => new Return(s),
                     AnnotatedAssignStatement s => new AnnAssign(s),
                     AssignmentStatement s => new Assign(s),
@@ -249,6 +270,8 @@ namespace IronPython.Modules {
                     ClassDefinition s => new ClassDef(s),
                     AsyncForStatement s => new AsyncFor(s),
                     AsyncWithStatement s => new AsyncWith(s),
+                    MatchStatement s => new Match(s),
+                    TypeAliasStatement s => new TypeAlias(s),
                     BreakStatement _ => new Break(),
                     ContinueStatement _ => new Continue(),
                     EmptyStatement _ => new Pass(),
@@ -282,11 +305,11 @@ namespace IronPython.Modules {
                 return list;
             }
 
-            internal static slice TrySliceConvert(AstExpression expr) {
+            internal static expr TrySliceConvert(AstExpression expr) {
                 if (expr is SliceExpression)
                     return new Slice((SliceExpression)expr);
                 if (expr is TupleExpression && ((TupleExpression)expr).IsExpandable)
-                    return new ExtSlice(((Tuple)Convert(expr)).elts);
+                    return Convert(expr);
                 return null;
             }
 
@@ -331,23 +354,7 @@ namespace IronPython.Modules {
             }
 
             internal static expr Convert(ConstantExpression expr) {
-                expr ast;
-
-                if (expr.Value == null || expr.Value is bool)
-                    return new NameConstant(expr.Value);
-
-                if (expr.Value is int || expr.Value is double || expr.Value is long || expr.Value is BigInteger || expr.Value is Complex)
-                    ast = new Num(expr.Value);
-                else if (expr.Value is string)
-                    ast = new Str((string)expr.Value);
-                else if (expr.Value is IronPython.Runtime.Bytes)
-                    ast = new Bytes((IronPython.Runtime.Bytes)expr.Value);
-                else if (expr.Value is IronPython.Runtime.Types.Ellipsis)
-                    ast = Ellipsis.Instance;
-                else
-                    throw new ArgumentTypeException("Unexpected constant type: " + expr.Value.GetType());
-
-                return ast;
+                return new Constant(expr.Value);
             }
 
             internal static expr Convert(BinaryExpression expr) {
@@ -620,14 +627,26 @@ namespace IronPython.Modules {
         [PythonType]
         public class excepthandler : AST {
             public excepthandler() {
-                _attributes = PythonTuple.MakeTuple(new[] { nameof(lineno), nameof(col_offset) });
+                _attributes = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(lineno),
+                        nameof(col_offset),
+                        nameof(end_lineno),
+                        nameof(end_col_offset)
+                    });
             }
         }
 
         [PythonType]
         public abstract class expr : AST {
             protected expr() {
-                _attributes = PythonTuple.MakeTuple(new[] { nameof(lineno), nameof(col_offset) });
+                _attributes = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(lineno),
+                        nameof(col_offset),
+                        nameof(end_lineno),
+                        nameof(end_col_offset)
+                    });
             }
 
             internal virtual AstExpression Revert() {
@@ -699,7 +718,13 @@ namespace IronPython.Modules {
         [PythonType]
         public abstract class stmt : AST {
             protected stmt() {
-                _attributes = PythonTuple.MakeTuple(new[] { nameof(lineno), nameof(col_offset) });
+                _attributes = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(lineno),
+                        nameof(col_offset),
+                        nameof(end_lineno),
+                        nameof(end_col_offset)
+                    });
             }
 
             internal virtual Statement Revert() {
@@ -834,26 +859,77 @@ namespace IronPython.Modules {
         [PythonType]
         public class AsyncFunctionDef : stmt {
             public AsyncFunctionDef() {
-                _fields = PythonTuple.MakeTuple(nameof(name), nameof(args), nameof(body), nameof(decorator_list), nameof(returns));
+                _fields = PythonTuple.MakeTuple(
+                    nameof(name),
+                    nameof(args),
+                    nameof(body),
+                    nameof(decorator_list),
+                    nameof(returns),
+                    nameof(type_comment),
+                    nameof(type_params));
+                type_params = new PythonList();
             }
 
-            public AsyncFunctionDef(expr name, expr args, expr body, expr decorator_list, expr returns, [Optional] int? lineno, [Optional] int? col_offset)
+            public AsyncFunctionDef(
+                string name,
+                arguments args,
+                PythonList body,
+                PythonList decorator_list,
+                expr returns,
+                [Optional] string type_comment,
+                [Optional] PythonList type_params,
+                [Optional] int? lineno,
+                [Optional] int? col_offset)
                 : this() {
                 this.name = name;
                 this.args = args;
                 this.body = body;
                 this.decorator_list = decorator_list;
                 this.returns = returns;
+                this.type_comment = type_comment;
+                if (type_params is not null) {
+                    this.type_params = type_params;
+                }
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
 
+            internal AsyncFunctionDef(FunctionDefinition def) : this() {
+                name = def.Name;
+                args = new arguments(def.Parameters);
+                body = ConvertStatements(def.Body);
+                decorator_list = ConvertDecorators(def.Decorators);
+                if (def.ReturnAnnotation is not null) {
+                    returns = Convert(def.ReturnAnnotation);
+                }
+                type_params = ConvertTypeParameters(def.TypeParameters);
+            }
+
+            internal override Statement Revert() {
+                FunctionDefinition function = new(
+                    name,
+                    args.Revert(),
+                    RevertStmts(body),
+                    isAsync: true,
+                    typeParameters: RevertTypeParameters(type_params));
+                function.ReturnAnnotation = returns?.Revert();
+                if (decorator_list.Count != 0) {
+                    function.Decorators =
+                        expr.RevertExprs(decorator_list);
+                }
+                return function;
+            }
+
             // _fields
-            public expr name { get; set; }
-            public expr args { get; set; }
-            public expr body { get; set; }
-            public expr decorator_list { get; set; }
+            public string name { get; set; }
+            public arguments args { get; set; }
+            public PythonList body { get; set; }
+            public PythonList decorator_list { get; set; }
             public expr returns { get; set; }
+
+            public string type_comment { get; set; }
+
+            public PythonList type_params { get; set; }
         }
 
         [PythonType]
@@ -1129,16 +1205,36 @@ namespace IronPython.Modules {
         [PythonType]
         public class ClassDef : stmt {
             public ClassDef() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(name), nameof(bases), nameof(keywords), nameof(body), nameof(decorator_list) });
+                _fields = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(name),
+                        nameof(bases),
+                        nameof(keywords),
+                        nameof(body),
+                        nameof(decorator_list),
+                        nameof(type_params)
+                    });
+                type_params = new PythonList();
             }
 
-            public ClassDef(string name, PythonList bases, PythonList keywords, PythonList body, PythonList decorator_list, [Optional] int? lineno, [Optional] int? col_offset)
+            public ClassDef(
+                string name,
+                PythonList bases,
+                PythonList keywords,
+                PythonList body,
+                PythonList decorator_list,
+                [Optional] PythonList type_params,
+                [Optional] int? lineno,
+                [Optional] int? col_offset)
                 : this() {
                 this.name = name;
                 this.bases = bases;
                 this.keywords = keywords;
                 this.body = body;
                 this.decorator_list = decorator_list;
+                if (type_params is not null) {
+                    this.type_params = type_params;
+                }
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -1162,6 +1258,7 @@ namespace IronPython.Modules {
                 } else {
                     decorator_list = new PythonList(0);
                 }
+                type_params = ConvertTypeParameters(def.TypeParameters);
             }
 
             internal override Statement Revert() {
@@ -1174,7 +1271,12 @@ namespace IronPython.Modules {
                     newKeywords.Add(new Keyword(kw.arg, kw.value.Revert()));
                 }
 
-                ClassDefinition cd = new ClassDefinition(name, newBases, newKeywords, RevertStmts(body));
+                ClassDefinition cd = new ClassDefinition(
+                    name,
+                    newBases,
+                    newKeywords,
+                    RevertStmts(body),
+                    RevertTypeParameters(type_params));
                 if (decorator_list.Count != 0)
                     cd.Decorators = expr.RevertExprs(decorator_list);
                 return cd;
@@ -1189,6 +1291,8 @@ namespace IronPython.Modules {
             public PythonList body { get; set; }
 
             public PythonList decorator_list { get; set; }
+
+            public PythonList type_params { get; set; }
         }
 
         [PythonType]
@@ -1510,7 +1614,7 @@ namespace IronPython.Modules {
         }
 
         [PythonType]
-        public class ExtSlice : slice {
+        public class ExtSlice : expr {
             public ExtSlice() {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(dims), });
             }
@@ -1520,7 +1624,7 @@ namespace IronPython.Modules {
                 this.dims = dims;
             }
 
-            internal AstExpression[] Revert() {
+            internal AstExpression[] RevertExpressions() {
                 List<AstExpression> ret = new List<AstExpression>(dims.Count);
                 foreach (expr ex in dims)
                     ret.Add(expr.Revert(ex));
@@ -1609,17 +1713,39 @@ namespace IronPython.Modules {
         [PythonType]
         public class FunctionDef : stmt {
             public FunctionDef() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(name), nameof(args), nameof(body), nameof(decorator_list), nameof(returns) });
+                _fields = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(name),
+                        nameof(args),
+                        nameof(body),
+                        nameof(decorator_list),
+                        nameof(returns),
+                        nameof(type_comment),
+                        nameof(type_params)
+                    });
+                type_params = new PythonList();
             }
 
-            public FunctionDef(string name, arguments args, PythonList body, PythonList decorator_list, expr returns,
-                [Optional] int? lineno, [Optional] int? col_offset)
+            public FunctionDef(
+                string name,
+                arguments args,
+                PythonList body,
+                PythonList decorator_list,
+                expr returns,
+                [Optional] string type_comment,
+                [Optional] PythonList type_params,
+                [Optional] int? lineno,
+                [Optional] int? col_offset)
                 : this() {
                 this.name = name;
                 this.args = args;
                 this.body = body;
                 this.decorator_list = decorator_list;
                 this.returns = returns;
+                this.type_comment = type_comment;
+                if (type_params is not null) {
+                    this.type_params = type_params;
+                }
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -1640,10 +1766,17 @@ namespace IronPython.Modules {
 
                 if (def.ReturnAnnotation != null)
                     returns = Convert(def.ReturnAnnotation);
+                type_params = ConvertTypeParameters(def.TypeParameters);
             }
 
             internal override Statement Revert() {
-                FunctionDefinition fd = new FunctionDefinition(name, args.Revert(), RevertStmts(body));
+                FunctionDefinition fd = new FunctionDefinition(
+                    name,
+                    args.Revert(),
+                    RevertStmts(body),
+                    isAsync: false,
+                    typeParameters: RevertTypeParameters(type_params));
+                fd.ReturnAnnotation = returns?.Revert();
                 fd.IsGenerator = _containsYield;
                 _containsYield = false;
                 if (decorator_list.Count != 0)
@@ -1660,6 +1793,10 @@ namespace IronPython.Modules {
             public PythonList decorator_list { get; set; }
 
             public expr returns { get; set; }
+
+            public string type_comment { get; set; }
+
+            public PythonList type_params { get; set; }
         }
 
         [PythonType]
@@ -2013,7 +2150,7 @@ namespace IronPython.Modules {
         }
 
         [PythonType]
-        public class Index : slice {
+        public class Index : expr {
             public Index() {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
             }
@@ -2267,12 +2404,19 @@ namespace IronPython.Modules {
         [PythonType]
         public class Module : mod {
             public Module() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), });
+                _fields = PythonTuple.MakeTuple(
+                    new[] { nameof(body), nameof(type_ignores) });
+                type_ignores = new PythonList();
             }
 
-            public Module(PythonList body)
+            public Module(
+                PythonList body,
+                [Optional] PythonList type_ignores)
                 : this() {
                 this.body = body;
+                if (type_ignores is not null) {
+                    this.type_ignores = type_ignores;
+                }
             }
 
             internal Module(SuiteStatement suite)
@@ -2282,9 +2426,30 @@ namespace IronPython.Modules {
 
             public PythonList body { get; set; }
 
+            public PythonList type_ignores { get; set; }
+
             internal override PythonList GetStatements() {
                 return body;
             }
+        }
+
+        [PythonType]
+        public abstract class type_ignore : AST {
+        }
+
+        [PythonType]
+        public class TypeIgnore : type_ignore {
+            public TypeIgnore() {
+                _fields = PythonTuple.MakeTuple(
+                    new[] { nameof(lineno), nameof(tag) });
+            }
+
+            public TypeIgnore(int lineno, string tag) : this() {
+                this.lineno = lineno;
+                this.tag = tag;
+            }
+
+            public string tag { get; set; }
         }
 
         [PythonType]
@@ -2621,7 +2786,7 @@ namespace IronPython.Modules {
 
 
         [PythonType]
-        public class Slice : slice {
+        public class Slice : expr {
             public Slice() {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(lower), nameof(upper), nameof(step) });
             }
@@ -2719,7 +2884,7 @@ namespace IronPython.Modules {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(slice), nameof(ctx) });
             }
 
-            public Subscript(expr value, slice slice, expr_context ctx,
+            public Subscript(expr value, expr slice, expr_context ctx,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.value = value;
@@ -2735,7 +2900,7 @@ namespace IronPython.Modules {
                 this.ctx = ctx;
                 slice = TrySliceConvert(expr.Index);
                 if (slice == null)
-                    slice = new Index(Convert(expr.Index));
+                    slice = Convert(expr.Index);
             }
 
             internal override AstExpression Revert() {
@@ -2755,16 +2920,18 @@ namespace IronPython.Modules {
                         step = expr.Revert(concreteSlice.step);
                     index = new SliceExpression(start, stop, step);
                 } else if (slice is ExtSlice) {
-                    index = new TupleExpression(true, ((ExtSlice)slice).Revert());
+                    index = new TupleExpression(
+                        true,
+                        ((ExtSlice)slice).RevertExpressions());
                 } else {
-                    Debug.Assert(false, "Unexpected type when converting Subscript: " + slice.GetType());
+                    index = expr.Revert(slice);
                 }
                 return new IndexExpression(expr.Revert(value), index);
             }
 
             public expr value { get; set; }
 
-            public slice slice { get; set; }
+            public expr slice { get; set; }
 
             public expr_context ctx { get; set; }
         }

@@ -36,6 +36,8 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo MakeTypeParameter = GetMethod((Func<CodeContext, string, string, bool, object, bool, object, object>)PythonOps.MakeTypeParameter);
         public static readonly MethodInfo MakeTypeAlias = GetMethod((Func<CodeContext, string, object, object[], object>)PythonOps.MakeTypeAlias);
         public static readonly MethodInfo SetFunctionTypeParameters = GetMethod((Func<CodeContext, object, PythonTuple, object>)PythonOps.SetFunctionTypeParameters);
+        public static readonly MethodInfo SaveName = GetMethod((Func<CodeContext, string, PythonTuple>)PythonOps.SaveName);
+        public static readonly MethodInfo RestoreName = GetMethod((Action<CodeContext, string, PythonTuple>)PythonOps.RestoreName);
         public static readonly MethodInfo AddAnnotation = GetMethod((Action<CodeContext, string, object>)PythonOps.AddAnnotation);
         public static readonly MethodInfo RaiseAssertionError = GetMethod((Action<CodeContext, object>)PythonOps.RaiseAssertionError);
         public static readonly MethodInfo RaiseAssertionErrorNoMessage = GetMethod((Action<CodeContext>)PythonOps.RaiseAssertionError);

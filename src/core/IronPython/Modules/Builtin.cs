@@ -187,7 +187,16 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             "eval compiles the code as if were an expression\n" +
             "single compiles a single statement\n\n" +
             "source can either be a string, bytes or an AST object")]
-        public static object compile(CodeContext/*!*/ context, [NotNone] _ast.AST source, [NotNone] object filename, [NotNone] string mode, object? flags = null, bool dont_inherit = false, int optimize = -1, object? module = null) {
+        public static object compile(
+            CodeContext/*!*/ context,
+            [NotNone] _ast.AST source,
+            [NotNone] object filename,
+            [NotNone] string mode,
+            object? flags = null,
+            bool dont_inherit = false,
+            int optimize = -1,
+            object? module = null,
+            int _feature_version = -1) {
             // TODO: implement optimize
 
             string sfilename = PythonOps.FsPathDecoded(context, filename);
@@ -206,7 +215,16 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         }
 
         [Documentation("")] // provided by first overload
-        public static object compile(CodeContext/*!*/ context, [NotNone] IBufferProtocol source, [NotNone] object filename, [NotNone] string mode, object? flags = null, bool dont_inherit = false, int optimize = -1, object? module = null) {
+        public static object compile(
+            CodeContext/*!*/ context,
+            [NotNone] IBufferProtocol source,
+            [NotNone] object filename,
+            [NotNone] string mode,
+            object? flags = null,
+            bool dont_inherit = false,
+            int optimize = -1,
+            object? module = null,
+            int _feature_version = -1) {
             // TODO: implement optimize
 
             string sfilename = PythonOps.FsPathDecoded(context, filename);
@@ -217,11 +235,26 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             var contentProvider = new MemoryStreamContentProvider(context.LanguageContext, bytes, sfilename);
             var sourceUnit = context.LanguageContext.CreateSourceUnit(contentProvider, sfilename, sourceCodeKind);
 
-            return CompileHelper(context, sourceUnit, mode, flags, dont_inherit);
+            return CompileHelper(
+                context,
+                sourceUnit,
+                mode,
+                flags,
+                dont_inherit,
+                _feature_version);
         }
 
         [Documentation("")] // provided by first overload
-        public static object compile(CodeContext/*!*/ context, [NotNone] string source, [NotNone] object filename, [NotNone] string mode, object? flags = null, bool dont_inherit = false, int optimize = -1, object? module = null) {
+        public static object compile(
+            CodeContext/*!*/ context,
+            [NotNone] string source,
+            [NotNone] object filename,
+            [NotNone] string mode,
+            object? flags = null,
+            bool dont_inherit = false,
+            int optimize = -1,
+            object? module = null,
+            int _feature_version = -1) {
             // TODO: implement optimize
 
             string sfilename = PythonOps.FsPathDecoded(context, filename);
@@ -238,7 +271,13 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
             var sourceUnit = context.LanguageContext.CreateSnippet(source, sfilename, sourceCodeKind);
 
-            return CompileHelper(context, sourceUnit, mode, flags, dont_inherit);
+            return CompileHelper(
+                context,
+                sourceUnit,
+                mode,
+                flags,
+                dont_inherit,
+                _feature_version);
         }
 
         private static SourceCodeKind ValidateCompileMode(string mode) {
@@ -251,7 +290,13 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             }
         }
 
-        private static object CompileHelper(CodeContext/*!*/ context, SourceUnit sourceUnit, string mode, object? flags, bool dont_inherit) {
+        private static object CompileHelper(
+            CodeContext/*!*/ context,
+            SourceUnit sourceUnit,
+            string mode,
+            object? flags,
+            bool dont_inherit,
+            int featureVersion) {
             bool astOnly = false;
             int iflags = flags != null ? Converter.ConvertToInt32(flags) : 0;
             if ((iflags & _ast.PyCF_ONLY_AST) != 0) {
@@ -1590,6 +1635,12 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         public static PythonType zip => DynamicHelpers.GetPythonTypeFromType(typeof(Zip));
 
         public static PythonType BaseException => TypeCache.BaseException;
+
+        public static PythonType BaseExceptionGroup
+            => PythonExceptions.BaseExceptionGroup;
+
+        public static PythonType ExceptionGroup
+            => PythonExceptions.ExceptionGroup;
 
         public static PythonType __lazy_import_type__ =>
             DynamicHelpers.GetPythonTypeFromType(typeof(LazyImport));

@@ -230,10 +230,18 @@ namespace IronPython.Modules {
                 return Match.MakeMatch(_re.Match(input), this, input, 0, input.Length);
             }
 
+            public Match? prefixmatch(object? @string) {
+                return match(@string);
+            }
+
             public Match? match(object? @string, int pos) {
                 string input = ValidateString(@string);
                 pos = FixPosition(input, pos);
                 return Match.MakeMatch(_re.Match(input, pos), this, input, pos, input.Length);
+            }
+
+            public Match? prefixmatch(object? @string, int pos) {
+                return match(@string, pos);
             }
 
             public Match? match(object? @string, [DefaultParameterValue(0)] int pos, int endpos) {
@@ -241,6 +249,13 @@ namespace IronPython.Modules {
                 pos = FixPosition(input, pos);
                 endpos = FixPosition(input, endpos);
                 return Match.MakeMatch(_re.Match(input.Substring(0, endpos), pos), this, input, pos, endpos);
+            }
+
+            public Match? prefixmatch(
+                object? @string,
+                [DefaultParameterValue(0)] int pos,
+                int endpos) {
+                return match(@string, pos, endpos);
             }
 
             private Regex? _re_fullmatch;

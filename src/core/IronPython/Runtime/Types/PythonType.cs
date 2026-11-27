@@ -805,6 +805,14 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
         public object this[[NotNone] params object[] args] {
             get {
+                args ??= new object[] { null };
+
+                if (args.Length == 1
+                    && args[0] is string member
+                    && UnderlyingSystemType.IsEnum) {
+                    return GetEnumMember(member);
+                }
+
                 if (UnderlyingSystemType == typeof(Array)) {
                     if (args.Length == 1) {
                         Type elementType = args[0] is PythonType pythonType
@@ -889,19 +897,14 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         }
 #nullable restore
 
-        public object this[string member] {
-            get {
-                if (!UnderlyingSystemType.IsEnum) {
-                    throw PythonOps.TypeError("'type' object is not subscriptable");
-                }
-                if (member == null) {
-                    throw PythonOps.KeyError((object)member);
-                }
-                try {
-                    return Enum.Parse(UnderlyingSystemType, member);
-                } catch (ArgumentException) {
-                    throw PythonOps.KeyError(member);
-                }
+        private object GetEnumMember(string member) {
+            if (member == null) {
+                throw PythonOps.KeyError(member);
+            }
+            try {
+                return Enum.Parse(UnderlyingSystemType, member);
+            } catch (ArgumentException) {
+                throw PythonOps.KeyError(member);
             }
         }
 
@@ -2186,17 +2189,19 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             _pythonContext = context.LanguageContext;
             _resolutionOrder = CalculateMro(this, _bases);
 
-            bool hasSlots = false;
+            PythonType slotBase = null;
             foreach (PythonType pt in _bases) {
                 // if we directly inherit from 2 types with slots then the indexes would
                 // conflict so inheritance isn't allowed.
                 int slotCount = pt.GetUsedSlotCount();
 
                 if (slotCount != 0) {
-                    if (hasSlots) {
+                    if (slotBase is null
+                        || pt.IsSubclassOf(slotBase)) {
+                        slotBase = pt;
+                    } else if (!slotBase.IsSubclassOf(pt)) {
                         throw PythonOps.TypeError("multiple bases have instance lay-out conflict");
                     }
-                    hasSlots = true;
                 }
 
                 pt.AddSubType(this);

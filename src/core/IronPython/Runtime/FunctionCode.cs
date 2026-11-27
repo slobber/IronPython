@@ -503,6 +503,25 @@ namespace IronPython.Runtime {
             }
         }
 
+        public IEnumerable<object> co_positions() {
+            yield return PythonTuple.MakeTuple(
+                Span.Start.Line,
+                Span.End.Line,
+                Math.Max(Span.Start.Column - 1, 0),
+                Math.Max(Span.End.Column - 1, 0));
+        }
+
+        public IEnumerable<PythonTuple> co_lines() {
+            yield break;
+        }
+
+        public object _varname_from_oparg(int oparg) {
+            PythonTuple names = co_varnames;
+            return oparg >= 0 && oparg < names.Count
+                ? names[oparg]
+                : null;
+        }
+
         /// <summary>
         /// Returns a list of free variables (variables accessed
         /// from an outer scope).  This does not include variables
@@ -533,6 +552,8 @@ namespace IronPython.Runtime {
                 return _lambda.Name;
             }
         }
+
+        public string co_qualname => co_name;
 
         /// <summary>
         /// Returns a list of global variable names accessed by the code.

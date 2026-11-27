@@ -106,6 +106,10 @@ namespace IronPython.Runtime {
                     : res;
             }
 
+            if (TryGetModuleLevelAttribute(context, name, out res)) {
+                return res;
+            }
+
             // fall back to object to provide all of our other attributes (e.g. __setattr__, etc...)
             return ObjectOps.__getattribute__(context, this, name);
         }
@@ -129,6 +133,8 @@ namespace IronPython.Runtime {
                 return res is LazyImport lazyImport
                     ? lazyImport.resolve(context)
                     : res;
+            } else if (TryGetModuleLevelAttribute(context, name, out res)) {
+                return res;
             } else if (DynamicHelpers.GetPythonType(this).TryGetNonCustomMember(context, this, name, out res)) {
                 return res;
             } else if (DynamicHelpers.GetPythonType(this).TryResolveSlot(context, "__getattr__", out slot) &&
@@ -137,6 +143,26 @@ namespace IronPython.Runtime {
             }
 
             return OperationFailed.Value;
+        }
+
+        private bool TryGetModuleLevelAttribute(
+            CodeContext context,
+            string name,
+            out object result) {
+            if (name != "__getattr__"
+                && _dict.TryGetValue("__getattr__", out object getAttribute)
+                && getAttribute is not null) {
+                try {
+                    result = PythonCalls.Call(
+                        context,
+                        getAttribute,
+                        name)!;
+                    return true;
+                } catch (Exceptions.AttributeErrorException) {
+                }
+            }
+            result = null;
+            return false;
         }
 
         public void __setattr__(CodeContext/*!*/ context, string name, object value) {

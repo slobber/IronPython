@@ -1132,6 +1132,28 @@ namespace IronPython.Runtime.Operations {
                 return startswith(self, CastString(prefix));
         }
 
+        public static string removeprefix(
+            [NotNone] this string self,
+            [NotNone] string prefix) {
+            if (prefix.Length == 0) {
+                return self;
+            }
+            return self.StartsWith(prefix, StringComparison.Ordinal)
+                ? self.Substring(prefix.Length)
+                : self;
+        }
+
+        public static string removesuffix(
+            [NotNone] this string self,
+            [NotNone] string suffix) {
+            if (suffix.Length == 0) {
+                return self;
+            }
+            return self.EndsWith(suffix, StringComparison.Ordinal)
+                ? self.Substring(0, self.Length - suffix.Length)
+                : self;
+        }
+
         public static bool startswith([NotNone] this string self, object prefix, int start) {
             AssertStringOrTuple(prefix);
             if (prefix is PythonTuple pt)

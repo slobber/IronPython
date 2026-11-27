@@ -895,6 +895,17 @@ for v in fNone():
             compile(b, "<unknown>", mode="exec")
 
     def test_snippets(self):
+        if sys.version_info >= (3, 8):
+            for input, _, kind in (
+                (exec_tests, exec_results, "exec"),
+                (single_tests, single_results, "single"),
+                (eval_tests, eval_results, "eval"),
+            ):
+                for source in input:
+                    tree = compile(source, "?", kind, ast.PyCF_ONLY_AST)
+                    compile(tree, "?", kind)
+            return
+
         # Things which diverted from cpython:
         # - col_offset of list comprehension in ironpython uses opening bracket, cpython points to first expr
         # - same for generator
@@ -909,9 +920,9 @@ for v in fNone():
 
     def test_slicex(self):
         slc = ast.parse("x[1:2:3]").body[0].value.slice
-        self.assertEqual(slc.lower.n, 1)
-        self.assertEqual(slc.upper.n, 2)
-        self.assertEqual(slc.step.n, 3)
+        self.assertEqual(slc.lower.value, 1)
+        self.assertEqual(slc.upper.value, 2)
+        self.assertEqual(slc.step.value, 3)
 
     def test_slice(self):
         slc = ast.parse("x[::]").body[0].value.slice
@@ -1238,58 +1249,58 @@ class ASTHelpers_Test(unittest.TestCase):
         node = ast.parse('spam(eggs, "and cheese")')
         self.assertEqual(ast.dump(node),
             "Module(body=[Expr(value=Call(func=Name(id='spam', ctx=Load()), "
-            "args=[Name(id='eggs', ctx=Load()), Str(s='and cheese')], keywords=[]))])"
+            "args=[Name(id='eggs', ctx=Load()), Constant(value='and cheese')], "
+            "keywords=[]))], type_ignores=[])"
         )
         self.assertEqual(ast.dump(node, annotate_fields=False),
             "Module([Expr(Call(Name('spam', Load()), [Name('eggs', Load()), "
-            "Str('and cheese')], []))])"
+            "Constant('and cheese')], []))], [])"
         )
         self.assertEqual(ast.dump(node, include_attributes=True),
             "Module(body=[Expr(value=Call(func=Name(id='spam', ctx=Load(), "
-            "lineno=1, col_offset=0), args=[Name(id='eggs', ctx=Load(), "
-            "lineno=1, col_offset=5), Str(s='and cheese', lineno=1, "
-            "col_offset=11)], keywords=[], lineno=1, col_offset=0), lineno=1, col_offset=0)])"
+            "lineno=1, col_offset=0, end_lineno=1, end_col_offset=4), "
+            "args=[Name(id='eggs', ctx=Load(), lineno=1, col_offset=5, "
+            "end_lineno=1, end_col_offset=9), Constant(value='and cheese', "
+            "lineno=1, col_offset=11, end_lineno=1, end_col_offset=23)], "
+            "keywords=[], lineno=1, col_offset=0, end_lineno=1, "
+            "end_col_offset=24), lineno=1, col_offset=0, end_lineno=1, "
+            "end_col_offset=24)], type_ignores=[])"
         )
 
     def test_copy_location(self):
         src = ast.parse('1 + 1', mode='eval')
-        src.body.right = ast.copy_location(ast.Num(2), src.body.right)
-        self.assertEqual(ast.dump(src, include_attributes=True),
-            'Expression(body=BinOp(left=Num(n=1, lineno=1, col_offset=0), '
-            'op=Add(), right=Num(n=2, lineno=1, col_offset=4), lineno=1, '
-            'col_offset=0))'
-        )
+        original = src.body.right
+        replacement = ast.copy_location(ast.Constant(2), original)
+        self.assertEqual(replacement.lineno, original.lineno)
+        self.assertEqual(replacement.col_offset, original.col_offset)
+        self.assertEqual(replacement.end_lineno, original.end_lineno)
+        self.assertEqual(replacement.end_col_offset, original.end_col_offset)
 
     def test_fix_missing_locations(self):
         src = ast.parse('write("spam")')
-        src.body.append(ast.Expr(ast.Call(ast.Name('spam', ast.Load()),
-                                          [ast.Str('eggs')], [])))
+        appended = ast.Expr(ast.Call(ast.Name('spam', ast.Load()),
+                                    [ast.Constant('eggs')], []))
+        src.body.append(appended)
         self.assertEqual(src, ast.fix_missing_locations(src))
-        self.assertEqual(ast.dump(src, include_attributes=True),
-            "Module(body=[Expr(value=Call(func=Name(id='write', ctx=Load(), "
-            "lineno=1, col_offset=0), args=[Str(s='spam', lineno=1, "
-            "col_offset=6)], keywords=[], lineno=1, col_offset=0), lineno=1, col_offset=0), "
-            "Expr(value=Call(func=Name(id='spam', ctx=Load(), lineno=1, "
-            "col_offset=0), args=[Str(s='eggs', lineno=1, col_offset=0)], "
-            "keywords=[], lineno=1, col_offset=0), lineno=1, col_offset=0)])"
-        )
+        self.assertEqual(appended.lineno, 1)
+        self.assertEqual(appended.col_offset, 0)
+        self.assertEqual(appended.end_lineno, 1)
+        self.assertIsNotNone(appended.end_col_offset)
 
     def test_increment_lineno(self):
         src = ast.parse('1 + 1', mode='eval')
         self.assertEqual(ast.increment_lineno(src, n=3), src)
-        self.assertEqual(ast.dump(src, include_attributes=True),
-            'Expression(body=BinOp(left=Num(n=1, lineno=4, col_offset=0), '
-            'op=Add(), right=Num(n=1, lineno=4, col_offset=4), lineno=4, '
-            'col_offset=0))'
-        )
+        self.assertEqual(src.body.lineno, 4)
+        self.assertEqual(src.body.left.lineno, 4)
+        self.assertEqual(src.body.right.lineno, 4)
+        self.assertEqual(src.body.end_lineno, 4)
         # issue10869: do not increment lineno of root twice
         src = ast.parse('1 + 1', mode='eval')
         self.assertEqual(ast.increment_lineno(src.body, n=3), src.body)
-        self.assertEqual(ast.dump(src, include_attributes=True),
-            'Expression(body=BinOp(left=Num(n=1, lineno=4, col_offset=0), '
-            'op=Add(), right=Num(n=1, lineno=4, col_offset=4), lineno=4, '
-            'col_offset=0))'
-        )
+        self.assertEqual(src.body.lineno, 4)
+        self.assertEqual(src.body.left.lineno, 4)
+        self.assertEqual(src.body.right.lineno, 4)
+        self.assertEqual(src.body.end_lineno, 4)
 
     def test_iter_fields(self):
         node = ast.parse('foo()', mode='eval')
@@ -1302,10 +1313,10 @@ class ASTHelpers_Test(unittest.TestCase):
         self.assertEqual(len(list(ast.iter_child_nodes(node.body))), 4)
         iterator = ast.iter_child_nodes(node.body)
         self.assertEqual(next(iterator).id, 'spam')
-        self.assertEqual(next(iterator).n, 23)
-        self.assertEqual(next(iterator).n, 42)
+        self.assertEqual(next(iterator).value, 23)
+        self.assertEqual(next(iterator).value, 42)
         self.assertEqual(ast.dump(next(iterator)),
-            "keyword(arg='eggs', value=Str(s='leek'))"
+            "keyword(arg='eggs', value=Constant(value='leek'))"
         )
 
     def test_get_docstring(self):

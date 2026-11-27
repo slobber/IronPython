@@ -52,6 +52,17 @@ namespace IronPython.Modules {
             return PythonTuple.MakeTuple(res);
         }
 
+        public static object batched(
+            CodeContext context,
+            object iterable,
+            int n,
+            bool strict = false) {
+            if (n < 1) {
+                throw PythonOps.ValueError("n must be at least one");
+            }
+            return new Batched(context, iterable, n, strict);
+        }
+
         /// <summary>
         /// Base class used for iterator wrappers.
         /// </summary>
@@ -131,6 +142,59 @@ namespace IronPython.Modules {
                         total = PythonCalls.Call(function, total, iterable.Current);
                         yield return total;
                     }
+                }
+            }
+        }
+
+        [PythonType("batched")]
+        public class Batched : IterBase {
+            private readonly IEnumerator _iterable;
+            private readonly int _size;
+            private readonly bool _strict;
+
+            internal Batched(
+                CodeContext context,
+                object iterable,
+                int size,
+                bool strict) {
+                _iterable = PythonOps.GetEnumerator(iterable);
+                _size = size;
+                _strict = strict;
+                InnerEnumerator = Batch();
+            }
+
+            public PythonTuple __reduce__() {
+                return PythonTuple.MakeTuple(
+                    DynamicHelpers.GetPythonType(this),
+                    PythonTuple.MakeTuple(_iterable, _size, _strict));
+            }
+
+            private IEnumerator<object> Batch() {
+                while (_iterable.MoveNext()) {
+                    PythonTuple batch;
+                    object first = _iterable.Current;
+                    if (_size == 1) {
+                        batch = PythonTuple.MakeTuple(first);
+                    } else {
+                        object[] items = new object[_size];
+                        items[0] = first;
+                        int count = 1;
+                        while (count < _size && _iterable.MoveNext()) {
+                            items[count++] = _iterable.Current;
+                        }
+                        if (count < _size) {
+                            if (_strict) {
+                                throw PythonOps.ValueError(
+                                    "batched(): incomplete batch");
+                            }
+                            object[] tail = new object[count];
+                            Array.Copy(items, tail, count);
+                            batch = PythonTuple.MakeTuple(tail);
+                        } else {
+                            batch = PythonTuple.MakeTuple(items);
+                        }
+                    }
+                    yield return batch;
                 }
             }
         }

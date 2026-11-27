@@ -53,6 +53,18 @@ namespace IronPython.Modules {
             return null;
         }
 
+        private static int _intMaxStrDigits = 4300;
+
+        public static int get_int_max_str_digits() => _intMaxStrDigits;
+
+        public static void set_int_max_str_digits(int value) {
+            if (value != 0 && value < 640) {
+                throw PythonOps.ValueError(
+                    "threshold must be 0 or >= 640");
+            }
+            _intMaxStrDigits = value;
+        }
+
         /// <summary>
         /// Handles output of the expression statement.
         /// Prints the value and sets the __builtin__._
@@ -90,6 +102,7 @@ namespace IronPython.Modules {
         public const string platlibdir = "lib";
         public const string _vpath = "";
         public static readonly JitInfo _jit = new();
+        public static readonly Monitoring monitoring = new();
 
         [PythonType("_JitInfo")]
         public sealed class JitInfo {
@@ -98,6 +111,99 @@ namespace IronPython.Modules {
             public bool is_enabled() => false;
 
             public bool is_active() => false;
+        }
+
+        [PythonType("monitoring")]
+        public sealed class Monitoring {
+            public const int DEBUGGER_ID = 0;
+            public const int COVERAGE_ID = 1;
+            public const int PROFILER_ID = 2;
+            public const int OPTIMIZER_ID = 5;
+            public const int DISABLE = -1;
+
+            public static readonly MonitoringEvents events = new();
+
+            private readonly Dictionary<int, string> _tools = new();
+            private readonly Dictionary<int, int> _events = new();
+
+            public string get_tool(int toolId) {
+                lock (_tools) {
+                    return _tools.TryGetValue(toolId, out string name)
+                        ? name
+                        : null;
+                }
+            }
+
+            public void use_tool_id(int toolId, string name) {
+                lock (_tools) {
+                    if (_tools.ContainsKey(toolId)) {
+                        throw PythonOps.ValueError(
+                            "tool {0} is already in use",
+                            toolId);
+                    }
+                    _tools.Add(toolId, name);
+                }
+            }
+
+            public void clear_tool_id(int toolId) {
+                lock (_tools) {
+                    _tools.Remove(toolId);
+                    _events.Remove(toolId);
+                }
+            }
+
+            public void free_tool_id(int toolId)
+                => clear_tool_id(toolId);
+
+            public void register_callback(
+                int toolId,
+                int @event,
+                object callback) {
+            }
+
+            public int get_events(int toolId) {
+                lock (_tools) {
+                    return _events.TryGetValue(toolId, out int value)
+                        ? value
+                        : 0;
+                }
+            }
+
+            public void set_events(int toolId, int eventSet) {
+                lock (_tools) {
+                    _events[toolId] = eventSet;
+                }
+            }
+
+            public void set_local_events(
+                int toolId,
+                object code,
+                int eventSet) {
+            }
+
+            public void restart_events() {
+            }
+        }
+
+        [PythonType("monitoring.events")]
+        public sealed class MonitoringEvents {
+            public const int PY_START = 1 << 0;
+            public const int PY_RESUME = 1 << 1;
+            public const int PY_RETURN = 1 << 2;
+            public const int PY_YIELD = 1 << 3;
+            public const int CALL = 1 << 4;
+            public const int LINE = 1 << 5;
+            public const int INSTRUCTION = 1 << 6;
+            public const int JUMP = 1 << 7;
+            public const int BRANCH = 1 << 8;
+            public const int STOP_ITERATION = 1 << 9;
+            public const int RAISE = 1 << 10;
+            public const int RERAISE = 1 << 11;
+            public const int EXCEPTION_HANDLED = 1 << 12;
+            public const int PY_UNWIND = 1 << 13;
+            public const int PY_THROW = 1 << 14;
+            public const int C_RETURN = 1 << 15;
+            public const int C_RAISE = 1 << 16;
         }
 
         private sealed class LazyImportState {

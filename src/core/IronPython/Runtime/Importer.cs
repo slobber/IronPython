@@ -117,6 +117,19 @@ namespace IronPython.Runtime {
                     if (scope.__dict__.TryGetValue(name, out ret)) {
                         return ret;
                     }
+                    if (scope.__dict__.TryGetValue(
+                            "__getattr__",
+                            out object getAttribute)
+                        && getAttribute is not null) {
+                        try {
+                            return PythonCalls.Call(
+                                context,
+                                getAttribute,
+                                name)!;
+                        } catch (AttributeErrorException) {
+                            // Fall through to submodule handling.
+                        }
+                    }
                 } else {
                     // subclass of module, it could have overridden __getattr__ or __getattribute__
                     if (PythonOps.TryGetBoundAttr(context, scope, name, out ret)) {

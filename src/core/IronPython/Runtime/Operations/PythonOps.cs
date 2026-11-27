@@ -3787,6 +3787,25 @@ namespace IronPython.Runtime.Operations {
             return function;
         }
 
+        public static PythonTuple SaveName(
+            CodeContext context,
+            string name) {
+            return context.TryLookupName(name, out object? value)
+                ? PythonTuple.MakeTuple(true, value)
+                : PythonTuple.MakeTuple(false, null);
+        }
+
+        public static void RestoreName(
+            CodeContext context,
+            string name,
+            PythonTuple state) {
+            if (state[0] is true) {
+                SetName(context, name, state[1]!);
+            } else {
+                RemoveName(context, name);
+            }
+        }
+
         public static void AddAnnotation(
             CodeContext context,
             string name,

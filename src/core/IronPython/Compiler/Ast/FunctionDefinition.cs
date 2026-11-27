@@ -445,7 +445,23 @@ namespace IronPython.Compiler.Ast {
             }
 
             List<MSAst.Expression> expressions = new(_typeParameters.Length + 3);
-            foreach (TypeParameterExpression typeParameter in _typeParameters) {
+            List<MSAst.ParameterExpression> blockVariables = new(
+                _typeParameters.Length + 1);
+            MSAst.ParameterExpression[] savedNames =
+                new MSAst.ParameterExpression[_typeParameters.Length];
+            for (int i = 0; i < _typeParameters.Length; i++) {
+                TypeParameterExpression typeParameter = _typeParameters[i];
+                MSAst.ParameterExpression savedName =
+                    Ast.Variable(typeof(PythonTuple), $"$savedTypeParam{i}");
+                savedNames[i] = savedName;
+                blockVariables.Add(savedName);
+                expressions.Add(
+                    Ast.Assign(
+                        savedName,
+                        Ast.Call(
+                            AstMethods.SaveName,
+                            Parent.LocalContext,
+                            Ast.Constant(typeParameter.Name))));
                 expressions.Add(
                     AssignValue(
                         Parent.GetVariableExpression(typeParameter.PythonVariable!),
@@ -456,6 +472,7 @@ namespace IronPython.Compiler.Ast {
 
             MSAst.ParameterExpression functionVariable =
                 Ast.Variable(typeof(object), "$genericFunction");
+            blockVariables.Add(functionVariable);
             expressions.Add(Ast.Assign(functionVariable, ret));
 
             MSAst.Expression[] typeParameterValues =
@@ -479,15 +496,16 @@ namespace IronPython.Compiler.Ast {
             for (int i = _typeParameters.Length - 1; i >= 0; i--) {
                 expressions.Add(
                     Ast.Call(
-                        AstMethods.RemoveName,
+                        AstMethods.RestoreName,
                         Parent.LocalContext,
-                        Ast.Constant(_typeParameters[i].Name)));
+                        Ast.Constant(_typeParameters[i].Name),
+                        savedNames[i]));
             }
             expressions.Add(AddDecorators(functionVariable, Decorators));
 
             return Ast.Block(
                 typeof(object),
-                new[] { functionVariable },
+                blockVariables,
                 expressions);
         }
 

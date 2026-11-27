@@ -726,7 +726,7 @@ namespace IronPython.Compiler {
                     ReportSyntaxError(ret.StartIndex, ret.EndIndex, assignError, ErrorCodes.SyntaxError | ErrorCodes.NoCaret);
                 }
 
-                var annotation = ParseTest();
+                var annotation = DeferAnnotation(ParseTest());
                 if (MaybeEat(TokenKind.Assign)) {
                     var right = ParseTest();
                     var assign = new AnnotatedAssignStatement(ret, annotation, right, ret is NameExpression);
@@ -944,6 +944,8 @@ namespace IronPython.Compiler {
                     } else if (name == "generator_stop") {
                         // New in 3.5, mandatory in 3.7
                         _languageFeatures |= ModuleOptions.GeneratorStop;
+                    } else if (name == "annotations") {
+                        _languageFeatures |= ModuleOptions.FutureAnnotations;
                     } else if (name == "nested_scopes") {
                     } else if (name == "generators") {
                     } else {
@@ -1385,13 +1387,13 @@ namespace IronPython.Compiler {
         private Expression ParseAnnotationExpression() {
             // Pyright: _parseTypeAnnotation(allowUnpack = true).
             if (!MaybeEat(TokenKind.Multiply)) {
-                return DeferClassAnnotation(ParseTest());
+                return DeferAnnotation(ParseTest());
             }
 
             int start = GetStart();
             var starred = new StarredExpression(ParseTest());
             starred.SetLoc(_globalParent, start, GetEnd());
-            return DeferClassAnnotation(starred);
+            return DeferAnnotation(starred);
         }
 
         private void CompleteParameterName(Node node, string name, HashSet<string> names) {

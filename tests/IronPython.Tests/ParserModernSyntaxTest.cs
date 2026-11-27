@@ -100,5 +100,58 @@ namespace IronPython.Tests {
 
             Assert.That(scope.GetVariable<bool>("backslash_ok"), Is.True);
         }
+
+        [Test]
+        public void ExposesMatchAndPep695NodesInPublicAst() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import ast\n" +
+                "match_tree = ast.parse(\n" +
+                "    'match value:\\n'\n" +
+                "    '    case [head, *tail] if head:\\n'\n" +
+                "    '        pass\\n'\n" +
+                ")\n" +
+                "match_node = match_tree.body[0]\n" +
+                "sequence = match_node.cases[0].pattern\n" +
+                "alias = ast.parse(\n" +
+                "    'type Pair[T: int = bool] = tuple[T, T]'\n" +
+                ").body[0]\n" +
+                "box = ast.parse('class Box[T]: pass').body[0]\n" +
+                "value = [1, 2, 3]\n" +
+                "exec(compile(match_tree, '<match>', 'exec'))\n" +
+                "exec(compile(ast.parse(\n" +
+                "    'type Pair[T: int = bool] = tuple[T, T]'\n" +
+                "), '<alias>', 'exec'))\n" +
+                "generic_tree = ast.parse(\n" +
+                "    'class Box[T]: pass\\n'\n" +
+                "    'def identity[T](value: T) -> T:\\n'\n" +
+                "    '    return value\\n'\n" +
+                ")\n" +
+                "exec(compile(generic_tree, '<generic>', 'exec'))\n" +
+                "public_ast_ok = (\n" +
+                "    isinstance(match_node, ast.Match)\n" +
+                "    and isinstance(sequence, ast.MatchSequence)\n" +
+                "    and isinstance(sequence.patterns[0], ast.MatchAs)\n" +
+                "    and sequence.patterns[0].name == 'head'\n" +
+                "    and isinstance(sequence.patterns[1], ast.MatchStar)\n" +
+                "    and sequence.patterns[1].name == 'tail'\n" +
+                "    and isinstance(alias, ast.TypeAlias)\n" +
+                "    and isinstance(alias.type_params[0], ast.TypeVar)\n" +
+                "    and alias.type_params[0].name == 'T'\n" +
+                "    and len(box.type_params) == 1\n" +
+                "    and all(node.end_lineno is not None\n" +
+                "            for node in ast.walk(match_tree)\n" +
+                "            if 'end_lineno' in node._attributes)\n" +
+                "    and Pair.__type_params__[0].__name__ == 'T'\n" +
+                "    and Box.__type_params__[0].__name__ == 'T'\n" +
+                "    and identity.__type_params__[0].__name__ == 'T'\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("public_ast_ok"),
+                Is.True);
+        }
     }
 }
