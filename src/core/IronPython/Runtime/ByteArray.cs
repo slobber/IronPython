@@ -274,6 +274,29 @@ namespace IronPython.Runtime {
 
         public void clear() => Clear();
 
+        public void resize(int size) {
+            if (size < 0) {
+                throw PythonOps.ValueError("negative size");
+            }
+
+            lock (this) {
+                while (_bytes.Count > size) {
+                    _bytes.RemoveAt(_bytes.Count - 1);
+                }
+                while (_bytes.Count < size) {
+                    _bytes.Add(0);
+                }
+            }
+        }
+
+        public Bytes take_bytes() {
+            lock (this) {
+                Bytes result = Bytes.Make(_bytes.ToArray(0, _bytes.Count));
+                _bytes.Clear();
+                return result;
+            }
+        }
+
         public ByteArray copy() => CopyThis();
 
         public int count([BytesLike, NotNone] IList<byte> sub) {

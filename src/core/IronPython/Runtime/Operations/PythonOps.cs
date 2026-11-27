@@ -347,6 +347,15 @@ namespace IronPython.Runtime.Operations {
             return infinite;
         }
 
+        public static void SetExceptionContext(
+            Exception target,
+            Exception context) {
+            if (target.GetPythonException() is PythonExceptions.BaseException targetException
+                && context.GetPythonException() is PythonExceptions.BaseException contextException) {
+                targetException.__context__ = contextException;
+            }
+        }
+
         public static string ToString(object? o) {
             return ToString(DefaultContext.Default, o);
         }

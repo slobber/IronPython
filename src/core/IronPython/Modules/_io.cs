@@ -11,6 +11,7 @@ using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -195,6 +196,42 @@ namespace IronPython.Modules {
             protected void EndClose() {
                 _closingThread = 0;
                 _closing = false;
+            }
+
+            protected void CloseWithContext(
+                Action flush,
+                Action close) {
+                if (!TryBeginClose()) {
+                    return;
+                }
+
+                Exception flushError = null;
+                Exception closeError = null;
+                try {
+                    try {
+                        flush();
+                    } catch (Exception exception) {
+                        flushError = exception;
+                    }
+
+                    try {
+                        close();
+                    } catch (Exception exception) {
+                        closeError = exception;
+                    }
+                } finally {
+                    EndClose();
+                }
+
+                if (closeError is not null) {
+                    if (flushError is not null) {
+                        PythonOps.SetExceptionContext(closeError, flushError);
+                    }
+                    ExceptionDispatchInfo.Capture(closeError).Throw();
+                }
+                if (flushError is not null) {
+                    ExceptionDispatchInfo.Capture(flushError).Throw();
+                }
             }
 
             private bool IsClosedForCurrentThread {
@@ -597,6 +634,40 @@ namespace IronPython.Modules {
                 throw PythonOps.TypeError("must be read-write buffer, not {0}", PythonOps.GetPythonTypeName(buf));
             }
 
+            public virtual BigInteger readinto1(CodeContext/*!*/ context, object buf) {
+                int length = -1;
+                if (PythonOps.HasAttr(context, buf, "__len__")) {
+                    length = PythonOps.Length(buf);
+                }
+
+                object dataObj = read1(context, length);
+                if (dataObj == null) {
+                    return BigInteger.Zero;
+                }
+
+                Bytes data = GetBytes(dataObj, "read1()");
+                if (buf is IList<byte> bytes) {
+                    for (int i = 0; i < data.Count; i++) {
+                        bytes[i] = ((IList<byte>)data)[i];
+                    }
+                    GC.KeepAlive(this);
+                    return data.Count;
+                }
+
+                object setter;
+                if (PythonOps.TryGetBoundAttr(buf, "__setitem__", out setter)) {
+                    for (int i = 0; i < data.Count; i++) {
+                        PythonCalls.Call(context, setter, i, data[i]);
+                    }
+                    GC.KeepAlive(this);
+                    return data.Count;
+                }
+
+                throw PythonOps.TypeError(
+                    "must be read-write buffer, not {0}",
+                    PythonOps.GetPythonTypeName(buf));
+            }
+
             public override BigInteger write(CodeContext/*!*/ context, object buf) {
                 throw UnsupportedOperation(context, "write");
             }
@@ -722,23 +793,15 @@ namespace IronPython.Modules {
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (!TryBeginClose()) {
-                    return;
-                }
-
-                try {
-                    flush(context);
-                } finally {
-                    try {
+                CloseWithContext(
+                    () => flush(context),
+                    () => {
                         if (_rawIO != null) {
                             _rawIO.close(context);
                         } else {
                             PythonOps.Invoke(context, _raw, "close");
                         }
-                    } finally {
-                        EndClose();
-                    }
-                }
+                    });
             }
 
             public override object detach(CodeContext/*!*/ context) {
@@ -1224,23 +1287,15 @@ namespace IronPython.Modules {
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (!TryBeginClose()) {
-                    return;
-                }
-
-                try {
-                    flush(context);
-                } finally {
-                    try {
+                CloseWithContext(
+                    () => flush(context),
+                    () => {
                         if (_rawIO != null) {
                             _rawIO.close(context);
                         } else {
                             PythonOps.Invoke(context, _raw, "close");
                         }
-                    } finally {
-                        EndClose();
-                    }
-                }
+                    });
             }
 
             public override object detach(CodeContext/*!*/ context) {
@@ -1549,19 +1604,9 @@ namespace IronPython.Modules {
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (!TryBeginClose()) {
-                    return;
-                }
-
-                try {
-                    flush(context);
-                } finally {
-                    try {
-                        _inner.close(context);
-                    } finally {
-                        EndClose();
-                    }
-                }
+                CloseWithContext(
+                    () => flush(context),
+                    () => _inner.close(context));
             }
 
             public override object detach(CodeContext/*!*/ context) {
@@ -1741,7 +1786,7 @@ namespace IronPython.Modules {
                 }
 
                 lock (this) {
-                    PeekNoLock(context, 1);
+                    PeekNoLock(context, length < 0 ? _bufSize : 1);
                     int buffered = _readBuf.Count - _readBufPos;
                     return ReadNoLock(
                         context,
@@ -1941,8 +1986,7 @@ namespace IronPython.Modules {
                 CodeContext/*!*/ context,
                 object reader,
                 object writer,
-                int buffer_size = DEFAULT_BUFFER_SIZE,
-                object max_buffer_size = null
+                int buffer_size = DEFAULT_BUFFER_SIZE
             ) : base(context) {
             }
 
@@ -1950,12 +1994,8 @@ namespace IronPython.Modules {
                 CodeContext/*!*/ context,
                 object reader,
                 object writer,
-                int buffer_size = DEFAULT_BUFFER_SIZE,
-                object max_buffer_size = null
+                int buffer_size = DEFAULT_BUFFER_SIZE
             ) {
-                if (max_buffer_size != null) {
-                    PythonOps.Warn(context, PythonExceptions.DeprecationWarning, "max_buffer_size is deprecated");
-                }
                 this.reader = reader;
                 this.writer = writer;
 
@@ -2013,7 +2053,7 @@ namespace IronPython.Modules {
                 return res;
             }
 
-            public override Bytes read1(CodeContext/*!*/ context, int length) {
+            public override Bytes read1(CodeContext/*!*/ context, int length = -1) {
                 var res = _reader.read1(context, length);
                 GC.KeepAlive(this);
                 return res;
