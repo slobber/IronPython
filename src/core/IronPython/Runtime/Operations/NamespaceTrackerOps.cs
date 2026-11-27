@@ -17,6 +17,12 @@ using IronPython.Runtime.Types;
 
 namespace IronPython.Runtime.Operations {
     public static class NamespaceTrackerOps {
+        private static readonly ConditionalWeakTable<NamespaceTracker, ModuleAttributes> s_moduleAttributes = new();
+
+        private sealed class ModuleAttributes {
+            public readonly Dictionary<string, object?> Values = new(StringComparer.Ordinal);
+        }
+
         [SpecialName, PropertyMethod]
         public static object? Get__file__(NamespaceTracker self) {
             if (self.PackageAssemblies.Count == 1) {
@@ -74,6 +80,11 @@ namespace IronPython.Runtime.Operations {
 
         [SpecialName]
         public static object GetCustomMember(CodeContext/*!*/ context, NamespaceTracker/*!*/ self, string name) {
+            if (s_moduleAttributes.TryGetValue(self, out ModuleAttributes? attributes)
+                && attributes.Values.TryGetValue(name, out object? metadataValue)) {
+                return metadataValue!;
+            }
+
             if (self.TryGetValue(name, out MemberTracker mt)) {
                 if (mt.MemberType == TrackerTypes.Namespace || mt.MemberType == TrackerTypes.TypeGroup) {
                     return mt;
@@ -86,6 +97,24 @@ namespace IronPython.Runtime.Operations {
             }
 
             return OperationFailed.Value;
+        }
+
+        /// <summary>
+        /// Stores import-system metadata on a CLR namespace without changing its reflected members.
+        /// </summary>
+        [SpecialName]
+        public static void SetMember(CodeContext context, NamespaceTracker self, string name, object? value) {
+            s_moduleAttributes.GetOrCreateValue(self).Values[name] = value;
+        }
+
+        [SpecialName]
+        public static void DeleteMember(CodeContext context, NamespaceTracker self, string name) {
+            if (s_moduleAttributes.TryGetValue(self, out ModuleAttributes? attributes)
+                && attributes.Values.Remove(name)) {
+                return;
+            }
+
+            throw PythonOps.AttributeErrorForMissingAttribute(self, name);
         }
     }
 }

@@ -11,7 +11,7 @@ namespace IronPython.Tests {
     public sealed class Python315LanguageCompatibilityTest {
         [Test]
         public void SupportsCoreModernLanguageFeatures() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "walrus = (value := 3)\n" +
@@ -56,7 +56,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void SupportsGeneralizedUnpackingAndZipStrict() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "merged = [0, *[1, 2], 3]\n" +
@@ -90,7 +90,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void SupportsBracketlessExceptListsAndFrozenDict() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "caught = False\n" +
@@ -118,7 +118,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void SupportsParenthesizedContextManagers() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "events = []\n" +
@@ -146,7 +146,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void SupportsTemplateStrings() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "from string.templatelib import Template, Interpolation\n" +
@@ -168,7 +168,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void SupportsMetaclassIterationAndSetName() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "class Meta(type):\n" +
@@ -197,7 +197,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void PreservesDictionaryInsertionOrder() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "values = {}\n" +
@@ -222,7 +222,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void NormalizesEncodingNames() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "from _codecs import _normalize_encoding\n" +
@@ -240,7 +240,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ExposesSubprocessStartupFlags() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "import sys\n" +
@@ -261,7 +261,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ExposesCurrentException() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "import sys\n" +
@@ -288,7 +288,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ResolvesLocalePseudoEncoding() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "import io\n" +
@@ -303,13 +303,15 @@ namespace IronPython.Tests {
 
         [Test]
         public void ImportsClrNamespacesThroughMetaPath() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "import System\n" +
                 "clr_import_ok = (\n" +
                 "    System.Environment.Version.Major >= 10\n" +
                 "    and System.String is not None\n" +
+                "    and System.__spec__.name == 'System'\n" +
+                "    and System.__loader__.__class__.__name__ == 'ClrImporter'\n" +
                 ")\n",
                 scope);
 
@@ -317,8 +319,38 @@ namespace IronPython.Tests {
         }
 
         [Test]
+        public void ExposesModernFunctionAndStandardLibraryMetadata() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import functools\n" +
+                "import os\n" +
+                "import sys\n" +
+                "@functools.singledispatch\n" +
+                "def render(value):\n" +
+                "    return 'object'\n" +
+                "@render.register\n" +
+                "def _(value: int):\n" +
+                "    return 'integer'\n" +
+                "register_ok = render(1) == 'integer'\n" +
+                "annotate_ok = callable(render.registry[object].__annotate__)\n" +
+                "stdlib_os_ok = 'os' in sys.stdlib_module_names\n" +
+                "stdlib_types_ok = 'types' in sys.stdlib_module_names\n" +
+                "stdlib_path_ok = any(path.endswith('IronPython.StdLib' + os.sep + 'lib') for path in sys.path)\n",
+                scope);
+
+            Assert.Multiple(() => {
+                Assert.That(scope.GetVariable<bool>("register_ok"), Is.True);
+                Assert.That(scope.GetVariable<bool>("annotate_ok"), Is.True);
+                Assert.That(scope.GetVariable<bool>("stdlib_os_ok"), Is.True);
+                Assert.That(scope.GetVariable<bool>("stdlib_types_ok"), Is.True);
+                Assert.That(scope.GetVariable<bool>("stdlib_path_ok"), Is.True);
+            });
+        }
+
+        [Test]
         public void SupportsPep695TypeParametersAndAliases() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "class Box[T: int = bool]:\n" +
@@ -351,7 +383,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void PopulatesClassAnnotationsForDataclasses() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "from dataclasses import dataclass, fields\n" +
@@ -375,7 +407,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void SupportsModernRuntimeHelperModules() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "import _opcode, _sysconfig, _thread, time\n" +
@@ -419,7 +451,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void SupportsExceptionGroups() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "group = ExceptionGroup(\n" +
@@ -447,7 +479,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void SupportsFutureAnnotationsAndModuleGetAttr() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "from __future__ import annotations\n" +

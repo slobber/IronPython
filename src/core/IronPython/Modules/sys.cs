@@ -46,6 +46,71 @@ namespace IronPython.Modules {
             return prefix;
         }
 
+        private static FrozenSetCollection BuildStdlibModuleNames(IEnumerable<string> searchPaths) {
+            HashSet<string> names = new(
+                BuiltinModuleNames(),
+                StringComparer.Ordinal);
+
+            foreach (string library in searchPaths) {
+                AddLibrary(library, names);
+            }
+
+            if (!names.Contains("types")) {
+                AddLibrary(Path.Combine(GetPrefix(), "lib"), names);
+            }
+
+            if (!names.Contains("types")) {
+                DirectoryInfo directory = new FileInfo(typeof(SysModule).Assembly.Location).Directory;
+                while (directory is not null && !names.Contains("types")) {
+                    AddLibrary(
+                        Path.Combine(directory.FullName, "src", "core", "IronPython.StdLib", "lib"),
+                        names);
+                    directory = directory.Parent;
+                }
+            }
+
+            object[] orderedNames = names
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .Cast<object>()
+                .ToArray();
+            return new FrozenSetCollection(
+                PythonList.FromArrayNoCopy(orderedNames));
+
+            static IEnumerable<string> BuiltinModuleNames() {
+                yield return "builtins";
+                yield return "sys";
+                yield return "unittest";
+                yield return "typing";
+                yield return "asyncio";
+                yield return "collections";
+                yield return "dataclasses";
+                yield return "test";
+            }
+
+            static void AddLibrary(string library, HashSet<string> names) {
+                try {
+                    if (!File.Exists(Path.Combine(library, "os.py"))
+                        || !File.Exists(Path.Combine(library, "types.py"))) {
+                        return;
+                    }
+                    foreach (string file in Directory.EnumerateFiles(
+                        library,
+                        "*.py",
+                        SearchOption.TopDirectoryOnly)) {
+                        names.Add(Path.GetFileNameWithoutExtension(file));
+                    }
+                    foreach (string directory in Directory.EnumerateDirectories(
+                        library)) {
+                        if (File.Exists(Path.Combine(directory, "__init__.py"))) {
+                            names.Add(Path.GetFileName(directory));
+                        }
+                    }
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+            }
+        }
+
         /// <summary>
         /// Returns detailed call statistics.  Not implemented in IronPython and always returns None.
         /// </summary>
@@ -920,6 +985,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             dict["warnoptions"] = new PythonList(0);
 
             PublishBuiltinModuleNames(context, dict);
+            dict["stdlib_module_names"] = BuildStdlibModuleNames(context.GetSearchPaths());
             context.SetHostVariables(dict);
 
             dict["meta_path"] = new PythonList(0);

@@ -129,6 +129,10 @@ namespace IronPython.Runtime {
             }
         }
 
+        public PythonDictionary __annotate__(CodeContext context, object format) {
+            return _annotations;
+        }
+
         [PropertyMethod, SpecialName, System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Performance", "CA1822:MarkMembersAsStatic")]
         public void Delete__globals__() {
             throw PythonOps.AttributeError("readonly attribute");

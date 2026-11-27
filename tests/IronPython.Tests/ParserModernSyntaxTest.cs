@@ -11,7 +11,7 @@ namespace IronPython.Tests {
     public sealed class ParserModernSyntaxTest {
         [Test]
         public void ParsesArbitraryDecoratorExpression() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "def identity(value):\n" +
@@ -29,7 +29,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ParsesStarredSubscript() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "class Capture:\n" +
@@ -46,7 +46,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ParsesStarredTypeAnnotation() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "type_pack = (int,)\n" +
@@ -63,7 +63,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ParsesStarredForIterable() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "items = []\n" +
@@ -79,7 +79,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ParsesSameQuoteStringInsideFStringExpression() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "nested = f'{str('nested')}'\n" +
@@ -91,7 +91,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ParsesBackslashInsideFStringExpressionString() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "value = f\"{'a\\tb'}\"\n" +
@@ -103,7 +103,7 @@ namespace IronPython.Tests {
 
         [Test]
         public void ExposesMatchAndPep695NodesInPublicAst() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "import ast\n" +

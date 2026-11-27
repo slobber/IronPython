@@ -182,13 +182,13 @@ namespace IronPython.Tests {
         [TestCase("match value:\n    case [*head, *tail]:\n        pass\n")]
         [TestCase("match value:\n    case {1: x, True: y}:\n        pass\n")]
         public void RejectsInvalidPatterns(string source) {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             Assert.Throws<SyntaxErrorException>(
                 () => engine.CreateScriptSourceFromString(source, SourceCodeKind.Statements).Compile());
         }
 
         private static ScriptScope Execute(string source) {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(source, scope);
             return scope;

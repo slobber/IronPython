@@ -40,7 +40,7 @@ namespace IronPython.Tests {
         }
 
         private static ScriptScope Execute(string source) {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(source, scope);
             return scope;

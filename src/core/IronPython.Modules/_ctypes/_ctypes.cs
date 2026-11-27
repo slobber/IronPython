@@ -503,6 +503,7 @@ namespace IronPython.Modules {
 
         public const int RTLD_GLOBAL = 0;
         public const int RTLD_LOCAL = 0;
+        public const int SIZEOF_TIME_T = sizeof(long);
 
         #endregion
 

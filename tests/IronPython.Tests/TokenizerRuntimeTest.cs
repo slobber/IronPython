@@ -11,7 +11,7 @@ namespace IronPython.Tests {
     public sealed class TokenizerRuntimeTest {
         [Test]
         public void TokenizerIterProducesPythonTokenTuples() {
-            ScriptEngine engine = Python.CreateEngine();
+            ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
             engine.Execute(
                 "import _tokenize\n" +

@@ -65,18 +65,26 @@ internal sealed class PythonConsoleHost : ConsoleHost {
     }
 
     protected override void PrintVersion() {
+        VersionInfo info = Engine.GetSysModule().GetVariable<VersionInfo>("version_info");
+        string release = info.releaselevel switch {
+            "alpha" => $"a{info.serial}",
+            "beta" => $"b{info.serial}",
+            "candidate" => $"rc{info.serial}",
+            _ => string.Empty
+        };
+        string pythonVersion = $"{info.major}.{info.minor}.{info.micro}{release}";
         if (_pyoptions?.PrintSysVersion == true) {
-            Console.WriteLine(GetVersionString(Engine.Setup.DisplayName));
+            Console.WriteLine(GetVersionString(pythonVersion, Engine.Setup.DisplayName));
         } else {
-            Console.WriteLine(Engine.Setup.DisplayName);
+            Console.WriteLine($"IronPython {pythonVersion}");
         }
 
         // replicates PythonContext.GetVersionString
-        static string GetVersionString(string displayName) {
+        static string GetVersionString(string pythonVersion, string productName) {
             string configuration = ClrModule.IsDebug ? " DEBUG" : string.Empty;
             string bitness = (IntPtr.Size * 8).ToString();
 
-            return $"{displayName}{configuration} ({typeof(ClrModule).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version})\n" +
+            return $"IronPython {pythonVersion}{configuration} ({productName}, {typeof(ClrModule).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version})\n" +
                 $"[{ClrModule.TargetFramework} on {ClrModule.FrameworkDescription} ({bitness}-bit)]";
         }
     }
