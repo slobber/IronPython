@@ -130,6 +130,10 @@ namespace IronPythonTest.Cases {
 
         private int RunTestImpl(TestInfo testcase) {
             var isolationLevel = testcase.Options.IsolationLevel;
+            if (testcase.Options.Arguments is null
+                && IsNestedTestPackage(testcase.Path)) {
+                isolationLevel = TestIsolationLevel.PROCESS;
+            }
             // when RUN_IGNORED is set, always isolate ignored tests
             if (testcase.Options.Ignore) {
                 isolationLevel = TestIsolationLevel.PROCESS;
@@ -177,7 +181,10 @@ namespace IronPythonTest.Cases {
 
         // the module name of a StdLib file, for packages with relative imports to run with -m
         private static string GetModuleName(string path) {
-            return Path.GetRelativePath(IRONPYTHONPATH, Path.ChangeExtension(path, null)).Replace(Path.DirectorySeparatorChar, '.');
+            return Path.GetRelativePath(
+                    CPythonTestEnvironment.LibraryRoot,
+                    Path.ChangeExtension(path, null))
+                .Replace(Path.DirectorySeparatorChar, '.');
         }
 
         private string ReplaceVariables(string input, Dictionary<string, string> replacements) {
@@ -233,7 +240,11 @@ namespace IronPythonTest.Cases {
                 arguments.Add($"-X:MaxRecursion {testcase.Options.MaxRecursion}");
             if (testcase.Options.Tracing)
                 arguments.Add("-X:Tracing");
-            arguments.Add(ReplaceVariables(testcase.Options.Arguments ?? "\"$(TEST_FILE)\"", argReplacements));
+            arguments.Add(
+                ReplaceVariables(
+                    testcase.Options.Arguments
+                        ?? GetDefaultArguments(testcase.Path),
+                    argReplacements));
 
             using (Process proc = new Process()) {
                 proc.StartInfo.FileName = Executable;
@@ -282,6 +293,23 @@ namespace IronPythonTest.Cases {
                     }
                 }
             }
+        }
+
+        private static string GetDefaultArguments(string path) {
+            if (IsNestedTestPackage(path)) {
+                return "-m \"$(TEST_MODULE)\"";
+            }
+            return "\"$(TEST_FILE)\"";
+        }
+
+        private static bool IsNestedTestPackage(string path) {
+            string parent = Path.GetDirectoryName(path) ?? string.Empty;
+            string testRoot = CPythonTestEnvironment.TestRoot;
+            return !string.Equals(
+                    Path.GetFullPath(parent),
+                    Path.GetFullPath(testRoot),
+                    StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(parent, "__init__.py"));
         }
 
         private int GetScopeTest(TestInfo testcase) {
