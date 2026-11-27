@@ -44,6 +44,8 @@ namespace IronPython.Runtime {
         internal static readonly string/*!*/ IronPythonDisplayName = CurrentVersion.DisplayName;
         internal const string/*!*/ IronPythonNames = "IronPython;Python;py";
         internal const string/*!*/ IronPythonFileExtensions = ".py";
+        internal List<object> AuditHooks { get; } = new List<object>();
+        internal object AuditHooksLock { get; } = new object();
 
         private static readonly Guid PythonLanguageGuid = new Guid("03ed4b80-d10b-442f-ad9a-47dae85b2051");
         private static readonly Guid LanguageVendor_Microsoft = new Guid(-1723120188, -6423, 0x11d2, 0x90, 0x3f, 0, 0xc0, 0x4f, 0xa3, 2, 0xa1);
@@ -325,8 +327,8 @@ namespace IronPython.Runtime {
 #if PYTHON_36_OR_GREATER
                     ImportLibBootstrapExternal = _frozen_importlib_external;
 #endif
-                } catch {
-                    Debug.Fail("Failed to bootstrap importlib");
+                } catch (Exception exception) {
+                    Debug.WriteLine("Failed to bootstrap importlib: {0}", exception);
                 }
 
                 PythonModule LoadModuleFromResource(string name, string resourceName) {
