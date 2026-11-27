@@ -246,13 +246,85 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
 #nullable enable
 
+        private PythonDictionary _annotations = new();
+        private bool _annotationsInitialized;
+
+        internal PythonDictionary Annotations {
+            get {
+                if (IsSystemType && !_annotationsInitialized) {
+                    throw PythonOps.AttributeError(
+                        "type object '{0}' has no attribute '__annotations__'",
+                        Name);
+                }
+                _annotationsInitialized = true;
+                return _annotations;
+            }
+            set {
+                if (IsSystemType) {
+                    throw PythonOps.TypeError(
+                        "cannot set '__annotations__' attribute of immutable type '{0}'",
+                        Name);
+                }
+                _annotations = value ?? new PythonDictionary();
+                _annotationsInitialized = true;
+            }
+        }
+
+        [SpecialName, PropertyMethod, WrapperDescriptor]
+        public static PythonDictionary Get__annotations__(
+            [NotNone] PythonType self) =>
+            self.Annotations;
+
+        [SpecialName, PropertyMethod, WrapperDescriptor]
+        public static void Set__annotations__(
+            [NotNone] PythonType self,
+            [NotNone] PythonDictionary value) =>
+            self.Annotations = value;
+
+        internal void SetSystemAnnotations(PythonDictionary annotations) {
+            if (!IsSystemType) {
+                throw new InvalidOperationException(
+                    "System annotations can only be set on system types.");
+            }
+            _annotations = annotations;
+            _annotationsInitialized = true;
+        }
+
         public static object? __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] string name, [NotNone] PythonTuple bases, [NotNone] PythonDictionary dict) {
             return __new__(context, cls, name, bases, dict, string.Empty);
         }
 
-        internal static object? __new__(CodeContext/*!*/ context, PythonType cls, string name, PythonTuple bases, PythonDictionary dict, string selfNames) {
+        public static object? __new__(
+            CodeContext context,
+            [NotNone] PythonType cls,
+            [NotNone] string name,
+            [NotNone] object bases,
+            [NotNone] PythonDictionary dict,
+            [ParamDictionary] IDictionary<object, object> keywordArguments) {
+            PythonTuple basesTuple = bases as PythonTuple
+                ?? ConvertBases(context, bases);
+            RejectMroEntries(context, basesTuple);
+            return __new__(
+                context,
+                cls,
+                name,
+                basesTuple,
+                dict,
+                string.Empty,
+                keywordArguments);
+        }
+
+        internal static object? __new__(
+            CodeContext/*!*/ context,
+            PythonType cls,
+            string name,
+            PythonTuple bases,
+            PythonDictionary dict,
+            string selfNames,
+            IDictionary<object, object>? keywordArguments = null) {
 
             EnsureModule(context, dict);
+            bases = ResolveMroEntries(context, bases);
 
             PythonType meta = FindMetaClass(cls, bases);
             object? type;
@@ -262,7 +334,14 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                     && meta.TryResolveSlot(context, "__new__", out PythonTypeSlot pts)
                     && pts.TryGetValue(context, null, meta, out object value)
                 ) {
-                    type = PythonCalls.Call(context, value, meta, name, bases, dict);
+                    object[] args = { meta, name, bases, dict };
+                    type = keywordArguments is null || keywordArguments.Count == 0
+                        ? PythonCalls.Call(context, value, args)
+                        : PythonCalls.CallWithKeywordArgs(
+                            context,
+                            value,
+                            args,
+                            keywordArguments);
                 } else {
                     // we have the right user __new__, call our ctor method which will do the actual
                     // creation.                   
@@ -281,7 +360,102 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 classCell.Value = type;
             }
 
+            if (type is PythonType createdType) {
+                if (dict.TryGetValue("__annotations__", out object? annotations)
+                    && annotations is PythonDictionary annotationDictionary) {
+                    createdType._annotations = annotationDictionary;
+                    createdType._annotationsInitialized = true;
+                }
+                NotifySetNames(context, createdType, dict);
+                CallInitSubclass(
+                    context,
+                    createdType,
+                    bases,
+                    keywordArguments ?? new Dictionary<object, object>());
+            }
+
             return type;
+        }
+
+        private static PythonTuple ConvertBases(
+            CodeContext context,
+            object bases) {
+            if (!PythonOps.TryGetEnumerator(
+                    context,
+                    bases,
+                    out IEnumerator? enumerator)
+                || enumerator is null) {
+                throw PythonOps.TypeError(
+                    "type.__new__() argument 4 must be tuple, not {0}",
+                    PythonOps.GetPythonTypeName(bases));
+            }
+
+            List<object> resolved = new();
+            try {
+                while (enumerator.MoveNext()) {
+                    resolved.Add(enumerator.Current);
+                }
+            } finally {
+                (enumerator as IDisposable)?.Dispose();
+            }
+            return PythonTuple.MakeTuple(resolved.ToArray());
+        }
+
+        private static void RejectMroEntries(
+            CodeContext context,
+            PythonTuple bases) {
+            foreach (object baseObject in bases) {
+                if (PythonOps.TryGetBoundAttr(
+                        context,
+                        baseObject,
+                        "__mro_entries__",
+                        out _)) {
+                    throw PythonOps.TypeError(
+                        "type() doesn't support MRO entry resolution; use types.new_class()");
+                }
+            }
+        }
+
+        internal static PythonTuple ResolveMroEntries(
+            CodeContext context,
+            PythonTuple bases) {
+            List<object> resolved = new(bases.Count);
+            foreach (object baseObject in bases) {
+                if (baseObject is not PythonType
+                    && PythonOps.TryGetBoundAttr(
+                        context,
+                        baseObject,
+                        "__mro_entries__",
+                    out object? callback)
+                    && callback is not null
+                    && PythonOps.IsCallable(context, callback)) {
+                    object? replacement = PythonCalls.Call(context, callback, bases);
+                    if (replacement is PythonTuple tuple) {
+                        foreach (object item in tuple) {
+                            resolved.Add(item);
+                        }
+                    } else if (replacement is IEnumerable enumerable
+                        && replacement is not string) {
+                        foreach (object item in enumerable) {
+                            resolved.Add(item);
+                        }
+                    } else {
+                        throw PythonOps.TypeError(
+                            "__mro_entries__ must return a tuple");
+                    }
+                } else if (baseObject is not PythonType
+                    && PythonOps.TryGetBoundAttr(
+                        context,
+                        baseObject,
+                        "__origin__",
+                        out object? origin)
+                    && origin is not null) {
+                    resolved.Add(origin);
+                } else {
+                    resolved.Add(baseObject);
+                }
+            }
+            return PythonTuple.MakeTuple(resolved.ToArray());
         }
 
 #nullable restore
@@ -292,10 +466,24 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
         internal static PythonType FindMetaClass(PythonType cls, PythonTuple bases) {
             PythonType meta = cls;
-            foreach (object dt in bases) {
+            foreach (object baseObject in bases) {
+                if (baseObject is UnionType union) {
+                    throw PythonOps.TypeError(
+                        "Cannot subclass {0}",
+                        PythonOps.Repr(DefaultContext.Default, union));
+                }
+                object dt = baseObject is GenericAlias alias
+                    ? alias.__origin__
+                    : baseObject;
                 PythonType metaCls = DynamicHelpers.GetPythonType(dt);
+                if (metaCls.Name == "_ClassGetItemMeta") {
+                    metaCls = TypeCache.PythonType;
+                }
 
-                if (meta.IsSubclassOf(metaCls)) continue;
+                if (meta.IsSubclassOf(metaCls)
+                    || DynamicHelpers.GetPythonType(meta).IsSubclassOf(metaCls)) {
+                    continue;
+                }
 
                 if (metaCls.IsSubclassOf(meta)) {
                     meta = metaCls;
@@ -304,6 +492,83 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 throw PythonOps.TypeError("metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases");
             }
             return meta;
+        }
+
+        private static void NotifySetNames(
+            CodeContext context,
+            PythonType type,
+            PythonDictionary namespaceValues) {
+            foreach (KeyValuePair<object, object> item in namespaceValues) {
+                if (item.Key is not string name || item.Value is null) {
+                    continue;
+                }
+                if (PythonOps.TryGetBoundAttr(
+                        context,
+                        item.Value,
+                        "__set_name__",
+                        out object callback)) {
+                    PythonCalls.Call(context, callback, type, name);
+                }
+            }
+        }
+
+        private static void CallInitSubclass(
+            CodeContext context,
+            PythonType type,
+            PythonTuple bases,
+            IDictionary<object, object> keywordArguments) {
+            if (bases.Count == 0) {
+                return;
+            }
+
+            TypeCache.Object.TryResolveSlot(
+                context,
+                "__init_subclass__",
+                out PythonTypeSlot objectSlot);
+            PythonTypeSlot slot = null;
+            PythonType declaringType = null;
+            foreach (PythonType baseType in type.ResolutionOrder) {
+                if (ReferenceEquals(baseType, type)) {
+                    continue;
+                }
+                if (!baseType.TryResolveSlot(
+                        context,
+                        "__init_subclass__",
+                        out PythonTypeSlot candidate)) {
+                    continue;
+                }
+                if (ReferenceEquals(candidate, objectSlot)) {
+                    continue;
+                }
+                slot = candidate;
+                declaringType = baseType;
+                break;
+            }
+            if (slot is null || declaringType is null) {
+                return;
+            }
+
+            object callback =
+                slot.TryGetValue(context, null, type, out object bound)
+                    ? bound
+                    : null;
+            if (callback is null) {
+                return;
+            }
+
+            if (keywordArguments is null || keywordArguments.Count == 0) {
+                if (callback is Method) {
+                    PythonCalls.Call(context, callback);
+                } else {
+                    PythonCalls.Call(context, callback, type);
+                }
+            } else {
+                PythonCalls.CallWithKeywordArgs(
+                    context,
+                    callback,
+                    new object[] { type },
+                    keywordArguments);
+            }
         }
 
         public static object __new__(CodeContext/*!*/ context, object cls, object o) {

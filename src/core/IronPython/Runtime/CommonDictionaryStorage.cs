@@ -41,6 +41,7 @@ namespace IronPython.Runtime {
         protected Bucket[] _buckets;
         private int _count;
         private int _version;
+        private long _nextOrder;
         private NullValue _nullValue;  // value stored in null bucket
 
         private Func<object, int> _hashFunc;
@@ -119,9 +120,17 @@ namespace IronPython.Runtime {
         /// Creates a new dictionary storage with the given set of buckets
         /// and size.  Used when cloning the dictionary storage.
         /// </summary>
-        private CommonDictionaryStorage(Bucket[] buckets, int count, Type keyType, Func<object, int> hashFunc, Func<object, object, bool> eqFunc, NullValue nullValue) {
+        private CommonDictionaryStorage(
+            Bucket[] buckets,
+            int count,
+            long nextOrder,
+            Type keyType,
+            Func<object, int> hashFunc,
+            Func<object, object, bool> eqFunc,
+            NullValue nullValue) {
             _buckets = buckets;
             _count = count;
+            _nextOrder = nextOrder;
             _keyType = keyType;
             _hashFunc = hashFunc;
             _eqFunc = eqFunc;
@@ -152,10 +161,11 @@ namespace IronPython.Runtime {
         }
 
         private void AddNull(object value) {
+            long order = Interlocked.Increment(ref _nextOrder);
             if (_nullValue != null) {
                 _nullValue.Value = value;
             } else {
-                _nullValue = new NullValue(value);
+                _nullValue = new NullValue(value, order);
             }
         }
 
@@ -180,7 +190,8 @@ namespace IronPython.Runtime {
         }
 
         private void AddOne(object key, object value) {
-            if (Add(_buckets, key, value)) {
+            long order = Interlocked.Increment(ref _nextOrder);
+            if (Add(_buckets, key, value, order)) {
                 _count++;
 
                 if (_count >= (_buckets.Length * Load)) {
@@ -256,7 +267,12 @@ namespace IronPython.Runtime {
             for (int i = 0; i < oldBuckets.Length; i++) {
                 Bucket curBucket = oldBuckets[i];
                 if (curBucket.Key != null && curBucket.Key != _removed) {
-                    AddWorker(newBuckets, curBucket.Key, curBucket.Value, curBucket.HashCode);
+                    AddWorker(
+                        newBuckets,
+                        curBucket.Key,
+                        curBucket.Value,
+                        curBucket.HashCode,
+                        curBucket.Order);
                 }
             }
 
@@ -283,17 +299,26 @@ namespace IronPython.Runtime {
         /// Add helper that works over a single set of buckets.  Used for
         /// both the normal add case as well as the resize case.
         /// </summary>
-        private bool Add(Bucket[] buckets, object key, object value) {
+        private bool Add(
+            Bucket[] buckets,
+            object key,
+            object value,
+            long order) {
             int hc = Hash(key);
 
-            return AddWorker(buckets, key, value, hc);
+            return AddWorker(buckets, key, value, hc, order);
         }
 
         /// <summary>
         /// Add helper which adds the given key/value (where the key is not null) with
         /// a pre-computed hash code.
         /// </summary>
-        protected bool AddWorker(Bucket[] buckets, object/*!*/ key, object value, int hc) {
+        protected bool AddWorker(
+            Bucket[] buckets,
+            object/*!*/ key,
+            object value,
+            int hc,
+            long order) {
             Debug.Assert(key != null);
 
             Debug.Assert(_count < buckets.Length);
@@ -338,6 +363,7 @@ namespace IronPython.Runtime {
             buckets[firstUsableIndex].HashCode = hc;
             buckets[firstUsableIndex].Value = value;
             buckets[firstUsableIndex].Key = key;
+            buckets[firstUsableIndex].Order = order;
 
             return true;
         }
@@ -451,6 +477,7 @@ namespace IronPython.Runtime {
                     _buckets[index].Key = _removed;
                     Thread.MemoryBarrier();
                     _buckets[index].Value = null;
+                    _buckets[index].Order = 0;
                     _count--;
 
                     return true;
@@ -580,60 +607,54 @@ namespace IronPython.Runtime {
 
         public override List<KeyValuePair<object, object>> GetItems() {
             lock (this) {
-                List<KeyValuePair<object, object>> res = new List<KeyValuePair<object, object>>(_count + (_nullValue != null ? 1 : 0));
+                int capacity = _count + (_nullValue != null ? 1 : 0);
+                List<(long Order, object Key, object Value)> orderedItems =
+                    new(capacity);
                 if (_count > 0) {
                     for (int i = 0; i < _buckets.Length; i++) {
                         Bucket curBucket = _buckets[i];
                         if (curBucket.Key != null && curBucket.Key != _removed) {
-                            res.Add(new KeyValuePair<object, object>(curBucket.Key, curBucket.Value));
+                            orderedItems.Add(
+                                (
+                                    curBucket.Order,
+                                    curBucket.Key,
+                                    curBucket.Value));
                         }
                     }
                 }
 
                 if (_nullValue != null) {
-                    res.Add(new KeyValuePair<object, object>(null, _nullValue.Value));
+                    orderedItems.Add(
+                        (
+                            _nullValue.Order,
+                            null,
+                            _nullValue.Value));
+                }
+
+                orderedItems.Sort(
+                    static (left, right) =>
+                        left.Order.CompareTo(right.Order));
+
+                List<KeyValuePair<object, object>> res = new(capacity);
+                foreach ((long _, object key, object value) in orderedItems) {
+                    res.Add(new KeyValuePair<object, object>(key, value));
                 }
                 return res;
             }
         }
 
         public override IEnumerator<KeyValuePair<object, object>> GetEnumerator() {
-            lock (this) {
-                if (_count > 0) {
-                    for (int i = 0; i < _buckets.Length; i++) {
-                        Bucket curBucket = _buckets[i];
-                        if (curBucket.Key != null && curBucket.Key != _removed) {
-                            yield return new KeyValuePair<object, object>(curBucket.Key, curBucket.Value);
-                        }
-                    }
-                }
-
-                if (_nullValue != null) {
-                    yield return new KeyValuePair<object, object>(null, _nullValue.Value);
-                }
+            foreach (KeyValuePair<object, object> item in GetItems()) {
+                yield return item;
             }
         }
 
         public override IEnumerable<object>/*!*/ GetKeys() {
-            Bucket[] buckets = _buckets;
-            lock (this) {
-                object[] res = new object[Count];
-                int index = 0;
-                if (buckets != null) {
-                    for (int i = 0; i < buckets.Length; i++) {
-                        Bucket curBucket = buckets[i];
-                        if (curBucket.Key != null && curBucket.Key != _removed) {
-                            res[index++] = curBucket.Key;
-                        }
-                    }
-                }
-
-                if (_nullValue != null) {
-                    res[index++] = null;
-                }
-
-                return res;
+            List<object> keys = new(Count);
+            foreach (KeyValuePair<object, object> item in GetItems()) {
+                keys.Add(item.Key);
             }
+            return keys;
         }
 
         public override bool HasNonStringAttributes() {
@@ -663,7 +684,16 @@ namespace IronPython.Runtime {
             lock (this) {
                 if (_buckets == null) {
                     if (_nullValue != null) {
-                        return new CommonDictionaryStorage(null, 1, _keyType, _hashFunc, _eqFunc, new NullValue(_nullValue.Value));
+                        return new CommonDictionaryStorage(
+                            null,
+                            1,
+                            _nextOrder,
+                            _keyType,
+                            _hashFunc,
+                            _eqFunc,
+                            new NullValue(
+                                _nullValue.Value,
+                                _nullValue.Order));
                     }
 
                     return new CommonDictionaryStorage();
@@ -678,9 +708,18 @@ namespace IronPython.Runtime {
 
                 NullValue nv = null;
                 if (_nullValue != null) {
-                    nv = new NullValue(_nullValue.Value);
+                    nv = new NullValue(
+                        _nullValue.Value,
+                        _nullValue.Order);
                 }
-                return new CommonDictionaryStorage(resBuckets, _count, _keyType, _hashFunc, _eqFunc, nv);
+                return new CommonDictionaryStorage(
+                    resBuckets,
+                    _count,
+                    _nextOrder,
+                    _keyType,
+                    _hashFunc,
+                    _eqFunc,
+                    nv);
             }
         }
 
@@ -728,22 +767,28 @@ namespace IronPython.Runtime {
                 into.SetHeterogeneousSites();
             }
 
-            for (int i = 0; i < _buckets.Length; i++) {
-                Bucket curBucket = _buckets[i];
-
-                if (curBucket.Key != null &&
-                    curBucket.Key != _removed &&
-                    into.AddWorker(into._buckets, curBucket.Key, curBucket.Value, curBucket.HashCode)) {
-                    into._count++;
+            foreach (KeyValuePair<object, object> item in GetItems()) {
+                if (item.Key is not null) {
+                    int hashCode = into.Hash(item.Key);
+                    if (into.AddWorker(
+                        into._buckets,
+                        item.Key,
+                        item.Value,
+                        hashCode,
+                        ++into._nextOrder)) {
+                        into._count++;
+                    }
                 }
             }
         }
 
         private void UncommonCopyTo(ref DictionaryStorage into) {
-            for (int i = 0; i < _buckets.Length; i++) {
-                Bucket curBucket = _buckets[i];
-                if (curBucket.Key != null && curBucket.Key != _removed) {
-                    into.AddNoLock(ref into, curBucket.Key, curBucket.Value);
+            foreach (KeyValuePair<object, object> item in GetItems()) {
+                if (item.Key is not null) {
+                    into.AddNoLock(
+                        ref into,
+                        item.Key,
+                        item.Value);
                 }
             }
         }
@@ -767,11 +812,17 @@ namespace IronPython.Runtime {
             public object Key;          // the key to be hashed
             public object Value;        // the value associated with the key
             public int HashCode;        // the hash code of the contained key.
+            public long Order;          // insertion order of the key.
 
-            public Bucket(int hashCode, object key, object value) {
+            public Bucket(
+                int hashCode,
+                object key,
+                object value,
+                long order) {
                 HashCode = hashCode;
                 Key = key;
                 Value = value;
+                Order = order;
             }
         }
 
@@ -827,9 +878,11 @@ namespace IronPython.Runtime {
         [Serializable]
         private class NullValue {
             public object Value;
+            public long Order;
 
-            public NullValue(object value) {
+            public NullValue(object value, long order) {
                 Value = value;
+                Order = order;
             }
         }
 #if FEATURE_SERIALIZATION
@@ -846,7 +899,7 @@ namespace IronPython.Runtime {
             }
 
             public DeserializationNullValue(SerializationInfo info)
-                : base(info) {
+                : base(info, 0) {
             }
         }
 
@@ -890,7 +943,7 @@ namespace IronPython.Runtime {
                 // for compatibility with dictionary serialized in 2.6.
             }
             if (nullVal != null) {
-                _nullValue = new NullValue(nullVal);
+                _nullValue = nullVal;
             }
         }
 

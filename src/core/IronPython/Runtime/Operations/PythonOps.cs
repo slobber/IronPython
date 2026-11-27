@@ -2453,6 +2453,17 @@ namespace IronPython.Runtime.Operations {
         }
 
         private static bool TryGetEnumeratorObject(CodeContext/*!*/ context, object? o, [NotNullWhen(true)] out object? enumerator) {
+            if (o is PythonType classObject) {
+                if (TryGetMetaClassIterator(
+                    context,
+                    classObject,
+                    out enumerator)) {
+                    return true;
+                }
+                enumerator = default;
+                return false;
+            }
+
             // IronPython defines __getitem__ on PythonType (to support generics and .NET enums)
             // which would make it "iterable" even though it is not.
             if (o is PythonType pt && !pt.IsIterable(context)) {
@@ -2489,6 +2500,17 @@ namespace IronPython.Runtime.Operations {
         internal static bool TryGetEnumerator(CodeContext/*!*/ context, [NotNullWhen(true)] object? enumerable, [NotNullWhen(true)] out IEnumerator? enumerator) {
             enumerator = null;
 
+            if (enumerable is PythonType classObject) {
+                if (!TryGetMetaClassIterator(
+                    context,
+                    classObject,
+                    out object? iterator)) {
+                    return false;
+                }
+                enumerator = Converter.ConvertToIEnumerator(iterator);
+                return true;
+            }
+
             // IronPython defines __getitem__ on PythonType (to support generics and .NET enums)
             // which would make it "iterable" even though it is not.
             if (enumerable is PythonType ptEnumerable && !ptEnumerable.IsIterable(context)) {
@@ -2501,6 +2523,35 @@ namespace IronPython.Runtime.Operations {
             }
 
             return false;
+        }
+
+        private static bool TryGetMetaClassIterator(
+            CodeContext context,
+            PythonType pythonType,
+            [NotNullWhen(true)] out object? iterator) {
+            PythonType metaType =
+                TryGetBoundAttr(context, pythonType, "__class__", out object? metaObject)
+                    && metaObject is PythonType explicitMetaType
+                    ? explicitMetaType
+                    : DynamicHelpers.GetPythonType(pythonType);
+            if (!metaType.TryLookupSlot(
+                    context,
+                    "__iter__",
+                    out PythonTypeSlot slot)
+                || !slot.TryGetValue(
+                    context,
+                    pythonType,
+                    pythonType,
+                    out object? iterFunc)
+                || iterFunc is null) {
+                iterator = null;
+                return false;
+            }
+
+            iterator = iterFunc is Method
+                ? PythonCalls.Call(context, iterFunc)
+                : PythonCalls.Call(context, iterFunc, pythonType);
+            return iterator is not null;
         }
 
         public static void ForLoopDispose(KeyValuePair<IEnumerator, IDisposable> iteratorInfo) => iteratorInfo.Value?.Dispose();
@@ -2516,6 +2567,16 @@ namespace IronPython.Runtime.Operations {
         public static KeyValuePair<IEnumerator, IDisposable?> GetEnumeratorFromEnumerable(IEnumerable enumerable) {
             IEnumerator enumerator = enumerable.GetEnumerator();
             return new KeyValuePair<IEnumerator, IDisposable?>(enumerator, enumerator as IDisposable);
+        }
+
+        public static KeyValuePair<IEnumerator, IDisposable?> GetEnumeratorFromObject(
+            CodeContext context,
+            object value) {
+            object iterator = GetEnumeratorObject(context, value);
+            IEnumerator enumerator = Converter.ConvertToIEnumerator(iterator);
+            return new KeyValuePair<IEnumerator, IDisposable?>(
+                enumerator,
+                enumerator as IDisposable);
         }
 
         public static IEnumerable StringEnumerable(string str) {
@@ -3630,6 +3691,43 @@ namespace IronPython.Runtime.Operations {
             }
             parts.Add(strings[strings.Length - 1]);
             return new TemplateObject(parts.ToArray());
+        }
+
+        public static object MakeTypeParameter(
+            CodeContext context,
+            string kind,
+            string name,
+            object? bound,
+            object? defaultValue) {
+            object typeParameters = Importer.ImportModule(
+                context,
+                null,
+                "_typing",
+                false,
+                0);
+            object constructor = PythonOps.GetBoundAttr(
+                context,
+                typeParameters,
+                kind);
+            List<object?> arguments = new() { name };
+            List<string> keywordNames = new();
+            if (bound is not null) {
+                keywordNames.Add("bound");
+                arguments.Add(bound);
+            }
+            if (defaultValue is not null) {
+                keywordNames.Add("default");
+                arguments.Add(defaultValue);
+            }
+            if (kind is "TypeVar" or "ParamSpec") {
+                keywordNames.Add("infer_variance");
+                arguments.Add(true);
+            }
+            return PythonCalls.CallWithKeywordArgs(
+                context,
+                constructor,
+                arguments.ToArray(),
+                keywordNames.ToArray())!;
         }
 
         public static FunctionCode MakeFunctionCode(CodeContext/*!*/ context, string name, string documentation, string[] parameterNames, int argCount, FunctionAttributes flags, int startIndex, int endIndex, string path, Delegate code, string[] freeVars, string[] names, string[] cellVars, string[] varNames, int localCount) {

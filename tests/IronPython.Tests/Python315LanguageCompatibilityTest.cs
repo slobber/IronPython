@@ -165,5 +165,59 @@ namespace IronPython.Tests {
 
             Assert.That(scope.GetVariable<bool>("template_ok"), Is.True);
         }
+
+        [Test]
+        public void SupportsMetaclassIterationAndSetName() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "class Meta(type):\n" +
+                "    def __iter__(cls):\n" +
+                "        return iter((1, 2))\n" +
+                "class Values(metaclass=Meta):\n" +
+                "    pass\n" +
+                "class Descriptor:\n" +
+                "    def __set_name__(self, owner, name):\n" +
+                "        self.owner = owner\n" +
+                "        self.name = name\n" +
+                "class Owner:\n" +
+                "    value = Descriptor()\n" +
+                "import enum\n" +
+                "metaclass_ok = (\n" +
+                "    list(Values) == [1, 2]\n" +
+                "    and [member.name for member in enum.FlagBoundary]\n" +
+                "        == ['STRICT', 'CONFORM', 'EJECT', 'KEEP']\n" +
+                "    and Owner.value.owner is Owner\n" +
+                "    and Owner.value.name == 'value'\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("metaclass_ok"), Is.True);
+        }
+
+        [Test]
+        public void PreservesDictionaryInsertionOrder() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "values = {}\n" +
+                "for index in range(32):\n" +
+                "    values[str(index)] = index\n" +
+                "values['2'] = 20\n" +
+                "del values['4']\n" +
+                "values['4'] = 40\n" +
+                "keys = list(values)\n" +
+                "dictionary_order_ok = (\n" +
+                "    keys[:4] == ['0', '1', '2', '3']\n" +
+                "    and keys[-1] == '4'\n" +
+                "    and values['2'] == 20\n" +
+                "    and values['4'] == 40\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("dictionary_order_ok"),
+                Is.True);
+        }
     }
 }

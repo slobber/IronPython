@@ -20,6 +20,12 @@ namespace IronPython.Runtime.Operations {
     /// Contains Python extension methods that are added to object
     /// </summary>
     public static class ObjectOps {
+        /// <summary>
+        /// Cooperative super().__init_subclass__() calls terminate at a real slot.
+        /// </summary>
+        [ClassMethod, StaticExtensionMethod]
+        public static void __init_subclass__(CodeContext context, PythonType cls) { }
+
         /// <summary> Types for which the pickle module has built-in support (from PEP 307 case 2)  </summary>
         [MultiRuntimeAware]
         private static HashSet<PythonType>? _nativelyPickleableTypes;
