@@ -16,13 +16,17 @@ namespace IronPython.Modules {
         public const string __doc__ = "SHA-384 and SHA-512 hash algorithms";
 
         [Documentation("Return a new SHA-384 hash object.")]
-        public static SHA384Type sha384([NotNone] IBufferProtocol data) => new SHA384Type(data);
+        public static SHA384Type sha384(
+            [NotNone] IBufferProtocol data,
+            bool usedforsecurity = true) => new SHA384Type(data);
 
         [Documentation("Return a new SHA-384 hash object.")]
-        public static SHA384Type sha384([NotNone] string data) => throw HashHelpers.StringNotEncodedError();
+        public static SHA384Type sha384(
+            [NotNone] string data,
+            bool usedforsecurity = true) => throw HashHelpers.StringNotEncodedError();
 
         [Documentation("Return a new SHA-384 hash object.")]
-        public static SHA384Type sha384() => new SHA384Type();
+        public static SHA384Type sha384(bool usedforsecurity = true) => new SHA384Type();
 
         [PythonType("sha384")]
         public sealed class SHA384Type : HashBase {
@@ -33,13 +37,17 @@ namespace IronPython.Modules {
         }
 
         [Documentation("Return a new SHA-512 hash object.")]
-        public static SHA512Type sha512([NotNone] IBufferProtocol data) => new SHA512Type(data);
+        public static SHA512Type sha512(
+            [NotNone] IBufferProtocol data,
+            bool usedforsecurity = true) => new SHA512Type(data);
 
         [Documentation("Return a new SHA-512 hash object.")]
-        public static SHA512Type sha512([NotNone] string data) => throw HashHelpers.StringNotEncodedError();
+        public static SHA512Type sha512(
+            [NotNone] string data,
+            bool usedforsecurity = true) => throw HashHelpers.StringNotEncodedError();
 
         [Documentation("Return a new SHA-512 hash object.")]
-        public static SHA512Type sha512() => new SHA512Type();
+        public static SHA512Type sha512(bool usedforsecurity = true) => new SHA512Type();
 
         [PythonType("sha512")]
         public sealed class SHA512Type : HashBase {

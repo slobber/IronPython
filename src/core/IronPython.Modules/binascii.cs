@@ -5,9 +5,11 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 using IronPython.Runtime;
@@ -15,7 +17,9 @@ using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
+using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
+using Microsoft.Scripting.Utils;
 
 [assembly: PythonModule("binascii", typeof(IronPython.Modules.PythonBinaryAscii))]
 namespace IronPython.Modules {
@@ -107,20 +111,41 @@ namespace IronPython.Modules {
 
         #region base64
 
-        public static Bytes a2b_base64(CodeContext/*!*/ context, [NotNone] IBufferProtocol data) {
+        public static Bytes a2b_base64(
+            CodeContext/*!*/ context,
+            [NotNone] IBufferProtocol data,
+            bool strict_mode = false,
+            bool padded = true,
+            bool canonical = false,
+            object? ignorechars = null) {
             using var buffer = data.GetBufferNoThrow();
             if (buffer is null) {
                 throw PythonOps.TypeError($"argument should be bytes, buffer or ASCII string, not '{PythonOps.GetPythonTypeName(data)}'");
             }
-            return a2b_base64_impl(context, buffer.AsReadOnlySpan());
+            var ignored = new HashSet<byte> {
+                (byte)' ', (byte)'\t', (byte)'\n',
+                (byte)'\v', (byte)'\f', (byte)'\r'
+            };
+            if (ignorechars is not null) {
+                using var ignoreBuffer = Converter.Convert<IBufferProtocol>(ignorechars).GetBuffer();
+                foreach (byte value in ignoreBuffer.AsReadOnlySpan()) {
+                    ignored.Add(value);
+                }
+            }
 
-            static Bytes a2b_base64_impl(CodeContext/*!*/ context, ReadOnlySpan<byte> data) {
+            return a2b_base64_impl(context, buffer.AsReadOnlySpan(), strict_mode, ignored);
+
+            static Bytes a2b_base64_impl(
+                CodeContext/*!*/ context,
+                ReadOnlySpan<byte> data,
+                bool strictMode,
+                HashSet<byte> ignored) {
                 data = RemovePrefix(context, data, Base64DecFunc);
                 if (data.Length == 0) return Bytes.Empty;
                 using MemoryStream res = DecodeWorker(context, data, false, Base64DecFunc);
                 return Bytes.Make(res.ToArray());
 
-                static int Base64DecFunc(byte val) {
+                int Base64DecFunc(byte val) {
                     if (val >= 'A' && val <= 'Z') return val - 'A';
                     if (val >= 'a' && val <= 'z') return val - 'a' + 26;
                     if (val >= '0' && val <= '9') return val - '0' + 52;
@@ -132,26 +157,81 @@ namespace IronPython.Modules {
                         case (byte)'=':
                             return PadByte;
                         default:
-                            return IgnoreByte;
+                            return ignored.Contains(val) ? IgnoreByte
+                                : strictMode ? InvalidByte : IgnoreByte;
                     }
                 }
             }
         }
 
-        public static Bytes a2b_base64(CodeContext/*!*/ context, [NotNone] string data)
-            => a2b_base64(context, data.ToBytes());
+        public static Bytes a2b_base64(
+            CodeContext/*!*/ context,
+            [NotNone] string data,
+            bool strict_mode = false,
+            bool padded = true,
+            bool canonical = false,
+            object? ignorechars = null)
+            => a2b_base64(
+                context,
+                data.ToBytes(),
+                strict_mode,
+                padded,
+                canonical,
+                ignorechars);
 
-        public static Bytes b2a_base64([NotNone] IBufferProtocol data, bool newline = true) {
-            // TODO: newline should be a keyword only argument
+        public static Bytes b2a_base64(
+            [NotNone] IBufferProtocol data,
+            bool newline = true,
+            int wrapcol = 0,
+            bool padded = true) {
             using var buffer = data.GetBuffer();
-            return b2a_base64_impl(buffer.AsReadOnlySpan(), newline);
+            return b2a_base64_impl(
+                buffer.AsReadOnlySpan(),
+                newline,
+                wrapcol,
+                padded);
 
-            static Bytes b2a_base64_impl(ReadOnlySpan<byte> data, bool newline) {
+            static Bytes b2a_base64_impl(
+                ReadOnlySpan<byte> data,
+                bool newline,
+                int wrapcol,
+                bool padded) {
                 if (data.Length == 0) return Bytes.Empty;
-                using var res = new MemoryStream();
-                res.EncodeData(data, (byte)'=', EncodeValue);
-                if (newline)
+                var encoded = new List<byte>((data.Length + 2) / 3 * 4);
+                for (int i = 0; i < data.Length; i += 3) {
+                    int remaining = data.Length - i;
+                    int bits = (data[i] & 0xff) << 16;
+                    if (remaining > 1) bits |= (data[i + 1] & 0xff) << 8;
+                    if (remaining > 2) bits |= data[i + 2] & 0xff;
+
+                    encoded.Add(EncodeValue((bits >> 18) & 0x3f));
+                    encoded.Add(EncodeValue((bits >> 12) & 0x3f));
+                    encoded.Add(remaining > 1
+                        ? EncodeValue((bits >> 6) & 0x3f)
+                        : padded ? (byte)'=' : (byte)0);
+                    encoded.Add(remaining > 2
+                        ? EncodeValue(bits & 0x3f)
+                        : padded ? (byte)'=' : (byte)0);
+                }
+
+                using var res = new MemoryStream(encoded.Count + 16);
+                int column = 0;
+                for (int index = 0; index < encoded.Count; index++) {
+                    byte value = encoded[index];
+                    if (value == 0) continue;
+                    res.WriteByte(value);
+                    column++;
+                    if (wrapcol > 0
+                        && column >= wrapcol
+                        && index < encoded.Count - 1) {
+                        res.WriteByte((byte)'\n');
+                        column = 0;
+                    }
+                }
+                if (newline
+                    && (res.Length == 0 || res.GetBuffer()[res.Length - 1] != '\n')) {
                     res.WriteByte((byte)'\n');
+                }
                 return Bytes.Make(res.ToArray());
 
                 static byte EncodeValue(int val) {

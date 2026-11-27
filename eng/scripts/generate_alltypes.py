@@ -511,6 +511,11 @@ def gen_api(cw, ty):
         cw.write('return MathUtils.%s(%svalue);' % (counter, cast))
         cw.exit_block()
 
+        cw.writeline()
+        cw.enter_block('public static int bit_count(%s value)' % ty.name)
+        cw.write('return Int32Ops.BitCount(BigInteger.Abs(value));')
+        cw.exit_block()
+
         if ty.name not in ['Int64', 'UInt64']:
             cw.writeline()
             cw.enter_block('public static Bytes to_bytes(%s value, int length, [NotNone] string byteorder, bool signed = false)' % ty.name)

@@ -21,6 +21,15 @@ namespace IronPython.Runtime.Operations {
 
     public static partial class Int32Ops {
 
+        internal static int BitCount(BigInteger value) {
+            byte[] bytes = value.ToByteArray();
+            int count = 0;
+            for (int i = 0; i < bytes.Length; i++) {
+                count += System.Numerics.BitOperations.PopCount((uint)bytes[i]);
+            }
+            return count;
+        }
+
         #region Unary Operations
 
         public static object __getnewargs__(CodeContext context, int self) {

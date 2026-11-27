@@ -16,13 +16,17 @@ namespace IronPython.Modules {
         public const string __doc__ = "SHA-224 and SHA-256 hash algorithms";
 
         [Documentation("Return a new SHA-256 hash object.")]
-        public static SHA256Type sha256([NotNone] IBufferProtocol data) => new SHA256Type(data);
+        public static SHA256Type sha256(
+            [NotNone] IBufferProtocol data,
+            bool usedforsecurity = true) => new SHA256Type(data);
 
         [Documentation("Return a new SHA-256 hash object.")]
-        public static SHA256Type sha256([NotNone] string data) => throw HashHelpers.StringNotEncodedError();
+        public static SHA256Type sha256(
+            [NotNone] string data,
+            bool usedforsecurity = true) => throw HashHelpers.StringNotEncodedError();
 
         [Documentation("Return a new SHA-256 hash object.")]
-        public static SHA256Type sha256() => new SHA256Type();
+        public static SHA256Type sha256(bool usedforsecurity = true) => new SHA256Type();
 
         [PythonType("sha256")]
         public sealed class SHA256Type : HashBase {
@@ -33,13 +37,17 @@ namespace IronPython.Modules {
         }
 
         [Documentation("Return a new SHA-224 hash object.")]
-        public static SHA224Type sha224([NotNone] IBufferProtocol data) => new SHA224Type(data);
+        public static SHA224Type sha224(
+            [NotNone] IBufferProtocol data,
+            bool usedforsecurity = true) => new SHA224Type(data);
 
         [Documentation("Return a new SHA-224 hash object.")]
-        public static SHA224Type sha224([NotNone] string data) => throw HashHelpers.StringNotEncodedError();
+        public static SHA224Type sha224(
+            [NotNone] string data,
+            bool usedforsecurity = true) => throw HashHelpers.StringNotEncodedError();
 
         [Documentation("Return a new SHA-224 hash object.")]
-        public static SHA224Type sha224() => new SHA224Type();
+        public static SHA224Type sha224(bool usedforsecurity = true) => new SHA224Type();
 
         [PythonType("sha224")]
         public sealed class SHA224Type : HashBase {

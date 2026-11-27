@@ -736,6 +736,10 @@ namespace IronPython.Runtime.Operations {
 #endif
         }
 
+        public static int bit_count(BigInteger self) {
+            return Int32Ops.BitCount(BigInteger.Abs(self));
+        }
+
         [PythonHidden]
         public static BigInteger ToBigInteger(BigInteger self) {
             return self;

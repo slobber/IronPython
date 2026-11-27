@@ -16,13 +16,17 @@ namespace IronPython.Modules {
         public const string __doc__ = "MD5 hash algorithm";
 
         [Documentation("Return a new MD5 hash object.")]
-        public static MD5Type md5([NotNone] IBufferProtocol data) => new MD5Type(data);
+        public static MD5Type md5(
+            [NotNone] IBufferProtocol data,
+            bool usedforsecurity = true) => new MD5Type(data);
 
         [Documentation("Return a new MD5 hash object.")]
-        public static MD5Type md5([NotNone] string data) => throw HashHelpers.StringNotEncodedError();
+        public static MD5Type md5(
+            [NotNone] string data,
+            bool usedforsecurity = true) => throw HashHelpers.StringNotEncodedError();
 
         [Documentation("Return a new MD5 hash object.")]
-        public static MD5Type md5() => new MD5Type();
+        public static MD5Type md5(bool usedforsecurity = true) => new MD5Type();
 
         [PythonType("md5")]
         public sealed class MD5Type : HashBase {

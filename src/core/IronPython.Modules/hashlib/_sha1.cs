@@ -16,13 +16,17 @@ namespace IronPython.Modules {
         public const string __doc__ = "SHA-1 hash algorithm";
 
         [Documentation("Return a new SHA-1 hash object.")]
-        public static SHA1Type sha1([NotNone] IBufferProtocol data) => new SHA1Type(data);
+        public static SHA1Type sha1(
+            [NotNone] IBufferProtocol data,
+            bool usedforsecurity = true) => new SHA1Type(data);
 
         [Documentation("Return a new SHA-1 hash object.")]
-        public static SHA1Type sha1([NotNone] string data) => throw HashHelpers.StringNotEncodedError();
+        public static SHA1Type sha1(
+            [NotNone] string data,
+            bool usedforsecurity = true) => throw HashHelpers.StringNotEncodedError();
 
         [Documentation("Return a new SHA-1 hash object.")]
-        public static SHA1Type sha1() => new SHA1Type();
+        public static SHA1Type sha1(bool usedforsecurity = true) => new SHA1Type();
 
         [PythonType("sha1")]
         public sealed class SHA1Type : HashBase {

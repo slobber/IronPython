@@ -311,6 +311,10 @@ namespace IronPython.Runtime.Operations {
             return MathUtils.BitLength((int)value);
         }
 
+        public static int bit_count(SByte value) {
+            return Int32Ops.BitCount(BigInteger.Abs(value));
+        }
+
         public static Bytes to_bytes(SByte value, int length, [NotNone] string byteorder, bool signed = false) {
             // TODO: signed should be a keyword only argument
             return Int64Ops.to_bytes(value, length, byteorder, signed);
@@ -689,6 +693,10 @@ namespace IronPython.Runtime.Operations {
             return MathUtils.BitLength((int)value);
         }
 
+        public static int bit_count(Byte value) {
+            return Int32Ops.BitCount(BigInteger.Abs(value));
+        }
+
         public static Bytes to_bytes(Byte value, int length, [NotNone] string byteorder, bool signed = false) {
             // TODO: signed should be a keyword only argument
             return UInt64Ops.to_bytes(value, length, byteorder, signed);
@@ -988,6 +996,10 @@ namespace IronPython.Runtime.Operations {
 
         public static int bit_length(Int16 value) {
             return MathUtils.BitLength((int)value);
+        }
+
+        public static int bit_count(Int16 value) {
+            return Int32Ops.BitCount(BigInteger.Abs(value));
         }
 
         public static Bytes to_bytes(Int16 value, int length, [NotNone] string byteorder, bool signed = false) {
@@ -1378,6 +1390,10 @@ namespace IronPython.Runtime.Operations {
             return MathUtils.BitLength((int)value);
         }
 
+        public static int bit_count(UInt16 value) {
+            return Int32Ops.BitCount(BigInteger.Abs(value));
+        }
+
         public static Bytes to_bytes(UInt16 value, int length, [NotNone] string byteorder, bool signed = false) {
             // TODO: signed should be a keyword only argument
             return UInt64Ops.to_bytes(value, length, byteorder, signed);
@@ -1639,6 +1655,10 @@ namespace IronPython.Runtime.Operations {
 
         public static int bit_length(Int32 value) {
             return MathUtils.BitLength(value);
+        }
+
+        public static int bit_count(Int32 value) {
+            return Int32Ops.BitCount(BigInteger.Abs(value));
         }
 
         public static Bytes to_bytes(Int32 value, int length, [NotNone] string byteorder, bool signed = false) {
@@ -2029,6 +2049,10 @@ namespace IronPython.Runtime.Operations {
             return MathUtils.BitLengthUnsigned(value);
         }
 
+        public static int bit_count(UInt32 value) {
+            return Int32Ops.BitCount(BigInteger.Abs(value));
+        }
+
         public static Bytes to_bytes(UInt32 value, int length, [NotNone] string byteorder, bool signed = false) {
             // TODO: signed should be a keyword only argument
             return UInt64Ops.to_bytes(value, length, byteorder, signed);
@@ -2331,6 +2355,10 @@ namespace IronPython.Runtime.Operations {
 
         public static int bit_length(Int64 value) {
             return MathUtils.BitLength(value);
+        }
+
+        public static int bit_count(Int64 value) {
+            return Int32Ops.BitCount(BigInteger.Abs(value));
         }
 
         #endregion
@@ -2721,6 +2749,10 @@ namespace IronPython.Runtime.Operations {
 
         public static int bit_length(UInt64 value) {
             return MathUtils.BitLengthUnsigned(value);
+        }
+
+        public static int bit_count(UInt64 value) {
+            return Int32Ops.BitCount(BigInteger.Abs(value));
         }
 
         #endregion
