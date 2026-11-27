@@ -1090,20 +1090,9 @@ namespace IronPython.Compiler {
 
             while (MaybeEat(TokenKind.At)) {
                 var start = GetStart();
-                Expression decorator = new NameExpression(ReadName());
-                decorator.SetLoc(_globalParent, start, GetEnd());
-                while (MaybeEat(TokenKind.Dot)) {
-                    string name = ReadName();
-                    decorator = new MemberExpression(decorator, name);
-                    decorator.SetLoc(_globalParent, GetStart(), GetEnd());
-                }
-                decorator.SetLoc(_globalParent, start, GetEnd());
-
-                if (MaybeEat(TokenKind.LeftParenthesis)) {
-                    ParserSink?.StartParameters(GetSourceSpan());
-                    IReadOnlyList<Node> args = FinishArgumentList(null);
-                    decorator = FinishCallExpr(decorator, args);
-                }
+                // Pyright: _parseDecorator parses a complete test expression,
+                // including calls, conditionals and comprehension arguments.
+                Expression decorator = ParseNamedExprTest();
                 decorator.SetLoc(_globalParent, start, GetEnd());
                 EatNewLine();
 
@@ -1169,7 +1158,7 @@ namespace IronPython.Compiler {
 
             Expression annotation = null;
             if (MaybeEat(TokenKind.ReturnAnnotation)) {
-                annotation = ParseTest();
+                annotation = ParseAnnotationExpression();
             }
 
             var rStart = GetStart();
@@ -1325,10 +1314,22 @@ namespace IronPython.Compiler {
 
             // expression
             if (allowAnnotations && MaybeEat(TokenKind.Colon)) {
-                parameter.Annotation = ParseTest();
+                parameter.Annotation = ParseAnnotationExpression();
             }
 
             return parameter;
+        }
+
+        private Expression ParseAnnotationExpression() {
+            // Pyright: _parseTypeAnnotation(allowUnpack = true).
+            if (!MaybeEat(TokenKind.Multiply)) {
+                return ParseTest();
+            }
+
+            int start = GetStart();
+            var starred = new StarredExpression(ParseTest());
+            starred.SetLoc(_globalParent, start, GetEnd());
+            return starred;
         }
 
         private void CompleteParameterName(Node node, string name, HashSet<string> names) {
@@ -1540,7 +1541,7 @@ namespace IronPython.Compiler {
 
             Expression lhs = MakeTupleOrExpr(l, trailingComma);
             Eat(TokenKind.KeywordIn);
-            Expression list = ParseTestList();
+            Expression list = ParseStarredTestList();
             var header = GetEnd();
             Statement body = ParseLoopSuite();
             Statement else_ = null;
@@ -1571,7 +1572,7 @@ namespace IronPython.Compiler {
 
             Expression lhs = MakeTupleOrExpr(l, trailingComma);
             Eat(TokenKind.KeywordIn);
-            Expression list = ParseTestList();
+            Expression list = ParseStarredTestList();
             var header = GetEnd();
             Statement body = ParseLoopSuite();
             Statement else_ = null;
@@ -2262,11 +2263,18 @@ namespace IronPython.Compiler {
             const TokenKind terminator = TokenKind.RightBracket;
             var start0 = GetStart();
             bool trailingComma = false;
+            bool hasStarredSubscript = false;
 
             List<Expression> l = new List<Expression>();
             while (true) {
                 Expression e;
-                if (MaybeEat(TokenKind.Colon)) {
+                if (MaybeEat(TokenKind.Multiply)) {
+                    // Pyright: _parseSubscriptList permits unpack nodes.
+                    hasStarredSubscript = true;
+                    int starredStart = GetStart();
+                    e = new StarredExpression(ParseTest());
+                    e.SetLoc(_globalParent, starredStart, GetEnd());
+                } else if (MaybeEat(TokenKind.Colon)) {
                     e = FinishSlice(null, GetStart());
                 } else {
                     e = ParseTest();
@@ -2288,6 +2296,10 @@ namespace IronPython.Compiler {
                 }
             }
             Expression ret = MakeTupleOrExpr(l, trailingComma, true);
+            if (hasStarredSubscript
+                && ret is not TupleExpression) {
+                ret = new TupleExpression(true, l.ToArray());
+            }
             ret.SetLoc(_globalParent, start0, GetEnd());
             return ret;
         }
@@ -2472,6 +2484,30 @@ namespace IronPython.Compiler {
             ParserSink?.EndParameters(GetSourceSpan());
 
             return l;
+        }
+
+        private Expression ParseStarredTestList() {
+            if (!PeekToken(TokenKind.Multiply)) {
+                return ParseTestList();
+            }
+
+            // Pyright: _parseTestOrStarListAsExpression.
+            var expressions = new List<Expression>();
+            bool trailingComma = false;
+            while (true) {
+                expressions.Add(PeekToken(TokenKind.Multiply)
+                    ? ParseStarExpr()
+                    : ParseTest());
+                if (!MaybeEat(TokenKind.Comma)) {
+                    break;
+                }
+                trailingComma = true;
+                if (NeverTestToken(PeekToken())) {
+                    break;
+                }
+                trailingComma = false;
+            }
+            return MakeTupleOrExpr(expressions, trailingComma);
         }
 
         // testlist: test (',' test)* [',']
