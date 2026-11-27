@@ -1074,7 +1074,10 @@ namespace IronPython.Modules {
             [ClassMethod]
             public static datetime strptime(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] string date_string, [NotNone] string format) {
                 var module = context.LanguageContext.GetStrptimeModule();
-                var _strptime_datetime = PythonOps.GetBoundAttr(context, module, "_strptime_datetime");
+                var _strptime_datetime = PythonOps.GetBoundAttr(
+                    context,
+                    module,
+                    "_strptime_datetime_datetime");
                 return (datetime)PythonCalls.Call(context, _strptime_datetime, cls, date_string, format)!;
             }
 

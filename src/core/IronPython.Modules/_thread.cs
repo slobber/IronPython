@@ -26,7 +26,6 @@ namespace IronPython.Modules {
         private static readonly object _stackSizeKey = new object();
         private static object _threadCountKey = new object();
         [ThreadStatic] private static List<@lock>? _sentinelLocks;
-        [ThreadStatic] private static object? _profileHook;
 
         [SpecialName]
         public static void PerformModuleReload(PythonContext/*!*/ context, PythonDictionary/*!*/ dict) {
@@ -88,6 +87,12 @@ namespace IronPython.Modules {
 
         public static void _shutdown() { }
 
+        public static ThreadHandle _make_thread_handle(int ident) {
+            return new ThreadHandle(ident);
+        }
+
+        public static int get_native_id() => Environment.CurrentManagedThreadId;
+
         public static int _get_main_thread_ident(CodeContext context) {
             return context.LanguageContext.MainThread?.ManagedThreadId
                 ?? Environment.CurrentManagedThreadId;
@@ -95,17 +100,7 @@ namespace IronPython.Modules {
 
         public static bool _is_main_interpreter() => true;
 
-        public static ThreadHandle _make_thread_handle(int ident) {
-            return new ThreadHandle(ident);
-        }
-
-        public static int get_native_id() {
-            return Environment.CurrentManagedThreadId;
-        }
-
-        public static void setprofile(object? function) {
-            _profileHook = function;
-        }
+        public static void set_name([NotNone] string name) { }
 
         /// <summary>
         /// Stops execution of Python or other .NET code on the main thread.  If the thread is
@@ -343,6 +338,9 @@ namespace IronPython.Modules {
                 }
             }
 
+            public bool locked()
+                => curHolder is not null;
+
             public string __repr__() {
                 if (curHolder is null) {
                     return $"<unlocked _thread.RLock object owner=0 count=0 at 0x{IdDispenser.GetId(this):X16}>";
@@ -380,13 +378,6 @@ namespace IronPython.Modules {
             }
         }
 
-        #region Internal Implementation details
-
-        private static Thread CreateThread(CodeContext/*!*/ context, ThreadStart start) {
-            int size = GetStackSize(context);
-            return (size != 0) ? new Thread(start, size) : new Thread(start);
-        }
-
         [PythonType("_ThreadHandle")]
         public sealed class ThreadHandle {
             private Thread? _thread;
@@ -405,14 +396,10 @@ namespace IronPython.Modules {
                 ident = thread.ManagedThreadId;
             }
 
-            public bool is_done() {
-                return Volatile.Read(ref _done) != 0;
-            }
+            public bool is_done() => Volatile.Read(ref _done) != 0;
 
             public void join(object? timeout = null) {
-                if (_thread is null) {
-                    return;
-                }
+                if (_thread is null) return;
                 if (timeout is null) {
                     _thread.Join();
                 } else {
@@ -426,6 +413,13 @@ namespace IronPython.Modules {
             public void _set_done() {
                 Volatile.Write(ref _done, 1);
             }
+        }
+
+        #region Internal Implementation details
+
+        private static Thread CreateThread(CodeContext/*!*/ context, ThreadStart start) {
+            int size = GetStackSize(context);
+            return (size != 0) ? new Thread(start, size) : new Thread(start);
         }
 
         private class ThreadObj {

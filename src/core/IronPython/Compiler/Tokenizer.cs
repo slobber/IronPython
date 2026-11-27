@@ -1663,6 +1663,12 @@ namespace IronPython.Compiler {
                         IndexToLocation(_tokenEndIndex).Line,
                         IndexToLocation(_tokenEndIndex).Column - 1);
                     var span = new SourceSpan(errorStart, BufferTokenEnd);
+                    _errors.Add(
+                        _sourceUnit,
+                        "too many levels of indentation",
+                        span,
+                        ErrorCodes.IndentationError,
+                        Severity.FatalError);
                     throw PythonOps.SyntaxError(
                         "too many levels of indentation",
                         _sourceUnit,
@@ -1689,10 +1695,30 @@ namespace IronPython.Compiler {
                         lineEnd,
                         location.Line,
                         lineEnd - _tokenEndIndex + location.Column);
+                    var span = new SourceSpan(errorStart, errorStart);
+                    int lineStart = _tokenEndIndex;
+                    while (lineStart > 0
+                        && source[lineStart - 1] is not ('\n' or '\r')) {
+                        lineStart--;
+                    }
+                    var indentationStart = new SourceLocation(
+                        lineStart,
+                        location.Line,
+                        1);
+                    var indentationEnd = new SourceLocation(
+                        lineStart + 1,
+                        location.Line,
+                        2);
+                    _errors.Add(
+                        _sourceUnit,
+                        Resources.IndentationMismatch,
+                        new SourceSpan(indentationStart, indentationEnd),
+                        ErrorCodes.IndentationError,
+                        Severity.FatalError);
                     throw PythonOps.SyntaxError(
                         Resources.IndentationMismatch,
                         _sourceUnit,
-                        new SourceSpan(errorStart, errorStart),
+                        span,
                         ErrorCodes.IndentationError);
                 }
             }

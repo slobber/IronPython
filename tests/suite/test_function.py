@@ -387,69 +387,39 @@ class FunctionTest(IronPythonTestCase):
 
         def f(a): pass
 
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 argument (0 given)", f)
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 argument (3 given)", f, 1, 2, 3)
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
-            self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", f, 1, 2, 3)
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
+        self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", f, 1, 2, 3)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, dummy=2)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, dummy=2)
         #self.assertRaises calls f(*args), which generates a different AST than f(1,2,3)
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 argument (0 given)", lambda:f())
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 argument (3 given)", lambda:f(1, 2, 3))
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f())
-            self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", lambda:f(1, 2, 3))
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f())
+        self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", lambda:f(1, 2, 3))
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(dummy=2))
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(1, dummy=2))
 
         def f(a,b,c,d,e,f,g,h,i,j): pass
 
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes exactly 10 arguments (0 given)", f)
-            self.assertRaisesMessage(TypeError, "f() takes exactly 10 arguments (3 given)", f, 1, 2, 3)
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 10 required positional arguments: 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", f)
-            self.assertRaisesMessage(TypeError, "f() missing 7 required positional arguments: 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", f, 1, 2, 3)
+        self.assertRaisesMessage(TypeError, "f() missing 10 required positional arguments: 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", f)
+        self.assertRaisesMessage(TypeError, "f() missing 7 required positional arguments: 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", f, 1, 2, 3)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, dummy=2)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, dummy=2)
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes exactly 10 arguments (0 given)", lambda:f())
-            self.assertRaisesMessage(TypeError, "f() takes exactly 10 arguments (3 given)", lambda:f(1, 2, 3))
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 10 required positional arguments: 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", lambda:f())
-            self.assertRaisesMessage(TypeError, "f() missing 7 required positional arguments: 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", lambda:f(1, 2, 3))
+        self.assertRaisesMessage(TypeError, "f() missing 10 required positional arguments: 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", lambda:f())
+        self.assertRaisesMessage(TypeError, "f() missing 7 required positional arguments: 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", lambda:f(1, 2, 3))
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(dummy=2))
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(1, dummy=2))
 
         def f(a, b=2): pass
 
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes at least 1 argument (0 given)", f)
-            self.assertRaisesMessage(TypeError, "f() takes at most 2 arguments (3 given)", f, 1, 2, 3)
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
-            self.assertRaisesMessage(TypeError, "f() takes from 1 to 2 positional arguments but 3 were given", f, 1, 2, 3)
-        if is_cli: #CPython bug 9326
-            self.assertRaisesMessage(TypeError, "f() takes at least 1 non-keyword argument (0 given)", f, b=2)
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f, b=2)
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
+        self.assertRaisesMessage(TypeError, "f() takes from 1 to 2 positional arguments but 3 were given", f, 1, 2, 3)
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f, b=2)
 
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, dummy=3)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, b=2, dummy=3)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, 1, dummy=3)
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes at least 1 argument (0 given)", lambda:f())
-            self.assertRaisesMessage(TypeError, "f() takes at most 2 arguments (3 given)", lambda:f(1, 2, 3))
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f())
-            self.assertRaisesMessage(TypeError, "f() takes from 1 to 2 positional arguments but 3 were given", lambda:f(1, 2, 3))
-        if is_cli: #CPython bug 9326
-            self.assertRaisesMessage(TypeError, "f() takes at least 1 non-keyword argument (0 given)", lambda:f(b=2))
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f(b=2))
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f())
+        self.assertRaisesMessage(TypeError, "f() takes from 1 to 2 positional arguments but 3 were given", lambda:f(1, 2, 3))
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f(b=2))
 
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(dummy=3))
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(b=2, dummy=3))
@@ -457,64 +427,32 @@ class FunctionTest(IronPythonTestCase):
 
         def f(a, *argList): pass
 
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes at least 1 argument (0 given)", f)
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, dummy=2)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, 1, dummy=2)
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes at least 1 argument (0 given)", lambda:f())
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f())
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f())
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(dummy=2))
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(1, dummy=2))
 
         def f(a, **keywordDict): pass
 
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 argument (0 given)", f)
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 argument (3 given)", f, 1, 2, 3)
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
-            self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", f, 1, 2, 3)
-        if is_cli: #CPython bug 9326
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 non-keyword argument (0 given)", f, dummy=2)
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 non-keyword argument (0 given)", f, dummy=2, dummy2=3)
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f, dummy=2)
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f, dummy=2, dummy2=3)
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 argument (0 given)", lambda:f())
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 argument (3 given)", lambda:f(1, 2, 3))
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f())
-            self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", lambda:f(1, 2, 3))
-        if is_cli: #CPython bug 9326
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 non-keyword argument (0 given)", lambda:f(dummy=2))
-            self.assertRaisesMessage(TypeError, "f() takes exactly 1 non-keyword argument (0 given)", lambda:f(dummy=2, dummy2=3))
-        else:
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f(dummy=2))
-            self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f(dummy=2, dummy2=3))
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
+        self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", f, 1, 2, 3)
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f, dummy=2)
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f, dummy=2, dummy2=3)
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f())
+        self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", lambda:f(1, 2, 3))
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f(dummy=2))
+        self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", lambda:f(dummy=2, dummy2=3))
 
-        if is_cli:
-            self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (0 given)",         abs)
-            self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (3 given)",         abs, 1, 2, 3)
-            self.assertRaisesMessage(TypeError, "abs() got an unexpected keyword argument 'dummy'", abs, dummy=2)
-            self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (2 given)",         abs, 1, dummy=2)
-            self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (0 given)",         lambda:abs())
-            self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (3 given)",         lambda:abs(1, 2, 3))
-            self.assertRaisesMessage(TypeError, "abs() got an unexpected keyword argument 'dummy'", lambda:abs(dummy=2))
-            self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (2 given)",         lambda:abs(1, dummy=2))
-        else:
-            self.assertRaisesMessage(TypeError, "abs() takes exactly one argument (0 given)",   abs)
-            self.assertRaisesMessage(TypeError, "abs() takes exactly one argument (3 given)",   abs, 1, 2, 3)
-            self.assertRaisesMessage(TypeError, "abs() takes no keyword arguments",             abs, dummy=2)
-            self.assertRaisesMessage(TypeError, "abs() takes no keyword arguments",             abs, 1, dummy=2)
-            self.assertRaisesMessage(TypeError, "abs() takes exactly one argument (0 given)",   lambda:abs())
-            self.assertRaisesMessage(TypeError, "abs() takes exactly one argument (3 given)",   lambda:abs(1, 2, 3))
-            self.assertRaisesMessage(TypeError, "abs() takes no keyword arguments",             lambda:abs(dummy=2))
-            self.assertRaisesMessage(TypeError, "abs() takes no keyword arguments",             lambda:abs(1, dummy=2))
+        self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (0 given)",   abs)
+        self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (3 given)",   abs, 1, 2, 3)
+        self.assertRaisesMessage(TypeError, "abs() got an unexpected keyword argument 'dummy'", abs, dummy=2)
+        self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (2 given)", abs, 1, dummy=2)
+        self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (0 given)",   lambda:abs())
+        self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (3 given)",   lambda:abs(1, 2, 3))
+        self.assertRaisesMessage(TypeError, "abs() got an unexpected keyword argument 'dummy'", lambda:abs(dummy=2))
+        self.assertRaisesMessage(TypeError, "abs() takes exactly 1 argument (2 given)", lambda:abs(1, dummy=2))
 
         # list([m]) has one default argument (built-in type)
         #self.assertRaisesMessage(TypeError, "list() takes at most 1 argument (2 given)", list, 1, 2)

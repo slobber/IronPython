@@ -35,11 +35,11 @@ def test_compile(self):
         ("global 1", "invalid syntax", 1),
         ("x=10\nyield x\n", "'yield' outside function", 2),
         ("return\n", "'return' outside function", 1),
-        ("def f(x=10, y):\n    pass", "non-default argument follows default argument", 1),
+        ("def f(x=10, y):\n    pass", "parameter without a default follows parameter with a default", 1),
         ("def f(for):\n    pass", "invalid syntax", 1),
         ("f(3 = )", 'expression cannot contain assignment, perhaps you meant "=="?' if sys.version_info >= (3,9) else "expected name" if is_cli else "invalid syntax", 1),
         ("dict(a=1,a=2)", "keyword argument repeated: a" if sys.version_info >= (3,9) else "keyword argument repeated", 1),
-        ("def f(a,a): pass", "duplicate argument 'a' in function definition", 1),
+        ("def f(a,a): pass", "duplicate parameter 'a' in function definition", 1),
         ("def f((a,b),(c,b)): pass", "invalid syntax", 1),
         ("x = 10\nx = x[]", "invalid syntax", 2),
         ("break", "'break' outside loop", 1),
@@ -721,10 +721,10 @@ class HasASyntaxException:
                 ("if 1:\n  if 1:\n\n", 0x000, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 2, 8, '  if 1:\n') if is_cli else ('dummy', 3, 1, '\n')) ),
                 ("class MyClass(object):\n\tabc = 42\n\tdef __new__(cls):\n", 0x200, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 3, 19, '\tdef __new__(cls):\n')) ),
                 ("class MyClass(object):\n\tabc = 42\n\tdef __new__(cls):\n", 0x000, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 3, 19, '\tdef __new__(cls):\n')) ),
-                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n  ", 0x000, ('unindent does not match any outer indentation level', ('dummy', 9, 2, '  '))),
-                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n  ", 0x200, ('unindent does not match any outer indentation level', ('dummy', 9, 2, '  '))),
-                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n   ", 0x000, ('unindent does not match any outer indentation level', ('dummy', 9, 3, '   '))),
-                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n   ", 0x200, ('unindent does not match any outer indentation level', ('dummy', 9, 3, '   '))),
+                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n  ", 0x000, ('unindent does not match any outer indentation level', ('dummy', 9, 3, '  '))),
+                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n  ", 0x200, ('unindent does not match any outer indentation level', ('dummy', 9, 3, '  '))),
+                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n   ", 0x000, ('unindent does not match any outer indentation level', ('dummy', 9, 4, '   '))),
+                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n   ", 0x200, ('unindent does not match any outer indentation level', ('dummy', 9, 4, '   '))),
                 ]
 
         for input, flags, res in tests:
@@ -876,7 +876,7 @@ def x(self):
 
     def g(self): pass""", ["invalid syntax"])
 
-        TestErrors("""f() += 1""", ["can't assign to function call"])
+        TestErrors("""f() += 1""", ["cannot assign to function call"])
 
     def test_syntax_warnings(self):
         if is_cli or sys.version_info >= (3,6):

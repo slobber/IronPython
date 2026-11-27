@@ -118,7 +118,7 @@ namespace IronPython.Compiler.Ast {
 
         internal virtual int ArgCount => 0;
 
-        internal virtual int PosOnlyArgCount => 0;
+        internal virtual int PositionalOnlyArgCount => 0;
 
         internal virtual int KwOnlyArgCount => 0;
 

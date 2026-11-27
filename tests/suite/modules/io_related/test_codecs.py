@@ -15,6 +15,7 @@ many special cases that are not being covered *yet*.
 import array
 import codecs
 import importlib
+import locale
 import os
 import re
 import shutil
@@ -25,6 +26,10 @@ import unittest
 
 from iptest import IronPythonTestCase, is_cli, is_cpython, is_mono, is_netcoreapp, is_posix, is_windows, run_test, skipUnlessIronPython
 from iptest.misc_util import ip_supported_encodings
+
+mbcs_uses_cp1252 = (
+    is_windows
+    and locale.getencoding().lower() in ("cp1252", "1252"))
 
 class CodecTest(IronPythonTestCase):
     def test_escape_decode(self):
@@ -1736,7 +1741,7 @@ class CodecTest(IronPythonTestCase):
         self.assertRaises(LookupError, codecs.charmap_encode, "\u0100", "", em)
         self.assertRaises(TypeError, codecs.charmap_encode, None, None, em)
 
-    @unittest.skipIf(is_posix, 'only UTF8 on posix - mbcs_decode/encode only exist on windows versions of python')
+    @unittest.skipUnless(mbcs_uses_cp1252, "expectations require Windows code page 1252")
     def test_mbcs_decode(self):
         for mode in ['strict', 'replace', 'ignore', 'badmodethatdoesnotexist', None]:
             if is_netcoreapp and mode == 'badmodethatdoesnotexist': continue # FallbackBuffer created even if not used
@@ -1754,7 +1759,7 @@ class CodecTest(IronPythonTestCase):
         self.assertRaises(TypeError, codecs.mbcs_decode, None)
         self.assertRaises(TypeError, codecs.mbcs_decode, None, None)
 
-    @unittest.skipIf(is_posix, 'only UTF8 on posix - mbcs_decode/encode only exist on windows versions of python')
+    @unittest.skipUnless(mbcs_uses_cp1252, "expectations require Windows code page 1252")
     def test_mbcs_encode(self):
         # these are invalid
         invalid = [0x80, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8e, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9e, 0x9f]

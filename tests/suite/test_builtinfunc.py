@@ -830,7 +830,7 @@ class BuiltinsTest2(IronPythonTestCase):
         self.assertEqual(round(self.ParameterlessRoundable()), "sphere")
 
         # too few arguments
-        with self.assertRaisesMessage(TypeError, "__round__() takes exactly 2 arguments (1 given)" if is_cli else "__round__() missing 1 required positional argument: 'ndigits'"):
+        with self.assertRaisesMessage(TypeError, "__round__() missing 1 required positional argument: 'ndigits'"):
             round(roundable)
 
         # too many arguments

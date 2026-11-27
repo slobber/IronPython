@@ -3,6 +3,7 @@
 # See the LICENSE file in the project root for more information.
 
 import ast
+import dummy_module
 import sys
 import unittest
 
@@ -887,11 +888,15 @@ for v in fNone():
         # check that expressions which are built manually compile
         for test in eval_tests:
             a = ast.parse(test, "<unknown>", mode="eval")
-            b = ast.fix_missing_locations(eval(ast.dump(a, annotate_fields=False), vars(ast)))
+            b = ast.fix_missing_locations(eval(
+                ast.dump(a, annotate_fields=False, show_empty=True),
+                vars(ast)))
             compile(b, "<unknown>", mode="eval")
         for test in exec_tests:
             a = ast.parse(test, "<unknown>", mode="exec")
-            b = ast.fix_missing_locations(eval(ast.dump(a, annotate_fields=False), vars(ast)))
+            b = ast.fix_missing_locations(eval(
+                ast.dump(a, annotate_fields=False, show_empty=True),
+                vars(ast)))
             compile(b, "<unknown>", mode="exec")
 
     def test_snippets(self):
@@ -971,13 +976,9 @@ for v in fNone():
         node = ast.UnaryOp(ast.USub(), ast.Num(5, lineno=0, col_offset=0),
                             lineno=0, col_offset=0)
 
-        # the same with zero argument constructors
-        node = ast.UnaryOp()
-        node.op = ast.USub()
-        node.operand = ast.Num()
-        node.operand.n = 5
-        node.operand.lineno = 0
-        node.operand.col_offset = 0
+        # required fields must be supplied in Python 3.15
+        self.assertRaises(TypeError, ast.UnaryOp)
+        node = ast.UnaryOp(op=ast.USub(), operand=ast.Num(5))
         node.lineno = 0
         node.col_offset = 0
 
@@ -990,76 +991,74 @@ for v in fNone():
         self.assertTrue(hasattr(n,'extra_attribute'))
 
     def test_operators(self):
-        boolop0 = ast.BoolOp()
+        self.assertRaises(TypeError, ast.BoolOp)
         boolop1 = ast.BoolOp(ast.And(),
                           [ ast.Name('True', ast.Load()), ast.Name('False', ast.Load()), ast.Name('a',ast.Load())])
         boolop2 = ast.BoolOp(ast.And(),
                           [ ast.Name('True', ast.Load()), ast.Name('False', ast.Load()), ast.Name('a',ast.Load())],
                           lineno=0, col_offset=0)
-        binop0 = ast.BinOp()
+        self.assertRaises(TypeError, ast.BinOp)
         binop1 = ast.BinOp(ast.Str('xy'), ast.Mult(), ast.Num(3))
         binop2 = ast.BinOp(ast.Str('xy'), ast.Mult(), ast.Num(3), lineno=0, col_offset=0)
 
-        unaryop0 = ast.UnaryOp()
+        self.assertRaises(TypeError, ast.UnaryOp)
         unaryop1 = ast.UnaryOp(ast.Not(), ast.Name('True',ast.Load()))
         unaryop2 = ast.UnaryOp(ast.Not(), ast.Name('True',ast.Load()), lineno=0, col_offset=0)
 
-        lambda0 = ast.Lambda()
+        self.assertRaises(TypeError, ast.Lambda)
         lambda1 = ast.Lambda(ast.arguments([ast.Name('x', ast.Param())], None, [], [], None, []), ast.Name('x', ast.Load()))
 
-        ifexp0 = ast.IfExp()
+        self.assertRaises(TypeError, ast.IfExp)
         ifexp1 = ast.IfExp(ast.Name('True',ast.Load()), ast.Num(1), ast.Num(0))
         ifexp2 = ast.IfExp(ast.Name('True',ast.Load()), ast.Num(1), ast.Num(0), lineno=0, col_offset=0)
 
-        dict0 = ast.Dict()
         dict1 = ast.Dict([ast.Num(1), ast.Num(2)], [ast.Str('a'), ast.Str('b')])
         dict2 = ast.Dict([ast.Num(1), ast.Num(2)], [ast.Str('a'), ast.Str('b')], lineno=0, col_offset=0)
 
-        set0 = ast.Set()
         set1 = ast.Set([ast.Num(1), ast.Num(2)])
         set2 = ast.Set([ast.Num(1), ast.Num(2)], lineno=0, col_offset=0)
 
-        lc0 = ast.ListComp()
+        self.assertRaises(TypeError, ast.ListComp)
         lc1 = ast.ListComp( ast.Name('x',ast.Load()),
                    [ast.comprehension(ast.Name('x', ast.Store()),
-                                      ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [])])
+                                      ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [], 0)])
         lc2 = ast.ListComp( ast.Name('x',ast.Load()),
                    [ast.comprehension(ast.Name('x', ast.Store()),
-                                      ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [])], lineno=0, col_offset=0)
+                                      ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [], 0)], lineno=0, col_offset=0)
 
-        setcomp0 = ast.SetComp()
+        self.assertRaises(TypeError, ast.SetComp)
         setcomp1 = ast.SetComp(ast.Name('x', ast.Load()),
                    [ast.comprehension(ast.Name('x', ast.Store()), ast.Str('abracadabra'),
                                       [ast.Compare(ast.Name('x', ast.Load()), [ast.NotIn()],
-                                                   [ast.Str('abc')])])])
+                                                   [ast.Str('abc')])], 0)])
 
-        comprehension0 = ast.comprehension()
+        self.assertRaises(TypeError, ast.comprehension)
         comprehension1 = ast.comprehension(ast.Name('x', ast.Store()),
-                                           ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [])
+                                           ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [], 0)
 
         # "{i : chr(65+i) for i in (1,2)}")
-        dictcomp0 = ast.DictComp()
+        self.assertRaises(TypeError, ast.DictComp)
         dictcomp1 = ast.DictComp(ast.Name('i', ast.Load()),
                                  ast.Call(ast.Name('chr', ast.Load()),
                                           [ast.BinOp(ast.Num(65), ast.Add(), ast.Name('i', ast.Load()))],
                                           []),
                                  [ast.comprehension(ast.Name('i', ast.Store()),
-                                                    ast.Tuple([ast.Num(1), ast.Num(n=2)], ast.Load()), [])])
+                                                    ast.Tuple([ast.Num(1), ast.Num(n=2)], ast.Load()), [], 0)])
         dictcomp2 = ast.DictComp(ast.Name('i', ast.Load()),
                                  ast.Call(ast.Name('chr', ast.Load()),
                                           [ast.BinOp(ast.Num(65), ast.Add(), ast.Name('i', ast.Load()))],
                                           []),
                                  [ast.comprehension(ast.Name('i', ast.Store()),
-                                                    ast.Tuple([ast.Num(1), ast.Num(n=2)], ast.Load()), [])], lineno=0, col_offset=0)
+                                                    ast.Tuple([ast.Num(1), ast.Num(n=2)], ast.Load()), [], 0)], lineno=0, col_offset=0)
 
         # (x for x in (1,2))
-        genexp0 = ast.GeneratorExp()
+        self.assertRaises(TypeError, ast.GeneratorExp)
         genexp1 = ast.GeneratorExp(ast.Name('x', ast.Load()),
                                    [ast.comprehension(ast.Name('x', ast.Store()),
-                                                      ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [])])
+                                                      ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [], 0)])
         genexp2 = ast.GeneratorExp(ast.Name('x', ast.Load()),
                                    [ast.comprehension(ast.Name('x', ast.Store()),
-                                                      ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [])], lineno=0, col_offset=0)
+                                                      ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load()), [], 0)], lineno=0, col_offset=0)
 
         # yield 2
         yield0 = ast.Yield()
@@ -1068,49 +1067,47 @@ for v in fNone():
         yield20 = ast.Yield(lineno=0, col_offset=0)
 
         # a>0
-        compare0 = ast.Compare()
+        self.assertRaises(TypeError, ast.Compare)
         compare1 = ast.Compare(ast.Name('a', ast.Load()), [ast.Gt()], [ast.Num(0)])
         compare2 = ast.Compare(ast.Name('a', ast.Load()), [ast.Gt()], [ast.Num(0)], lineno=0, col_offset=0)
 
         # chr(65)
-        call0 = ast.Call()
+        self.assertRaises(TypeError, ast.Call)
         call1 = ast.Call(ast.Name('chr', ast.Load()), [ast.Num(65)], [])
         call2 = ast.Call(ast.Name('chr', ast.Load()), [ast.Num(65)], [], lineno=0, col_offset=0)
         call20 = ast.Call(ast.Name('f', ast.Load()), [ast.Num(0)], [])
         call21 = ast.Call(ast.Name('f', ast.Load()), [ast.Num(0)], [], lineno=0, col_offset=0)
 
         # 0
-        num0 = ast.Num()
+        self.assertRaises(TypeError, ast.Num)
         num1 = ast.Num(0)
         num2 = ast.Num(0, lineno=0, col_offset=0)
 
         # "foo"
-        str0 = ast.Str()
+        self.assertRaises(TypeError, ast.Str)
         str1 = ast.Str("foo")
         str2 = ast.Str("foo", lineno=0, col_offset=0)
 
         # foo.bar
-        attr0 = ast.Attribute()
+        self.assertRaises(TypeError, ast.Attribute)
         attr1 = ast.Attribute(ast.Name('foo', ast.Load()), 'bar', ast.Load())
         attr2 = ast.Attribute(ast.Name('foo', ast.Load()), 'bar', ast.Load(), lineno=0, col_offset=0)
 
         # a[1:2]
-        subscript0 = ast.Subscript()
+        self.assertRaises(TypeError, ast.Subscript)
         subscript1 = ast.Subscript(ast.Name('a', ast.Load()), ast.Slice(ast.Num(1), ast.Num(2), None), ast.Load())
         subscript2 = ast.Subscript(ast.Name('a', ast.Load()), ast.ExtSlice([ast.Num(1), ast.Num(2)]), ast.Load(), lineno=0, col_offset=0)
 
         # name
-        name0 = ast.Name()
+        self.assertRaises(TypeError, ast.Name)
         name1 = ast.Name("name", ast.Load())
         name2 = ast.Name("name", ast.Load(), lineno=0, col_offset=0)
 
         # [1,2]
-        list0 = ast.List()
         list1 = ast.List([ast.Num(1), ast.Num(2)], ast.Load())
         list2 = ast.List([ast.Num(1), ast.Num(2)], ast.Load(), lineno=0, col_offset=0)
 
         # (1,2)
-        tuple0 = ast.Tuple()
         tuple1 = ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load())
         tuple2 = ast.Tuple([ast.Num(1), ast.Num(2)], ast.Load(), lineno=0, col_offset=0)
 
@@ -1118,13 +1115,13 @@ for v in fNone():
 
         # def foo():
         #   pass
-        fundef0 = ast.FunctionDef()
+        self.assertRaises(TypeError, ast.FunctionDef)
         fundef1 = ast.FunctionDef('foo', ast.arguments([], None, [], [], None, []), [ast.Pass()], [], None)
         fundef2 = ast.FunctionDef('foo', ast.arguments([], None, [], [], None, []), [ast.Pass()], [], None, lineno=0, col_offset=0)
 
         # class foo(object):
         #   pass
-        classdef0 = ast.ClassDef()
+        self.assertRaises(TypeError, ast.ClassDef)
         classdef1 = ast.ClassDef('foo', [ast.Name('object', ast.Load())], [], [ast.Pass()], [])
         classdef1 = ast.ClassDef('foo', [ast.Name('object', ast.Load())], [], [ast.Pass()], [], lineno=0, col_offset=0)
 
@@ -1135,17 +1132,16 @@ for v in fNone():
         return20 = ast.Return(lineno=0, col_offset=0)
 
         # del d[1]
-        del0 = ast.Delete()
         del1 = ast.Delete([ast.Subscript(ast.Name('d', ast.Load()), ast.Index(ast.Num(1)), ast.Del())])
         del2 = ast.Delete([ast.Subscript(ast.Name('d', ast.Load()), ast.Index(ast.Num(1)), ast.Del())], lineno=0, col_offset=0)
 
         # a=1
-        assign0=ast.Assign()
+        self.assertRaises(TypeError, ast.Assign)
         assign1=ast.Assign([ast.Name('a', ast.Store())], ast.Num(1))
         assign2=ast.Assign([ast.Name('a', ast.Store())], ast.Num(1), lineno=0, col_offset=0)
 
         # a+=1
-        augassign0=ast.AugAssign()
+        self.assertRaises(TypeError, ast.AugAssign)
         augassign1=ast.AugAssign(ast.Name('a', ast.Store()), ast.Add(), ast.Num(1))
         augassign2=ast.AugAssign(ast.Name('a', ast.Store()), ast.Add(), ast.Num(1), lineno=0, col_offset=0)
 
@@ -1153,7 +1149,7 @@ for v in fNone():
         #   assert i
         # else:
         #   pass
-        for0 = ast.For()
+        self.assertRaises(TypeError, ast.For)
         for1 = ast.For(ast.Name('i', ast.Store()),
                        ast.Name('l', ast.Load()),
                        [ast.Assert(ast.Name('i', ast.Load()), None)],
@@ -1167,7 +1163,7 @@ for v in fNone():
         #   pass
         # else:
         #   pass
-        while0 = ast.While()
+        self.assertRaises(TypeError, ast.While)
         while1 = ast.While(ast.Name('True', ast.Load()), [ast.Pass()], [ast.Pass()])
         while2 = ast.While(ast.Name('True', ast.Load()), [ast.Pass()], [ast.Pass()], lineno=0, col_offset=0)
 
@@ -1175,27 +1171,23 @@ for v in fNone():
         #   pass
         # else:
         #   pass
-        if0 = ast.If()
+        self.assertRaises(TypeError, ast.If)
         if1 = ast.If(ast.Name('a', ast.Load()), [ast.Pass()], [ast.Pass()])
         if2 = ast.If(ast.Name('a', ast.Load()), [ast.Pass()], [ast.Pass()], lineno=0, col_offset=0)
 
         # with open("foo") as f:
         #   pass
-        with0 = ast.With()
         with0 = ast.With([ast.withitem(ast.Call(ast.Name('open', ast.Load()), [ast.Str('foo')], []),
                          ast.Name('f', ast.Store()))],
                          [ast.Pass()])
 
         # raise Exception()
-        raise0 = ast.Raise()
         raise1 = ast.Raise(ast.Call(ast.Name('Exception', ast.Load()), [], []), None)
         raise2 = ast.Raise(ast.Call(ast.Name('Exception', ast.Load()), [], []), None, lineno=0, col_offset=0)
 
     def test_attributes(self):
         # assert True, "bad"
-        assert0 = ast.Assert()
-        self.assertFalse(hasattr(assert0, 'lineno'))
-        self.assertFalse(hasattr(assert0, 'col_offset'))
+        self.assertRaises(TypeError, ast.Assert)
         assert1 = ast.Assert(ast.Name('True', ast.Load()), ast.Str('bad'))
         self.assertFalse(hasattr(assert1, 'lineno'))
         self.assertFalse(hasattr(assert1, 'col_offset'))
@@ -1247,16 +1239,16 @@ class ASTHelpers_Test(unittest.TestCase):
 
     def test_dump(self):
         node = ast.parse('spam(eggs, "and cheese")')
-        self.assertEqual(ast.dump(node),
+        self.assertEqual(ast.dump(node, show_empty=True),
             "Module(body=[Expr(value=Call(func=Name(id='spam', ctx=Load()), "
             "args=[Name(id='eggs', ctx=Load()), Constant(value='and cheese')], "
             "keywords=[]))], type_ignores=[])"
         )
-        self.assertEqual(ast.dump(node, annotate_fields=False),
+        self.assertEqual(ast.dump(node, annotate_fields=False, show_empty=True),
             "Module([Expr(Call(Name('spam', Load()), [Name('eggs', Load()), "
             "Constant('and cheese')], []))], [])"
         )
-        self.assertEqual(ast.dump(node, include_attributes=True),
+        self.assertEqual(ast.dump(node, include_attributes=True, show_empty=True),
             "Module(body=[Expr(value=Call(func=Name(id='spam', ctx=Load(), "
             "lineno=1, col_offset=0, end_lineno=1, end_col_offset=4), "
             "args=[Name(id='eggs', ctx=Load(), lineno=1, col_offset=5, "

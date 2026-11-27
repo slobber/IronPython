@@ -679,7 +679,7 @@ class ClrTypeTest(IronPythonTestCase):
 
         except TypeError as e:
             self.assertEqual(str(e),
-                    "__clrtype__() takes no arguments (1 given)")
+                    "__clrtype__() takes 0 positional arguments but 1 were given")
 
         finally:
             self.assertEqual(called, False)
@@ -714,7 +714,7 @@ class ClrTypeTest(IronPythonTestCase):
 
         except TypeError as e:
             self.assertEqual(str(e),
-                    "__clrtype__() takes exactly 2 arguments (1 given)")
+                    "__clrtype__() missing 1 required positional argument: 'stuff'")
 
         finally:
             self.assertEqual(called, False)

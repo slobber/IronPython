@@ -1286,7 +1286,7 @@ Returns the number of bytes written.")]
         public const int OP_CIPHER_SERVER_PREFERENCE = 0; // 0x400000;
         public const int OP_SINGLE_DH_USE = 0; // 0x100000;
         public const int OP_SINGLE_ECDH_USE = 0; // 0x80000;
-        public const int OP_NO_SSLv2 = 0x01000000;
+        public const int OP_NO_SSLv2 = 0;
         public const int OP_NO_SSLv3 = 0x02000000;
         public const int OP_NO_TLSv1 = 0x04000000;
         public const int OP_NO_TLSv1_1 = 0x10000000;

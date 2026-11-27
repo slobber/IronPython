@@ -18,7 +18,6 @@ namespace IronPython.Runtime.Exceptions {
     public static partial class PythonExceptions {
         [MultiRuntimeAware]
         private static PythonType? BaseExceptionGroupStorage;
-
         [MultiRuntimeAware]
         private static PythonType? ExceptionGroupStorage;
 
@@ -30,8 +29,7 @@ namespace IronPython.Runtime.Exceptions {
                         CreateSubType(
                             TypeCache.BaseException,
                             typeof(_BaseExceptionGroup),
-                            (message, innerException) =>
-                                new PythonException(message, innerException)),
+                            (message, innerException) => new PythonException(message, innerException)),
                         null);
                 }
                 return BaseExceptionGroupStorage!;
@@ -44,15 +42,9 @@ namespace IronPython.Runtime.Exceptions {
                     PythonType groupType = CreateSubType(
                         Exception,
                         typeof(_ExceptionGroup),
-                        (message, innerException) =>
-                            new PythonException(message, innerException));
-                    groupType.BaseTypes = new[] {
-                        BaseExceptionGroup,
-                        Exception
-                    };
-                    groupType.ResolutionOrder = Mro.Calculate(
-                        groupType,
-                        groupType.BaseTypes);
+                        (message, innerException) => new PythonException(message, innerException));
+                    groupType.BaseTypes = new[] { BaseExceptionGroup, Exception };
+                    groupType.ResolutionOrder = Mro.Calculate(groupType, groupType.BaseTypes);
                     System.Threading.Interlocked.CompareExchange(
                         ref ExceptionGroupStorage,
                         groupType,
@@ -102,6 +94,7 @@ namespace IronPython.Runtime.Exceptions {
                     throw PythonOps.TypeError(
                         "second argument (exceptions) must be a sequence");
                 }
+                // CPython validates the sequence repr even when construction succeeds.
                 try {
                     PythonOps.Repr(DefaultContext.Default, exceptions);
                 } catch (TypeErrorException) {
@@ -111,24 +104,21 @@ namespace IronPython.Runtime.Exceptions {
                 }
                 PythonType actualType =
                     cls == BaseExceptionGroup
-                    && items.All(item =>
-                        PythonOps.IsInstance(context, item, Exception))
+                    && items.All(item => PythonOps.IsInstance(context, item, Exception))
                         ? ExceptionGroup
                         : cls;
                 var group = (_BaseExceptionGroup)Activator.CreateInstance(
                     actualType.UnderlyingSystemType,
                     actualType)!;
                 group._exceptionsWereTuple = exceptions is PythonTuple;
-                group._exceptionsContainerName =
-                    PythonOps.GetPythonTypeName(exceptions);
+                group._exceptionsContainerName = PythonOps.GetPythonTypeName(exceptions);
                 group.Initialize(message, items);
                 return group;
             }
 
             private void Initialize(object message, PythonTuple items) {
                 if (items.Count == 0) {
-                    throw PythonOps.ValueError(
-                        "second argument (exceptions) must be a non-empty sequence");
+                    throw PythonOps.ValueError("second argument (exceptions) must be a non-empty sequence");
                 }
                 for (int i = 0; i < items.Count; i++) {
                     object? item = items[i];
@@ -137,14 +127,8 @@ namespace IronPython.Runtime.Exceptions {
                             "Item {0} of second argument (exceptions) is not an exception",
                             i);
                     }
-                    if (PythonOps.IsInstance(
-                            DefaultContext.Default,
-                            this,
-                            Exception)
-                        && !PythonOps.IsInstance(
-                            DefaultContext.Default,
-                            item,
-                            Exception)) {
+                    if (PythonOps.IsInstance(DefaultContext.Default, this, Exception) &&
+                        !PythonOps.IsInstance(DefaultContext.Default, item, Exception)) {
                         throw PythonOps.TypeError(
                             "Cannot nest BaseExceptions in {0}",
                             PythonOps.GetPythonTypeName(this) == "ExceptionGroup"
@@ -187,17 +171,13 @@ namespace IronPython.Runtime.Exceptions {
                     "readonly attribute 'exceptions'");
             }
 
-            public object derive(
-                CodeContext context,
-                [NotNone] object exceptions) {
+            public object derive(CodeContext context, [NotNone] object exceptions)
+            {
                 PythonTuple derivedExceptions = exceptions is PythonTuple tuple
                     ? tuple
                     : PythonTuple.Make(exceptions);
                 Type resultType = derivedExceptions.All(item =>
-                    PythonOps.IsInstance(
-                        DefaultContext.Default,
-                        item,
-                        Exception))
+                    PythonOps.IsInstance(DefaultContext.Default, item, Exception))
                     ? typeof(_ExceptionGroup)
                     : typeof(_BaseExceptionGroup);
                 var group = (_BaseExceptionGroup)Activator.CreateInstance(
@@ -205,9 +185,7 @@ namespace IronPython.Runtime.Exceptions {
                     resultType == typeof(_ExceptionGroup)
                         ? ExceptionGroup
                         : BaseExceptionGroup)!;
-                group.InitializeDerived(
-                    message ?? string.Empty,
-                    derivedExceptions);
+                group.InitializeDerived(message ?? string.Empty, derivedExceptions);
                 return group;
             }
 
@@ -224,10 +202,10 @@ namespace IronPython.Runtime.Exceptions {
                         "derive must return an instance of BaseExceptionGroup");
                 }
                 var derived = (BaseException)result;
-                group.CopyExceptionStateTo(derived);
-                if (group.__dict__.TryGetValue(
-                        "__notes__",
-                        out object? notes)) {
+                derived.Cause = group.Cause;
+                derived.Context = group.Context;
+                derived.Traceback = group.Traceback;
+                if (group.__dict__.TryGetValue("__notes__", out object? notes)) {
                     derived.__dict__["__notes__"] = notes is PythonList list
                         ? new PythonList(list)
                         : notes;
@@ -238,15 +216,10 @@ namespace IronPython.Runtime.Exceptions {
                 return result;
             }
 
-            public PythonTuple split(
-                CodeContext context,
-                [NotNone] object condition) {
+            public PythonTuple split(CodeContext context, [NotNone] object condition) {
                 ValidateCondition(context, condition);
-                if (condition is PythonType groupMatcher
-                    && PythonOps.IsInstance(
-                        context,
-                        this,
-                        groupMatcher)) {
+                if (condition is PythonType groupMatcher &&
+                    PythonOps.IsInstance(context, this, groupMatcher)) {
                     return PythonTuple.MakeTuple(this, null);
                 }
                 var matching = new List<object>();
@@ -255,54 +228,35 @@ namespace IronPython.Runtime.Exceptions {
                 return PythonTuple.MakeTuple(
                     matching.Count == 0
                         ? null
-                        : InvokeDerive(
-                            context,
-                            this,
-                            PythonTuple.Make(matching)),
+                        : InvokeDerive(context, this, PythonTuple.Make(matching)),
                     rest.Count == 0
                         ? null
-                        : InvokeDerive(
-                            context,
-                            this,
-                            PythonTuple.Make(rest)));
+                        : InvokeDerive(context, this, PythonTuple.Make(rest)));
             }
 
-            public object? subgroup(
-                CodeContext context,
-                [NotNone] object condition) {
+            public object? subgroup(CodeContext context, [NotNone] object condition) {
                 ValidateCondition(context, condition);
-                if (condition is PythonType groupMatcher
-                    && PythonOps.IsInstance(
-                        context,
-                        this,
-                        groupMatcher)) {
+                if (condition is PythonType groupMatcher &&
+                    PythonOps.IsInstance(context, this, groupMatcher)) {
                     return this;
                 }
                 var matching = new List<object>();
                 var rest = new List<object>();
                 SplitChildren(context, condition, matching, rest);
                 if (matching.Count == 0) return null;
-                if (rest.Count == 0) {
+                if (matching.Count == _exceptions.Count
+                    && condition is not PythonType
+                    && condition is not PythonTuple) {
                     return this;
                 }
-                return InvokeDerive(
-                    context,
-                    this,
-                    PythonTuple.Make(matching));
+                return InvokeDerive(context, this, PythonTuple.Make(matching));
             }
 
             private void SplitChildren(
                 CodeContext context,
                 object condition,
                 List<object> matching,
-                List<object> rest,
-                int depth = 0) {
-                int recursionLimit = context.LanguageContext.RecursionLimit;
-                if (depth >= Math.Max(10, recursionLimit - 10)) {
-                    throw PythonOps.RecursionError(
-                        "maximum recursion depth exceeded");
-                }
-
+                List<object> rest) {
                 foreach (object exception in _exceptions) {
                     if (exception is _BaseExceptionGroup nested) {
                         if (Matches(context, condition, nested)) {
@@ -314,22 +268,18 @@ namespace IronPython.Runtime.Exceptions {
                                 context,
                                 condition,
                                 nestedMatching,
-                                nestedRest,
-                                depth + 1);
+                                nestedRest);
                             if (nestedMatching.Count != 0) {
-                                matching.Add(
-                                    InvokeDerive(
-                                        context,
-                                        nested,
-                                        PythonTuple.Make(
-                                            nestedMatching)));
+                                matching.Add(InvokeDerive(
+                                    context,
+                                    nested,
+                                    PythonTuple.Make(nestedMatching)));
                             }
                             if (nestedRest.Count != 0) {
-                                rest.Add(
-                                    InvokeDerive(
-                                        context,
-                                        nested,
-                                        PythonTuple.Make(nestedRest)));
+                                rest.Add(InvokeDerive(
+                                    context,
+                                    nested,
+                                    PythonTuple.Make(nestedRest)));
                             }
                         }
                     } else if (Matches(context, condition, exception)) {
@@ -350,16 +300,13 @@ namespace IronPython.Runtime.Exceptions {
             public override string __repr__(CodeContext context) {
                 string items = string.Join(
                     ", ",
-                    _exceptions.Select(
-                        exception =>
-                            PythonOps.Repr(context, exception)));
+                    _exceptions.Select(exception => PythonOps.Repr(context, exception)));
                 bool tupleStyle = _exceptionsWereTuple
                     || args is not PythonTuple argumentTuple
                     || argumentTuple.Count < 2;
                 string sequence;
                 if (tupleStyle) {
-                    sequence =
-                        $"({items}{(_exceptions.Count == 1 ? "," : string.Empty)})";
+                    sequence = $"({items}{(_exceptions.Count == 1 ? "," : string.Empty)})";
                 } else if (_exceptionsContainerName == "deque") {
                     sequence = $"deque([{items}])";
                 } else {
@@ -368,54 +315,30 @@ namespace IronPython.Runtime.Exceptions {
                 return $"{DynamicHelpers.GetPythonType(this).Name}({PythonOps.Repr(context, message)}, {sequence})";
             }
 
-            private static void ValidateCondition(
-                CodeContext context,
-                object condition) {
-                if (condition is PythonType type
-                    && !PythonOps.IsSubClass(
-                        context,
-                        type,
-                        DynamicHelpers.GetPythonTypeFromType(
-                            typeof(BaseException)))) {
-                    throw PythonOps.TypeError(
-                        "expected exception type, tuple of exception types, or callable");
+            private static void ValidateCondition(CodeContext context, object condition) {
+                if (condition is PythonType type &&
+                    !PythonOps.IsSubClass(context, type, DynamicHelpers.GetPythonTypeFromType(typeof(BaseException)))) {
+                    throw PythonOps.TypeError("expected exception type, tuple of exception types, or callable");
                 }
                 if (condition is PythonTuple types) {
                     foreach (object value in types) {
-                        if (value is not PythonType exceptionType
-                            || !PythonOps.IsSubClass(
-                                context,
-                                exceptionType,
-                                DynamicHelpers.GetPythonTypeFromType(
-                                    typeof(BaseException)))) {
-                            throw PythonOps.TypeError(
-                                "expected exception type, tuple of exception types, or callable");
+                        if (value is not PythonType exceptionType ||
+                            !PythonOps.IsSubClass(context, exceptionType, DynamicHelpers.GetPythonTypeFromType(typeof(BaseException)))) {
+                            throw PythonOps.TypeError("expected exception type, tuple of exception types, or callable");
                         }
                     }
                     return;
                 }
-                if (condition is not PythonType
-                    && !PythonOps.IsCallable(context, condition)) {
-                    throw PythonOps.TypeError(
-                        "expected a callable object or tuple of types");
+                if (condition is not PythonType && !PythonOps.IsCallable(context, condition)) {
+                    throw PythonOps.TypeError("expected a callable object or tuple of types");
                 }
             }
 
-            private static bool Matches(
-                CodeContext context,
-                object condition,
-                object exception) {
+            private static bool Matches(CodeContext context, object condition, object exception) {
                 if (condition is PythonType || condition is PythonTuple) {
-                    return PythonOps.IsInstance(
-                        context,
-                        exception,
-                        condition);
+                    return PythonOps.IsInstance(context, exception, condition);
                 }
-                return PythonOps.IsTrue(
-                    PythonCalls.Call(
-                        context,
-                        condition,
-                        exception));
+                return PythonOps.IsTrue(PythonCalls.Call(context, condition, exception));
             }
         }
 

@@ -633,7 +633,7 @@ def %s(self, other):
 
     def test_log_neg(self):
         for x in [[2,0], [0,2.0], [0], [big(0)], [big(0), 3.14]]:
-            self.assertRaisesMessage(ValueError, "math domain error",
+            self.assertRaisesMessage(ValueError, "expected a positive input",
                                 math.log, *x)
 
     def test_math_subclass(self):

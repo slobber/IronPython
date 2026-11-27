@@ -66,6 +66,44 @@ namespace IronPython.Modules {
         private static readonly ConcurrentDictionary<Type, PythonDictionary>
             BuiltinFieldTypes = new();
 
+        private static readonly ConcurrentDictionary<
+            Type,
+            (PythonTuple Fields, PythonTuple Attributes)> BuiltinMetadata = new();
+
+        internal static void RegisterMetadata(
+            Type type,
+            PythonTuple fields,
+            PythonTuple attributes) {
+            BuiltinMetadata[type] = (fields, attributes);
+        }
+
+        private static bool TryGetInheritedMetadata(
+            Type type,
+            out (PythonTuple Fields, PythonTuple Attributes) metadata) {
+            for (Type? current = type; current is not null; current = current.BaseType) {
+                if (BuiltinMetadata.TryGetValue(current, out metadata)) {
+                    return true;
+                }
+            }
+
+            metadata = default;
+            return false;
+        }
+
+        internal static PythonTuple GetFields(
+            Type type,
+            PythonTuple fallback)
+            => TryGetInheritedMetadata(type, out var metadata)
+                ? metadata.Fields
+                : fallback;
+
+        internal static PythonTuple GetAttributes(
+            Type type,
+            PythonTuple fallback)
+            => TryGetInheritedMetadata(type, out var metadata)
+                ? metadata.Attributes
+                : fallback;
+
         internal static PythonDictionary GetFieldTypes(_ast.AST node) {
             PythonType nodeType = DynamicHelpers.GetPythonType(node);
             if (IsUserDefinedNode(nodeType)
@@ -130,23 +168,30 @@ namespace IronPython.Modules {
                     "type object '{0}' has no attribute '_fields'",
                     GetTypeName(nodeType));
             }
-            if (!PythonOps.TryGetBoundAttr(
+            List<object?> fields;
+            List<object?> attributes;
+            if (BuiltinMetadata.TryGetValue(
+                nodeType.UnderlyingSystemType,
+                out var metadata)) {
+                fields = metadata.Fields.Cast<object?>().ToList();
+                attributes = metadata.Attributes.Cast<object?>().ToList();
+            } else if (PythonOps.TryGetBoundAttr(
                 context,
-                nodeType,
+                node,
                 "_fields",
                 out _)) {
+                fields = GetItems(context, node, "_fields");
+                attributes = GetItems(context, node, "_attributes");
+            } else if (TryGetInheritedMetadata(
+                nodeType.UnderlyingSystemType,
+                out metadata)) {
+                fields = metadata.Fields.Cast<object?>().ToList();
+                attributes = metadata.Attributes.Cast<object?>().ToList();
+            } else {
                 throw PythonOps.AttributeError(
                     "type object '{0}' has no attribute '_fields'",
                     GetTypeName(nodeType));
             }
-            List<object?> fields = GetItems(
-                context,
-                node,
-                "_fields");
-            List<object?> attributes = GetItems(
-                context,
-                node,
-                "_attributes");
 
             if (positionalArgs.Length > fields.Count) {
                 throw PythonOps.TypeError(

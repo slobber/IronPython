@@ -42,12 +42,10 @@ namespace IronPython.Runtime {
 
     public sealed partial class PythonContext : LanguageContext {
         internal static readonly string/*!*/ IronPythonDisplayName = CurrentVersion.DisplayName;
-        internal const string/*!*/ IronPythonNames = "IronPython;Python;py";
-        internal const string/*!*/ IronPythonFileExtensions = ".py";
         internal List<object> AuditHooks { get; } = new List<object>();
         internal object AuditHooksLock { get; } = new object();
-        internal object AsyncGenFirstIterHook { get; set; }
-        internal object AsyncGenFinalizerHook { get; set; }
+        internal const string/*!*/ IronPythonNames = "IronPython;Python;py";
+        internal const string/*!*/ IronPythonFileExtensions = ".py";
 
         private static readonly Guid PythonLanguageGuid = new Guid("03ed4b80-d10b-442f-ad9a-47dae85b2051");
         private static readonly Guid LanguageVendor_Microsoft = new Guid(-1723120188, -6423, 0x11d2, 0x90, 0x3f, 0, 0xc0, 0x4f, 0xa3, 2, 0xa1);
@@ -198,6 +196,7 @@ namespace IronPython.Runtime {
 
             InitializeBuiltins();
             InitializeSystemState();
+            SystemState.__dict__["lazy_modules"] = SysModule.GetLazyModules(this);
 
             // sys.argv always includes at least one empty string.
             SetSystemStateValue("argv", (PythonOptions.Arguments.Count == 0) ?
@@ -236,24 +235,44 @@ namespace IronPython.Runtime {
                     // add DLLs directory for user-defined extention modules
                     path.append(Path.Combine(entry, "DLLs"));
 
+                    // Prefer the configured sibling stdlib checkout in all build configurations.
+                    string configuredStdLib = Environment.GetEnvironmentVariable("CYBERSTONE_IRONPYTHON_STDLIB");
+                    if (!string.IsNullOrEmpty(configuredStdLib)) {
+                        string configuredStdLibPath = Path.Combine(configuredStdLib, "lib");
+                        if (Directory.Exists(configuredStdLibPath))
+                            path.append(configuredStdLibPath);
+                    }
+
 #if DEBUG
-                    // For developer use, add src/core/IronPython.StdLib/lib
-                    string devStdLib = Path.Combine(entry, @"../../../src/core/IronPython.StdLib/lib");
-                    if (Directory.Exists(devStdLib))
-                        path.append(devStdLib);
+                    // For developer use, also probe the conventional sibling checkout.
+                    string siblingStdLib = Path.Combine(entry, @"../../../../IronPython.StdLib/lib");
+                    if (Directory.Exists(siblingStdLib))
+                        path.append(siblingStdLib);
+
+                    // Compatibility with the previous in-repository submodule layout.
+                    string legacyStdLib = Path.Combine(entry, @"../../../src/core/IronPython.StdLib/lib");
+                    if (Directory.Exists(legacyStdLib))
+                        path.append(legacyStdLib);
 #else
                     if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
-                        var dirs = new string[] { "lib", "DLLs" };
+                        var dirs = new[] { "lib", "DLLs" };
                         var version = CurrentVersion.ReleaseLevel == "final" ? $"{CurrentVersion.Major}.{CurrentVersion.Minor}.{CurrentVersion.Micro}" : $"{CurrentVersion.Major}.{CurrentVersion.Minor}.{CurrentVersion.Micro}-{CurrentVersion.ReleaseLevel}{CurrentVersion.ReleaseSerial}";
-                        foreach (var dir in dirs) {
-                            var p = $"/Library/Frameworks/IronPython.framework/Versions/{version}/{dir}";
-                            if (Directory.Exists(p)) {
-                                path.append(p);
+                        foreach (var framework in new[] { "IronPython", "CyberStone.IronPython" }) {
+                            foreach (var dir in dirs) {
+                                var p = $"/Library/Frameworks/{framework}.framework/Versions/{version}/{dir}";
+                                if (Directory.Exists(p)) {
+                                    path.append(p);
+                                }
                             }
                         }
                     } else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) {
                         var version = $"{CurrentVersion.Major}.{CurrentVersion.Minor}";
-                        var dirs = new string[] { $"/usr/lib/ironpython{version}", $"/usr/share/ironpython{version}/DLLs" };
+                        var dirs = new[] {
+                            $"/usr/lib/ironpython{version}",
+                            $"/usr/lib/cyberstone-ironpython{version}",
+                            $"/usr/share/ironpython{version}/DLLs",
+                            $"/usr/share/cyberstone-ironpython{version}/DLLs"
+                        };
                         foreach (var dir in dirs) {
                             if (Directory.Exists(dir)) {
                                 path.append(dir);
@@ -331,8 +350,8 @@ namespace IronPython.Runtime {
 #if PYTHON_36_OR_GREATER
                     ImportLibBootstrapExternal = _frozen_importlib_external;
 #endif
-                } catch (Exception exception) {
-                    Debug.WriteLine("Failed to bootstrap importlib: {0}", exception);
+                } catch {
+                    Debug.Fail("Failed to bootstrap importlib");
                 }
 
                 PythonModule LoadModuleFromResource(string name, string resourceName) {
@@ -1232,7 +1251,21 @@ namespace IronPython.Runtime {
             object warnings = null;
             try {
                 if (!_importWarningThrows) {
-                    warnings = Importer.ImportModule(SharedContext, new PythonDictionary(), "warnings", false, 0);
+                    if (!SystemStateModules.TryGetValue("warnings", out warnings)
+                        || warnings is null) {
+                        warnings = Importer.ImportModule(
+                            SharedContext,
+                            new PythonDictionary(),
+                            "warnings",
+                            false,
+                            0);
+                    }
+                    if (warnings is not null
+                        && !PythonOps.TryGetBoundAttr(SharedContext, warnings, "filters", out _)) {
+                        // warnings.py imports modules that can emit warnings. During that
+                        // recursive import the module exists but is not initialized yet.
+                        warnings = null;
+                    }
                 }
             } catch {
                 // don't repeatedly import after it fails
@@ -1435,7 +1468,7 @@ namespace IronPython.Runtime {
             var pythonEx = PythonExceptions.ToPython(exception);
             seen.Add(pythonEx);
 
-            var chained = pythonEx.HasCause ? pythonEx.__cause__ : pythonEx.__suppress_context__ ? null : pythonEx.RawContext;
+            var chained = pythonEx.HasCause ? pythonEx.Cause : pythonEx.SuppressContext ? null : pythonEx.RawContext;
             if (chained is not null && !seen.Contains(chained)) {
                 result.AppendLine(FormatException(chained.GetClrException(), seen));
                 result.AppendLine();

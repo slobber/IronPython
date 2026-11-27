@@ -193,7 +193,8 @@ namespace IronPython.Modules {
         private const int FVS_MASK = 0x4;
         private const int FVS_HAVE_SPEC = 0x4;
 
-        public static int stack_effect(CodeContext context, int opcode, object? oparg = null) {
+        public static int stack_effect(CodeContext context, [NotNone] object opcodeObject, object? oparg = null) {
+            int opcode = checked((int)PythonOps.ToIndex(opcodeObject));
             int ioparg = 0;
 
             if (opcode >= HAVE_ARGUMENT) {
@@ -201,7 +202,7 @@ namespace IronPython.Modules {
                     throw PythonOps.ValueError("stack_effect: opcode requires oparg but oparg was not specified");
                 }
 
-                if (!PythonOps.TryToInt(oparg, out BigInteger bioparg)) {
+                if (!PythonOps.TryToIndex(oparg, out BigInteger bioparg)) {
                     throw PythonOps.TypeError($"an integer is required (got type {PythonOps.GetPythonTypeName(oparg)})");
                 }
                 ioparg = (int)bioparg;

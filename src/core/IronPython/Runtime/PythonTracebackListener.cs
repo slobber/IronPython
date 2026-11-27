@@ -206,6 +206,17 @@ namespace IronPython.Runtime {
 
         #endregion
 
+        private static bool IsPushedByCaller(
+            List<FunctionStack> thread,
+            FunctionCode code) {
+            if (!code.IsModule || thread.Count == 0) {
+                return false;
+            }
+
+            FunctionStack top = thread[thread.Count - 1];
+            return top.Code == code && top.Frame is null;
+        }
+
 
         /// <summary>
         ///   Gets the frame object of the frame stack entry at <paramref name="index"/>, creating it if needed.

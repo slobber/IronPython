@@ -25,7 +25,9 @@ namespace IronPython.Modules {
 
         public static object? ConnectNamedPipe(BigInteger handle, bool overlapped = false) {
             if (overlapped) {
-                throw new NotImplementedException();
+                var result = new PythonOverlapped.Overlapped(null);
+                result.ConnectNamedPipe(handle);
+                return result;
             }
             else {
                 var result = ConnectNamedPipe(checked((IntPtr)(long)handle), IntPtr.Zero);
@@ -47,10 +49,10 @@ namespace IronPython.Modules {
             return (long)handle;
         }
 
-        public static BigInteger CreateNamedPipe([NotNone] string name, int open_mode, int pipe_mode, int max_instances, int out_buffer_size, int in_buffer_size, int default_timeout, int security_attributes) {
+        public static BigInteger CreateNamedPipe([NotNone] string name, int open_mode, int pipe_mode, int max_instances, int out_buffer_size, int in_buffer_size, uint default_timeout, int security_attributes) {
             if (security_attributes != 0) throw new NotImplementedException();
 
-            var handle = CreateNamedPipePI(name, (uint)open_mode, (uint)pipe_mode, (uint)max_instances, (uint)out_buffer_size, (uint)in_buffer_size, (uint)default_timeout, IntPtr.Zero);
+            var handle = CreateNamedPipePI(name, (uint)open_mode, (uint)pipe_mode, (uint)max_instances, (uint)out_buffer_size, (uint)in_buffer_size, default_timeout, IntPtr.Zero);
 
             if (handle == new IntPtr(-1)) throw PythonNT.GetLastWin32Error();
 
@@ -230,8 +232,10 @@ namespace IronPython.Modules {
             if (!result) throw PythonNT.GetLastWin32Error();
         }
 
-        public static int WaitForSingleObject(BigInteger handle, int dwMilliseconds) {
-            return WaitForSingleObjectPI(new IntPtr((long)handle), dwMilliseconds);
+        public static int WaitForSingleObject(BigInteger handle, uint dwMilliseconds) {
+            return WaitForSingleObjectPI(
+                new IntPtr((long)handle),
+                unchecked((int)dwMilliseconds));
         }
 
         public static void SetNamedPipeHandleState(BigInteger named_pipe, object? mode, object? max_collection_count, object? collect_data_timeout) {
@@ -384,8 +388,8 @@ namespace IronPython.Modules {
         public const int FILE_GENERIC_WRITE = 0x120116;
         public const int GENERIC_READ = unchecked((int)0x80000000);
         public const int GENERIC_WRITE = 0x40000000;
-        public const int INFINITE = unchecked((int)0xffffffff);
-        public const int NMPWAIT_WAIT_FOREVER = unchecked((int)0xffffffff);
+        public const uint INFINITE = 0xffffffff;
+        public const uint NMPWAIT_WAIT_FOREVER = 0xffffffff;
         public const int NULL = 0x0;
         public const int OPEN_EXISTING = 0x3;
         public const int PIPE_ACCESS_DUPLEX = 0x3;
@@ -396,7 +400,7 @@ namespace IronPython.Modules {
         public const int PIPE_WAIT = 0x0;
         public const int PROCESS_ALL_ACCESS = 0x1f0fff;
         public const int PROCESS_DUP_HANDLE = 0x40;
-        public const int STARTF_FORCEONFEEDBACK = 0x40;
+        public const int STARTF_FORCEONFEEDBACK = 0x2;
         public const int STARTF_FORCEOFFFEEDBACK = 0x80;
         public const int STARTF_USESHOWWINDOW = 0x1;
         public const int STARTF_USESTDHANDLES = 0x100;

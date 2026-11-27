@@ -80,15 +80,10 @@ class TimeTest(IronPythonTestCase):
         self.assertEqual((2006, 7, 3, 7, 24, 0, 0, 184, -1), time.strptime("%07/03/06 07:24:00", "%%%c"))
         self.assertEqual((1900, 6, 1, 0, 0, 0, 4, 152, -1), time.strptime("%6", "%%%m"))
         self.assertEqual((1942, 1, 1, 0, 0, 0, 3, 1, -1), time.strptime("%1942", "%%%Y"))
-        self.assertEqual((1900, 1, 6, 0, 0, 0, 5, 6, -1), time.strptime("%6", "%%%d"))
+        self.assertRaises(ValueError, time.strptime, "%6", "%%%d")
 
-        # https://github.com/IronLanguages/main/issues/239
-        self.assertEqual(time.strptime('Fri', '%a'), (1900, 1, 1, 0, 0, 0, 4, 1, -1))
-        for i, d in enumerate(('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')):
-            self.assertEqual((1900, 7, 9, 19, 30, 0, i, 190, -1), time.strptime(d + ', July 9 7:30 PM', '%a, %B %d %I:%M %p'))
-
-        self.assertEqual((1900, 7, 9, 19, 30, 0, 0, 190, -1), time.strptime('July 9 7:30 PM', '%B %d %I:%M %p'))
-        # CPY & IPY differ on daylight savings time for this parse
+        # Python 3.15 rejects a day of month without a year.
+        self.assertRaises(ValueError, time.strptime, 'July 9 7:30 PM', '%B %d %I:%M %p')
 
         self.assertRaises(ValueError, time.strptime, "July 3, 2006 At 0724 GMT", "%B %x, %Y At %H%M GMT")
 

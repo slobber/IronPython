@@ -56,6 +56,7 @@ namespace IronPython.Modules {
             PythonContext context,
             PythonDictionary moduleDict) {
             _install_match_args(DefaultContext.Default);
+            moduleDict[nameof(Builtin.Ellipsis)] = Builtin.Ellipsis;
         }
 
         public static bool _is_deleted(object value) => false;
@@ -188,36 +189,23 @@ namespace IronPython.Modules {
                 }
 
                 PythonType pythonType = DynamicHelpers.GetPythonTypeFromType(type);
-                if (type.IsAbstract) {
-                    string abstractDocumentation =
-                        AstDocumentation.GetDocumentation(pythonType.Name);
-                    if (abstractDocumentation is not null) {
-                        pythonType.SetSystemMember(
-                            "__doc__",
-                            abstractDocumentation);
-                    }
-                    continue;
+                AST instance = type.IsAbstract ? null : CreateMetadataInstance(type);
+                PythonTuple fields = instance?._fields ?? PythonTuple.EMPTY;
+                PythonTuple attributes = instance?._attributes;
+                if (attributes is null || attributes.Count == 0) {
+                    attributes = GetDefaultAttributes(type);
                 }
 
-                AST instance = (AST)Activator.CreateInstance(type, nonPublic: true);
-                pythonType.SetSystemMember(
-                    "__match_args__",
-                    instance._fields);
-                pythonType.SetSystemMember(
-                    "_fields",
-                    instance._fields);
-                pythonType.SetSystemMember(
-                    "_attributes",
-                    instance._attributes);
+                AstNodeInitializer.RegisterMetadata(type, fields, attributes);
+                pythonType.SetSystemMember("__match_args__", fields);
+                pythonType.SetSystemMember("_fields", fields);
+                pythonType.SetSystemMember("_attributes", attributes);
                 pythonType.SetSystemMember(
                     "_field_types",
-                    AstNodeInitializer.CreateFieldTypes(
-                        pythonType,
-                        instance._fields));
+                    AstNodeInitializer.CreateFieldTypes(pythonType, fields));
                 pythonType.SetSystemAnnotations(
-                    AstNodeInitializer.CreateFieldTypes(
-                        pythonType,
-                        instance._fields));
+                    AstNodeInitializer.CreateFieldTypes(pythonType, fields));
+
                 string documentation = AstDocumentation.GetDocumentation(
                     pythonType.Name);
                 if (documentation is not null) {
@@ -225,16 +213,51 @@ namespace IronPython.Modules {
                         "__doc__",
                         documentation);
                 }
-                if (instance._attributes.Contains(nameof(AST.lineno))) {
-                    pythonType.SetSystemMember(
-                        "_attributes",
-                        PythonTuple.MakeTuple(
-                            nameof(AST.lineno),
-                            nameof(AST.col_offset),
-                            nameof(AST.end_lineno),
-                            nameof(AST.end_col_offset)));
-                }
             }
+
+            static AST CreateMetadataInstance(Type type) {
+                if (type.GetField(
+                        "Instance",
+                        System.Reflection.BindingFlags.Static
+                            | System.Reflection.BindingFlags.Public
+                            | System.Reflection.BindingFlags.NonPublic)
+                    ?.GetValue(null) is AST singleton) {
+                    return singleton;
+                }
+
+                if (type.GetConstructor(
+                        System.Reflection.BindingFlags.Instance
+                            | System.Reflection.BindingFlags.Public
+                            | System.Reflection.BindingFlags.NonPublic,
+                        binder: null,
+                        Type.EmptyTypes,
+                        modifiers: null) is not null) {
+                    return (AST)Activator.CreateInstance(type, nonPublic: true);
+                }
+
+                return (AST)System.Runtime.CompilerServices.RuntimeHelpers
+                    .GetUninitializedObject(type);
+            }
+
+            static PythonTuple GetDefaultAttributes(Type type) {
+                if (typeof(expr).IsAssignableFrom(type)
+                    || typeof(stmt).IsAssignableFrom(type)
+                    || typeof(mod).IsAssignableFrom(type)
+                    || typeof(pattern).IsAssignableFrom(type)
+                    || typeof(type_param).IsAssignableFrom(type)
+                    || typeof(alias).IsAssignableFrom(type)
+                    || typeof(keyword).IsAssignableFrom(type)
+                    || typeof(ArgType).IsAssignableFrom(type)) {
+                    return PythonTuple.MakeTuple(
+                        nameof(AST.lineno),
+                        nameof(AST.col_offset),
+                        nameof(AST.end_lineno),
+                        nameof(AST.end_col_offset));
+                }
+
+                return PythonTuple.EMPTY;
+            }
+
         }
 
         public static bool _is_abstract([NotNone] PythonType type)
@@ -418,8 +441,16 @@ namespace IronPython.Modules {
             }
 
             public void __setstate__(PythonDictionary state) {
-                restoreProperties(_attributes, state);
-                restoreProperties(_fields, state);
+                restoreProperties(
+                    AstNodeInitializer.GetAttributes(
+                        GetType(),
+                        _attributes),
+                    state);
+                restoreProperties(
+                    AstNodeInitializer.GetFields(
+                        GetType(),
+                        _fields),
+                    state);
             }
 
             internal void restoreProperties(IEnumerable<object> names, IDictionary source) {
@@ -452,13 +483,25 @@ namespace IronPython.Modules {
 
             internal PythonDictionary getstate() {
                 PythonDictionary d = new PythonDictionary(10);
-                storeProperties(_fields, d);
-                storeProperties(_attributes, d);
+                storeProperties(
+                    AstNodeInitializer.GetFields(
+                        GetType(),
+                        _fields),
+                    d);
+                storeProperties(
+                    AstNodeInitializer.GetAttributes(
+                        GetType(),
+                        _attributes),
+                    d);
                 return d;
             }
 
             public virtual object/*!*/ __reduce__() {
-                return PythonTuple.MakeTuple(DynamicHelpers.GetPythonType(this), PythonTuple.EMPTY, getstate());
+                object[] constructorArgs = new object[_fields.Count];
+                return PythonTuple.MakeTuple(
+                    DynamicHelpers.GetPythonType(this),
+                    PythonTuple.MakeTuple(constructorArgs),
+                    getstate());
             }
 
             public virtual object/*!*/ __reduce_ex__(int protocol) {

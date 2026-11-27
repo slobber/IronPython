@@ -112,7 +112,7 @@ namespace IronPython.Compiler.Ast {
             }
         }
 
-        internal override int PosOnlyArgCount {
+        internal override int PositionalOnlyArgCount {
             get {
                 int argCount = 0;
                 while (argCount < _parameters.Length
@@ -892,18 +892,21 @@ namespace IronPython.Compiler.Ast {
                     // The AsyncInterruptSource is shared by AsyncExpression, which threads it into AsyncHelpers.DriveAsync,
                     // and PythonCoroutine, which uses it to implement coro.throw(exc).
                     var interrupts = MSAst.Expression.Variable(typeof(Microsoft.Scripting.Runtime.AsyncInterruptSource), "$interrupts");
-                    var asyncBody = AstUtils.Async(Name, body, interrupts);
+                    var coordinator = MSAst.Expression.Variable(typeof(Microsoft.Scripting.Runtime.AsyncSuspensionCoordinator), "$asyncCoordinator");
+                    var asyncBody = AstUtils.Async(Name, body, interrupts, coordinator: coordinator);
                     if (asyncFrame is not null) {
                         asyncBody = asyncBody.WithObserver(asyncFrame);
                     }
                     body = MSAst.Expression.Block(
-                        [interrupts],
+                        [interrupts, coordinator],
                         MSAst.Expression.Assign(interrupts, MSAst.Expression.New(typeof(Microsoft.Scripting.Runtime.AsyncInterruptSource))),
+                        MSAst.Expression.Assign(coordinator, MSAst.Expression.New(typeof(Microsoft.Scripting.Runtime.AsyncSuspensionCoordinator))),
                         Ast.Call(
                             AstMethods.MakeAsyncCoroutine,
                             _functionParam,
                             MSAst.Expression.Lambda<Func<Task<object>>>(asyncBody),
-                            interrupts));
+                            interrupts,
+                            coordinator));
                 }
                 if (asyncFrame is not null) {
                     // A new AsyncBodyFrame for each call, so that each coroutine or async generator moves its own frame.

@@ -728,7 +728,12 @@ finally:
         self.assertRaises(AssertionError, mbro.Run, 'raise AssertionError')
         import builtins
 
-        special_types = [UnicodeTranslateError, UnicodeEncodeError, UnicodeDecodeError] # unicode exceptions require more args...
+        special_types = [
+            UnicodeTranslateError,
+            UnicodeEncodeError,
+            UnicodeDecodeError,
+            BaseExceptionGroup,
+            ExceptionGroup]  # these exceptions require more args
         exception_types = [x for x in builtins.__dict__.values() if isinstance(x, type) and issubclass(x, BaseException) and x not in special_types]
 
         for eh in exception_types:
@@ -743,7 +748,12 @@ finally:
         import builtins
 
         #special cases - do not test these like everything else
-        special_types = [UnicodeTranslateError, UnicodeEncodeError, UnicodeDecodeError]
+        special_types = [
+            UnicodeTranslateError,
+            UnicodeEncodeError,
+            UnicodeDecodeError,
+            BaseExceptionGroup,
+            ExceptionGroup]
         exception_types = [x for x in builtins.__dict__.values() if isinstance(x, type) and issubclass(x, BaseException) and x not in special_types]
 
         #run a few sanity checks

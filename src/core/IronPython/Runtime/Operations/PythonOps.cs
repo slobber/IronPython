@@ -352,7 +352,7 @@ namespace IronPython.Runtime.Operations {
             Exception context) {
             if (target.GetPythonException() is PythonExceptions.BaseException targetException
                 && context.GetPythonException() is PythonExceptions.BaseException contextException) {
-                targetException.__context__ = contextException;
+                targetException.Context = contextException;
             }
         }
 
@@ -2964,8 +2964,8 @@ namespace IronPython.Runtime.Operations {
                     suppressContext = true;
                 } else {
                     // only raise ... from ... changes the cause
-                    causeException = baseException.__cause__;
-                    suppressContext = baseException.__suppress_context__;
+                    causeException = baseException.Cause;
+                    suppressContext = baseException.SuppressContext;
                 }
 
                 var contextException = GetRawContextException();
@@ -2977,7 +2977,7 @@ namespace IronPython.Runtime.Operations {
                     // avoid creating cycles through the context chain
                     for (var o = contextException; o is not null; o = o.RawContext) {
                         if (o.RawContext == baseException) {
-                            o.__context__ = null;
+                            o.Context = null;
                             break;
                         }
                     }
@@ -3637,39 +3637,187 @@ namespace IronPython.Runtime.Operations {
         /// that the DLR async runner can drive.
         /// </summary>
         public static Task<object?> AsTaskForAwait(object? value) {
+            if (TryAsTaskForAwait(value, out Task<object?>? task)) {
+                return task;
+            }
 
-            Task<object?>? task = value switch {
+            throw TypeError(
+                "'{0}' object can't be awaited",
+                GetPythonTypeName(value));
+        }
+
+        private static bool TryAsTaskForAwait(
+            object? value,
+            [NotNullWhen(true)] out Task<object?>? task) {
+            task = value switch {
                 null                    => Task.FromResult<object?>(null),
                 PythonCoroutine coro    => coro.AsTask(),
                 Task<object?> to        => to,
                 Task t                  => BoxTaskResult(t),
 #if NETCOREAPP
-                // ValueTask / ValueTask<T>: convert to a regular Task via AsTask() and box Result if needed
                 ValueTask<object?> vto  => vto.AsTask(),
                 ValueTask vt            => BoxTaskResult(vt.AsTask()),
 #endif
                 _                       => null,
             };
-            if (task is not null) return task;
+            if (task is not null) return true;
+
+            if (value is PythonGenerator generator
+                && (generator.gi_code.co_flags
+                    & (int)CompileFlags.CO_ITERABLE_COROUTINE) != 0) {
+                var sawBareYield = new StrongBox<bool>();
+                Task<object?> iteratorTask = DriveAwaitIterator(
+                    generator,
+                    sawBareYield,
+                    Microsoft.Scripting.Runtime.AsyncHelpers
+                        .CurrentCoordinator);
+                if (sawBareYield.Value) {
+                    AsyncSuspensionCoordinator.MarkYield(iteratorTask);
+                }
+                task = iteratorTask;
+                return true;
+            }
+
+            if (TryGetBoundAttr(
+                    value,
+                    "add_done_callback",
+                    out object? addDoneCallback)
+                && TryGetBoundAttr(
+                    value,
+                    "result",
+                    out object? resultMethod)) {
+                task = ObservePythonFuture(
+                    value!,
+                    addDoneCallback!,
+                    resultMethod!);
+                return true;
+            }
 
 #if NETCOREAPP
-            // ValueTask<T> of arbitrary T
             Type valueType = value!.GetType();
-            if (valueType.IsGenericType && valueType.GetGenericTypeDefinition() == typeof(ValueTask<>)) {
+            if (valueType.IsGenericType
+                && valueType.GetGenericTypeDefinition() == typeof(ValueTask<>)) {
                 var asTask = (Task)valueType.GetMethod("AsTask")!.Invoke(value, null)!;
-                return BoxTaskResult(asTask);
+                task = BoxTaskResult(asTask);
+                return true;
             }
 #endif
 
-            // PEP 492 awaitable protocol fallback: any object exposing __await__ that returns an iterator
-            // (user-defined awaitables, and the AsyncEnumeratorAwaitable produced by `async for` over IAsyncEnumerable<T>).
-            // The native Task/coroutine/ValueTask fast paths above mean a plain `await Task` never reaches here.
             if (TryGetBoundAttr(value, "__await__", out object? awaitMethod)) {
                 object? iterator = PythonCalls.Call(DefaultContext.Default, awaitMethod);
-                return DriveAwaitIterator(iterator);
+                task = DriveAwaitIterator(
+                    iterator,
+                    coordinator:
+                        Microsoft.Scripting.Runtime.AsyncHelpers
+                            .CurrentCoordinator);
+                return true;
             }
 
-            throw TypeError("object of type '{0}' can't be used in 'await' expression", PythonOps.GetPythonTypeName(value));
+            return false;
+        }
+
+        private sealed class ObservedFutureState {
+            public readonly TaskCompletionSource<object?> Completion = new();
+            public object? Future;
+            public readonly object ResultMethod;
+
+            public ObservedFutureState(object future, object resultMethod) {
+                Future = future;
+                ResultMethod = resultMethod;
+            }
+        }
+
+        private static readonly ConditionalWeakTable<Task, ObservedFutureState>
+            ObservedFutureTasks = new();
+
+        private static readonly BuiltinFunction ObserveFutureCompletion =
+            BuiltinFunction.MakeFunction(
+                nameof(CompleteObservedFuture),
+                new[] {
+                    typeof(PythonOps).GetMethod(
+                        nameof(CompleteObservedFuture),
+                        System.Reflection.BindingFlags.NonPublic
+                            | System.Reflection.BindingFlags.Static)!
+                },
+                typeof(PythonOps));
+
+        private static Task<object?> ObservePythonFuture(
+            object future,
+            object addDoneCallback,
+            object resultMethod) {
+            var state = new ObservedFutureState(future, resultMethod);
+            ObservedFutureTasks.AddOrUpdate(state.Completion.Task, state);
+            SetAttr(
+                DefaultContext.Default,
+                future,
+                "__ironpython_future_state__",
+                state);
+            PythonCalls.Call(
+                DefaultContext.Default,
+                addDoneCallback,
+                ObserveFutureCompletion);
+            return state.Completion.Task;
+        }
+
+        internal static bool TryCancelObservedFuture(
+            Task task,
+            Exception cancellation) {
+            if (!ObservedFutureTasks.TryGetValue(
+                    task,
+                    out ObservedFutureState? state)
+                || state.Future is not object future
+                || !TryGetBoundAttr(
+                    DefaultContext.Default,
+                    future,
+                    "cancel",
+                    out object? cancel)) {
+                return false;
+            }
+
+            try {
+                object pythonCancellation =
+                    PythonExceptions.ToPython(cancellation);
+                object? message = null;
+                if (TryGetBoundAttr(
+                        DefaultContext.Default,
+                        pythonCancellation,
+                        "args",
+                        out object? args)
+                    && args is PythonTuple tuple
+                    && tuple.Count != 0) {
+                    message = tuple[0];
+                }
+                if (message is null) {
+                    PythonCalls.Call(DefaultContext.Default, cancel);
+                } else {
+                    PythonCalls.Call(DefaultContext.Default, cancel, message);
+                }
+                return true;
+            } catch {
+                return false;
+            }
+        }
+
+        [PythonHidden]
+        private static void CompleteObservedFuture(object future) {
+            CodeContext context = DefaultContext.Default;
+            if (!TryGetBoundAttr(
+                    context,
+                    future,
+                    "__ironpython_future_state__",
+                    out object? value)
+                || value is not ObservedFutureState state) {
+                return;
+            }
+            try {
+                state.Completion.TrySetResult(
+                    PythonCalls.Call(context, state.ResultMethod));
+            } catch (Exception exception) {
+                state.Completion.TrySetException(exception);
+            } finally {
+                state.Future = null;
+                ObservedFutureTasks.Remove(state.Completion.Task);
+            }
         }
 
 
@@ -3682,7 +3830,10 @@ namespace IronPython.Runtime.Operations {
         ///   terminates with <c>StopIteration</c> whose value is the <c>await</c> result. Mirrors the generator-pump <c>AsTask</c>,
         ///   but is async and at the Python-iterator level.
         /// </remarks>
-        private static async Task<object?> DriveAwaitIterator(object? iterator) {
+        private static async Task<object?> DriveAwaitIterator(
+            object? iterator,
+            StrongBox<bool>? sawBareYield = null,
+            AsyncSuspensionCoordinator? coordinator = null) {
             CodeContext context = DefaultContext.Default;
             // Generators feed the awaited result back via send();
             // plain iterators (e.g. iter([])) only support __next__() and ignore sent values.
@@ -3697,13 +3848,31 @@ namespace IronPython.Runtime.Operations {
                 } catch (StopIterationException e) {
                     return StopIterationValue(e);
                 }
-                // A [LightThrowing] __next__/send may return a light-exception sentinel rather than throwing — handle both forms.
-                if (LightExceptions.GetLightException(yielded) is Exception clrExc) {
+                if (LightExceptions.IsLightException(yielded)) {
+                    Exception clrExc = LightExceptions.GetLightException(yielded);
                     if (clrExc is StopIterationException si) return StopIterationValue(si);
                     throw clrExc;
                 }
-                // The yielded value is itself awaitable — drive it and feed the result back in.
-                sendValue = await AsTaskForAwait(yielded);
+                if (yielded is null) {
+                    sendValue = null;
+                    if (sawBareYield is not null) sawBareYield.Value = true;
+                    if (coordinator is not null) {
+                        await coordinator.WaitForBareYield();
+                    } else {
+                        await Task.Yield();
+                    }
+                } else if (TryAsTaskForAwait(
+                        yielded,
+                        out Task<object?>? awaited)) {
+                    sendValue = await awaited;
+                } else if (coordinator is not null) {
+                    if (sawBareYield is not null) sawBareYield.Value = true;
+                    sendValue = await coordinator.WaitForYield(yielded);
+                } else {
+                    throw TypeError(
+                        "'{0}' object can't be awaited",
+                        GetPythonTypeName(yielded));
+                }
             }
 
             static object? StopIterationValue(StopIterationException e)
@@ -3736,8 +3905,18 @@ namespace IronPython.Runtime.Operations {
         ///   The supplied <see cref="AsyncInterruptSource"/> is the one the body's driver,
         ///   <see cref="Microsoft.Scripting.Runtime.AsyncHelpers.DriveAsync"/>, uses — the coroutine uses it to implement <c>coro.throw(exc)</c>.
         /// </remarks>
-        public static PythonCoroutine MakeAsyncCoroutine(PythonFunction function, Func<Task<object?>> taskFactory, AsyncInterruptSource interrupts) {
-            return new PythonCoroutine(taskFactory, function.__name__, function.__code__, interrupts);
+        public static PythonCoroutine MakeAsyncCoroutine(
+            PythonFunction function,
+            Func<Task<object?>> taskFactory,
+            AsyncInterruptSource interrupts,
+            AsyncSuspensionCoordinator coordinator) {
+            return new PythonCoroutine(
+                taskFactory,
+                function.__name__,
+                function.__code__,
+                interrupts,
+                function.Context,
+                coordinator);
         }
 
 
@@ -3902,7 +4081,7 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static FunctionCode MakeFunctionCode(CodeContext/*!*/ context, string name, string documentation, string[] parameterNames, int argCount, FunctionAttributes flags, int startIndex, int endIndex, string path, Delegate code, string[] freeVars, string[] names, string[] cellVars, string[] varNames, int localCount) {
-            Compiler.Ast.SerializedScopeStatement scope = new Compiler.Ast.SerializedScopeStatement(name, parameterNames, argCount, flags, startIndex, endIndex, path, freeVars, names, cellVars, varNames);
+            Compiler.Ast.SerializedScopeStatement scope = new Compiler.Ast.SerializedScopeStatement(name, parameterNames, argCount, 0, flags, startIndex, endIndex, path, freeVars, names, cellVars, varNames);
 
             return new FunctionCode(context.LanguageContext, code, scope, documentation, localCount);
         }
@@ -5211,6 +5390,7 @@ namespace IronPython.Runtime.Operations {
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Security", "CA2104:DoNotDeclareReadOnlyMutableReferenceTypes")]
         public readonly FunctionCode/*!*/ Code;
         public readonly TraceBackFrame? Frame;
+        public readonly int Line;
 
         internal FunctionStack(CodeContext/*!*/ context, FunctionCode/*!*/ code) {
             Assert.NotNull(context, code);
@@ -5218,6 +5398,7 @@ namespace IronPython.Runtime.Operations {
             Context = context;
             Code = code;
             Frame = null;
+            Line = 0;
         }
 
         internal FunctionStack(CodeContext/*!*/ context, FunctionCode/*!*/ code, TraceBackFrame frame) {
@@ -5226,12 +5407,27 @@ namespace IronPython.Runtime.Operations {
             Context = context;
             Code = code;
             Frame = frame;
+            Line = 0;
+        }
+
+        internal FunctionStack(
+            CodeContext/*!*/ context,
+            FunctionCode/*!*/ code,
+            TraceBackFrame? frame,
+            int line) {
+            Assert.NotNull(context, code);
+
+            Context = context;
+            Code = code;
+            Frame = frame;
+            Line = line;
         }
 
         internal FunctionStack(TraceBackFrame frame) {
             Context = frame.Context;
             Code = frame.f_code;
             Frame = frame;
+            Line = 0;
         }
     }
 }

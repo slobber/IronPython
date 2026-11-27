@@ -10,6 +10,8 @@ using IronPython.Compiler.Ast;
 using IronPython.Runtime;
 using Microsoft.Scripting;
 
+using TypeParameterExpression = IronPython.Compiler.Ast.TypeParameterExpression;
+
 namespace IronPython.Compiler {
     public partial class Parser {
         private bool IsTypeAliasStatementStart() {

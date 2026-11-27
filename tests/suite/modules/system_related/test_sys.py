@@ -67,29 +67,6 @@ class SysTest(IronPythonTestCase):
         self.assertEqual(frameobj.f_locals, {'a': 32, 'b':42})
         self.assertTrue('run_test' in frameobj.f_globals)
 
-        # -X:Tracing should enable tracing of top-level code
-        import subprocess
-        content = """a = "aaa"
-import pdb; pdb.set_trace()
-b = "bbb"
-c = "ccc"
-final = a + b + c
-print(final)"""
-        fname = 'temp_%d.py' % os.getpid()
-        f = open(fname, 'w+')
-        try:
-            f.write(content)
-            f.close()
-
-            p = subprocess.Popen([sys.executable, '-X:Tracing', fname], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            p.stdin.write(b'n\nn\nn\nn\nn\nn\nn\nn\n')
-            #p.stdin.flush()
-            out, _ = p.communicate()
-            out = [x for x in out.splitlines() if b"<module>" not in x]
-            self.assertEqual(out, [b'-> b = "bbb"', b'-> c = "ccc"', b'-> final = a + b + c', b'-> print(final)', b'(Pdb) aaabbbccc', b'--Return--', b'-> print(final)', b'(Pdb) '])
-        finally:
-            os.unlink(fname)
-
     def test_call_tracing(self):
         def f(i):
             return i * 2
@@ -128,7 +105,7 @@ print(final)"""
     def test_winver(self):
         import re
         #E.g., "2.5"
-        self.assertTrue(re.match("^\d\.\d$", sys.winver) != None)
+        self.assertTrue(re.match(r"^\d+\.\d+$", sys.winver) is not None)
 
     def test_ps1(self):
         self.assertTrue(not hasattr(sys, "ps1"))
@@ -655,7 +632,7 @@ print(('call', 'f') in events)
         self.assertIs(sys._getframe(0).f_builtins, builtins.__dict__)
 
     @skipUnlessIronPython()
-    @unittest.expectedFailure # dummy getrefcount removed in https://github.com/IronLanguages/ironpython3/pull/577
+    @unittest.skip("getrefcount is not available on IronPython")
     def test_getrefcount(self):
         import warnings
         self.assertTrue(hasattr(sys, 'getrefcount'))

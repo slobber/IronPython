@@ -120,15 +120,15 @@ break"""
 
     def test_assignment_to_none(self):
         expected = [
-            ("can't assign to keyword", "None", 80, self.FatalError),
+            ("cannot assign to None", "None", 80, self.FatalError),
         ]
         actual = self.compile_file("None = 42")
         self.assertEqual(expected, actual)
 
     def test_multiple_erroneous_statements(self):
         expected = [
-            ("can't assign to keyword", "None", 80, self.FatalError),
-            ("can't assign to keyword", "None", 80, self.FatalError),
+            ("cannot assign to None", "None", 80, self.FatalError),
+            ("cannot assign to None", "None", 80, self.FatalError),
         ]
         code = """\
 None = 2
@@ -176,7 +176,7 @@ def foo():
 
     def test_all_together(self):
         expected = [
-            ("can't assign to keyword", "None", 80, self.FatalError),
+            ("cannot assign to None", "None", 80, self.FatalError),
         ]
         code = """\
 None = 2

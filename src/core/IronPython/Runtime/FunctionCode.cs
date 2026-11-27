@@ -64,7 +64,7 @@ namespace IronPython.Runtime {
             _normalDelegate = code;
             _lambda = scope;
             co_argcount = scope.ArgCount;
-            co_posonlyargcount = scope.PosOnlyArgCount;
+            co_posonlyargcount = scope.PositionalOnlyArgCount;
             co_kwonlyargcount = scope.KwOnlyArgCount;
             _initialDoc = documentation;
 
@@ -92,7 +92,7 @@ namespace IronPython.Runtime {
             _initialDoc = documentation;
             _localCount = scope.Variables == null ? 0 : scope.Variables.Count;
             co_argcount = scope.ArgCount;
-            co_posonlyargcount = scope.PosOnlyArgCount;
+            co_posonlyargcount = scope.PositionalOnlyArgCount;
             co_kwonlyargcount = scope.KwOnlyArgCount;
 
             if (tracing.HasValue) {
@@ -393,6 +393,31 @@ namespace IronPython.Runtime {
             }
             return result;
         }
+
+        internal bool ContainsLocalVariable(string name)
+            => _lambda?.Variables?.ContainsKey(name) == true;
+
+        internal IEnumerable<string> LocalVariableNames
+            => _lambda?.Variables is { } variables
+                ? variables.Keys
+                : Array.Empty<string>();
+
+        internal bool IsFreeVariable(string name) {
+            if (_lambda?.FreeVariables is null) {
+                return false;
+            }
+            foreach (var variable in _lambda.FreeVariables) {
+                if (variable.Name == name) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal bool HasFreeVariables
+            => _lambda?.FreeVariables is { Count: > 0 };
+
+        internal int GetTracebackPositionIndex(int line) => -1;
 
         internal bool IsModule {
             get {

@@ -25,6 +25,7 @@ using CompilerMatchValue = IronPython.Compiler.Ast.MatchValue;
 using CompilerPattern = IronPython.Compiler.Ast.Pattern;
 using CompilerExpression = IronPython.Compiler.Ast.Expression;
 using CompilerTypeAliasStatement = IronPython.Compiler.Ast.TypeAliasStatement;
+using TypeParameterExpression = IronPython.Compiler.Ast.TypeParameterExpression;
 
 namespace IronPython.Modules {
     public static partial class _ast {

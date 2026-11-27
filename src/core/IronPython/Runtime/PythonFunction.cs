@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Dynamic;
+using System.Linq;
 using System.Text;
 using System.Threading;
 
@@ -22,14 +23,6 @@ using Ast = System.Linq.Expressions.Expression;
 using SpecialNameAttribute = System.Runtime.CompilerServices.SpecialNameAttribute;
 
 namespace IronPython.Runtime {
-    internal sealed class DeferredAnnotation {
-        public DeferredAnnotation(string source) {
-            Source = source;
-        }
-
-        public string Source { get; }
-    }
-
     /// <summary>
     /// Created for a user-defined function.  
     /// </summary>
@@ -52,7 +45,7 @@ namespace IronPython.Runtime {
         private string _qualname;                       // the qualified name of the method
         private object _doc;                            // the current documentation string
         private PythonDictionary _annotations;          // annotations for the function
-        private bool _annotationsPrepared;
+        private object _annotate;                       // lazy annotation evaluator
 
         private static int[] _depth_fast = new int[20]; // hi-perf thread static data to avoid hitting a real thread static
         [ThreadStatic] private static int DepthSlow;    // current depth stored in a real thread static with fast depth runs out
@@ -64,11 +57,35 @@ namespace IronPython.Runtime {
         /// 
         /// y = func(x.__code__, globals(), 'foo', None, (a, ))
         /// </summary>
-        public PythonFunction(CodeContext context, FunctionCode code, PythonDictionary globals, string name = null, PythonTuple defaults = null, PythonTuple closure = null) {
-            if (closure != null && closure.__len__() != 0) {
-                throw new NotImplementedException("non empty closure argument is not supported");
-            }
-
+        public PythonFunction(
+            CodeContext context,
+            FunctionCode code,
+            PythonDictionary globals,
+            string name = null,
+            object argdefs = null,
+            object closure = null,
+            object kwdefaults = null) {
+            PythonTuple defaultsTuple = argdefs switch {
+                null => null,
+                PythonTuple tuple => tuple,
+                _ => throw PythonOps.TypeError(
+                    "arg 4 must be tuple, not {0}",
+                    PythonOps.GetPythonTypeName(argdefs))
+            };
+            PythonTuple closureTuple = closure switch {
+                null => null,
+                PythonTuple tuple => tuple,
+                _ => throw PythonOps.TypeError(
+                    "arg 5 must be tuple, not {0}",
+                    PythonOps.GetPythonTypeName(closure))
+            };
+            PythonDictionary keywordDefaults = kwdefaults switch {
+                null => null,
+                PythonDictionary dictionary => dictionary,
+                _ => throw PythonOps.TypeError(
+                    "arg 6 must be dict, not {0}",
+                    PythonOps.GetPythonTypeName(kwdefaults))
+            };
             if (globals == context.GlobalDict) {
                 _module = context.Module.GetName();
                 _context = context;
@@ -77,25 +94,77 @@ namespace IronPython.Runtime {
                 _context = new CodeContext(new PythonDictionary(), new ModuleContext(globals, DefaultContext.DefaultPythonContext));
             }
 
-            _defaults = defaults == null ? [] : defaults.ToArray();
+            _defaults = defaultsTuple == null ? [] : defaultsTuple.ToArray();
+            _kwdefaults = keywordDefaults;
             _code = code;
             _doc = code._initialDoc;
             _name = name ?? code.PythonCode.Name;
             _qualname = _name;
             _annotations = new PythonDictionary();
 
-            Closure = null;
-
             var scopeStatement = _code.PythonCode;
-            if (scopeStatement.IsClosure) {
-                throw new NotImplementedException("code containing closures is not supported");
+            int closureCellCount = Math.Max(
+                scopeStatement.NumTupleCells,
+                closureTuple?.Count ?? 0);
+            if (closureCellCount == 0) {
+                Closure = null;
+            } else {
+                var closureCells = new List<object>(
+                    closureCellCount);
+                if (closureTuple is not null) {
+                    closureCells.AddRange(closureTuple);
+                }
+                while (closureCells.Count < closureCellCount) {
+                    closureCells.Add(new ClosureCell());
+                }
+                Closure = MutableTuple.MakeTuple(
+                    MutableTuple.MakeTupleType(
+                        Enumerable.Repeat(
+                            typeof(ClosureCell),
+                            closureCellCount).ToArray()),
+                    closureCells.ToArray());
+            }
+
+            if (scopeStatement.IsClosure && Closure is not null) {
+                int freeVarCount =
+                    scopeStatement.FreeVariables.Count;
+                string[] freeVarNames = Enumerable.Range(
+                        0,
+                        closureCellCount)
+                    .Select(index =>
+                        index < freeVarCount
+                            ? scopeStatement.FreeVariables[index].Name
+                            : index - freeVarCount
+                                < (scopeStatement.CellVariables?.Count ?? 0)
+                                ? scopeStatement.CellVariables[
+                                    index - freeVarCount]
+                                : null)
+                    .ToArray();
+                _context = new CodeContext(
+                    new PythonDictionary(new RuntimeVariablesDictionaryStorage(
+                        Closure,
+                        freeVarNames,
+                        freeVarCount,
+                        -1,
+                        globals._storage)),
+                    new ModuleContext(
+                        globals,
+                        DefaultContext.DefaultPythonContext));
             }
             scopeStatement.RewriteBody(FunctionDefinition.ArbitraryGlobalsVisitorInstance);
 
             FunctionCompatibility = CalculatedCachedCompat();
         }
 
-        internal PythonFunction(CodeContext/*!*/ context, FunctionCode funcInfo, object modName, object[] defaults, PythonDictionary kwdefaults, PythonDictionary annotations, MutableTuple closure) {
+        internal PythonFunction(
+            CodeContext/*!*/ context,
+            FunctionCode funcInfo,
+            object modName,
+            object[] defaults,
+            PythonDictionary kwdefaults,
+            PythonDictionary annotations,
+            MutableTuple closure,
+            object annotate = null) {
             Assert.NotNull(context, funcInfo);
 
             _context = context;
@@ -106,6 +175,7 @@ namespace IronPython.Runtime {
             _name = funcInfo.co_name;
             _qualname = _name;
             _annotations = annotations ?? new PythonDictionary();
+            _annotate = annotate;
 
             Debug.Assert(_defaults.Length <= _code.co_argcount);
             Debug.Assert((__kwdefaults__?.Count ?? 0) <= _code.co_kwonlyargcount);
@@ -128,66 +198,62 @@ namespace IronPython.Runtime {
             }
         }
 
+        public object __builtins__ => _context.GetBuiltinsDict()!;
+
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Usage", "CA2227:CollectionPropertiesShouldBeReadOnly")]
         public PythonDictionary __annotations__ {
             get {
-                PrepareDeferredAnnotations();
+                if (_annotate is not null && _annotations.Count == 0) {
+                    object result;
+                    try {
+                        result = PythonCalls.Call(
+                            _context,
+                            _annotate,
+                            ScriptingRuntimeHelpers.Int32ToObject(1))!;
+                    } catch (Exception e) when (
+                        e.Message.Contains("takes no arguments", StringComparison.Ordinal)) {
+                        throw PythonOps.TypeError(
+                            "__annotate__() takes 0 positional arguments but 1 was given");
+                    }
+                    if (result is not PythonDictionary annotations) {
+                        throw PythonOps.TypeError(
+                            "__annotate__() must return a dict, not {0}",
+                            PythonOps.GetPythonTypeName(result));
+                    }
+                    _annotations = annotations;
+                }
                 return _annotations;
             }
             set {
                 _annotations = value ?? new PythonDictionary();
-                _annotationsPrepared = true;
+                _annotate = null;
             }
         }
 
-        public PythonDictionary __annotate__(CodeContext context, object format) {
-            PrepareDeferredAnnotations();
-            return _annotations;
-        }
-
-        private void PrepareDeferredAnnotations() {
-            if (_annotationsPrepared) {
-                return;
-            }
-
-            List<object> deferredNames = new();
-            foreach (KeyValuePair<object, object> pair in _annotations) {
-                if (pair.Value is DeferredAnnotation) {
-                    deferredNames.Add(pair.Key);
+        public object __annotate__ {
+            get => _annotate;
+            set {
+                if (value is not null
+                    && !PythonOps.IsCallable(_context, value)) {
+                    throw PythonOps.TypeError(
+                        "__annotate__ must be callable or None");
+                }
+                _annotate = value;
+                if (value is not null) {
+                    _annotations = new PythonDictionary();
                 }
             }
+        }
 
-            if (deferredNames.Count == 0) {
-                _annotationsPrepared = true;
-                return;
-            }
+        [SpecialName, PropertyMethod]
+        public void Delete__annotations__() {
+            _annotations = new PythonDictionary();
+            _annotate = null;
+        }
 
-            if (!_context.LanguageContext.SystemStateModules.TryGetValue(
-                    "annotationlib",
-                    out object annotationlib)
-                || annotationlib is null) {
-                return;
-            }
-
-            object forwardRefType = PythonOps.GetBoundAttr(_context, annotationlib, "ForwardRef");
-            object formatType = PythonOps.GetBoundAttr(_context, annotationlib, "Format");
-            object forwardRefFormat = PythonOps.GetBoundAttr(_context, formatType, "FORWARDREF");
-            foreach (object name in deferredNames) {
-                DeferredAnnotation annotation = (DeferredAnnotation)_annotations[name];
-                object forwardRef = PythonCalls.CallWithKeywordArgs(
-                    _context,
-                    forwardRefType,
-                    [annotation.Source, this],
-                    ["owner"]);
-                object evaluate = PythonOps.GetBoundAttr(_context, forwardRef, "evaluate");
-                _annotations[name] = PythonCalls.CallWithKeywordArgs(
-                    _context,
-                    evaluate,
-                    [this, forwardRefFormat],
-                    ["owner", "format"]);
-            }
-
-            _annotationsPrepared = true;
+        [SpecialName, PropertyMethod]
+        public void Delete__annotate__() {
+            _annotate = null;
         }
 
         [PropertyMethod, SpecialName, System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Performance", "CA1822:MarkMembersAsStatic")]
@@ -220,11 +286,16 @@ namespace IronPython.Runtime {
         public object __closure__ {
             get {
                 if (Context.Dict._storage is RuntimeVariablesDictionaryStorage storage) {
-                    object[] res = new object[storage.Names.Length];
-                    for (int i = 0; i < res.Length; i++) {
-                        res[i] = storage.GetCell(i);
+                    var cells = new List<object>();
+                    foreach (object name in _code.co_freevars) {
+                        if (name is string freeVariable
+                            && storage.TryGetCell(
+                                freeVariable,
+                                out ClosureCell cell)) {
+                            cells.Add(cell);
+                        }
                     }
-                    return PythonTuple.MakeTuple(res);
+                    return PythonTuple.MakeTuple(cells.ToArray());
                 }
 
                 return null;
@@ -257,6 +328,17 @@ namespace IronPython.Runtime {
             get { return EnsureDict(); }
             set {
                 _dict = value ?? throw PythonOps.TypeError("__dict__ must be set to a dictionary, not a '{0}'", PythonOps.GetPythonTypeName(value));
+            }
+        }
+
+        public PythonTuple __type_params__ {
+            get {
+                if (_dict is not null
+                    && _dict.TryGetValue("__type_params__", out object value)
+                    && value is PythonTuple typeParameters) {
+                    return typeParameters;
+                }
+                return PythonTuple.MakeTuple();
             }
         }
 
@@ -471,31 +553,6 @@ namespace IronPython.Runtime {
             get { return _defaults; }
         }
 
-        internal Exception BadArgumentError(int count) {
-            int required = NormalArgumentCount - Defaults.Length;
-            if (count < required) {
-                return MissingArgumentError(count);
-            }
-            if (count > NormalArgumentCount) {
-                string range = required == NormalArgumentCount
-                    ? NormalArgumentCount.ToString()
-                    : $"from {required} to {NormalArgumentCount}";
-                return PythonOps.TypeError(
-                    "{0}() takes {1} positional argument{2} but {3} were given",
-                    __name__,
-                    range,
-                    NormalArgumentCount == 1 ? string.Empty : "s",
-                    count);
-            }
-            return BinderOps.TypeErrorForIncorrectArgumentCount(
-                __name__,
-                NormalArgumentCount,
-                Defaults.Length,
-                count,
-                ExpandListPosition != -1,
-                false);
-        }
-
         internal Exception MissingArgumentError(int provided) {
             int required = NormalArgumentCount - Defaults.Length;
             int missing = required - provided;
@@ -503,7 +560,6 @@ namespace IronPython.Runtime {
             for (int i = provided; i < required; i++) {
                 names.Add(ArgNames[i]);
             }
-
             return MissingArgumentError(names);
         }
 
@@ -511,18 +567,23 @@ namespace IronPython.Runtime {
             string missingName,
             PythonDictionary provided) {
             int required = NormalArgumentCount - Defaults.Length;
-            int firstMissing = Array.IndexOf(ArgNames, missingName, 0, required);
+            int firstMissing = Array.IndexOf(
+                ArgNames,
+                missingName,
+                0,
+                required);
             if (firstMissing < 0) {
-                return MissingArgumentError(new List<string> { missingName });
+                return MissingArgumentError(
+                    new List<string> { missingName });
             }
 
             var names = new List<string>();
             for (int i = firstMissing; i < required; i++) {
-                if (i == firstMissing || !provided.ContainsKey(ArgNames[i])) {
+                if (i == firstMissing
+                    || !provided.ContainsKey(ArgNames[i])) {
                     names.Add(ArgNames[i]);
                 }
             }
-
             return MissingArgumentError(names);
         }
 
@@ -537,10 +598,11 @@ namespace IronPython.Runtime {
                 foreach (string name in names) {
                     quoted.Add($"'{name}'");
                 }
-                formatted = string.Join(", ", quoted.GetRange(0, quoted.Count - 1))
+                formatted = string.Join(
+                        ", ",
+                        quoted.GetRange(0, quoted.Count - 1))
                     + $", and {quoted[^1]}";
             }
-
             return PythonOps.TypeError(
                 "{0}() missing {1} required positional argument{2}: {3}",
                 __name__,
@@ -549,19 +611,11 @@ namespace IronPython.Runtime {
                 formatted);
         }
 
+        internal Exception BadArgumentError(int count) {
+            return BinderOps.TypeErrorForIncorrectArgumentCount(__name__, NormalArgumentCount, Defaults.Length, count, ExpandListPosition != -1, false);
+        }
+
         internal Exception BadKeywordArgumentError(int count) {
-            int required = NormalArgumentCount - Defaults.Length;
-            if (count < required) {
-                return MissingArgumentError(count);
-            }
-            if (count > NormalArgumentCount && KeywordOnlyArgumentCount > 0) {
-                return PythonOps.TypeError(
-                    "{0}() takes {1} positional arguments but {2} positional arguments (and {3} keyword-only arguments) were given",
-                    __name__,
-                    NormalArgumentCount,
-                    count,
-                    KeywordOnlyArgumentCount);
-            }
             return BinderOps.TypeErrorForIncorrectArgumentCount(__name__, NormalArgumentCount, Defaults.Length, count, ExpandListPosition != -1, true);
         }
 
@@ -657,7 +711,10 @@ namespace IronPython.Runtime {
         #region ICodeFormattable Members
 
         public string/*!*/ __repr__(CodeContext/*!*/ context) {
-            return string.Format("<function {0} at {1}>", __name__, PythonOps.HexId(this));
+            string name = string.IsNullOrEmpty(__qualname__)
+                ? __name__
+                : __qualname__;
+            return string.Format("<function {0} at {1}>", name, PythonOps.HexId(this));
         }
 
         #endregion
@@ -676,7 +733,11 @@ namespace IronPython.Runtime {
         [PythonHidden]
         public object Value;
 
-        internal ClosureCell(object value) {
+        public ClosureCell() {
+            Value = Uninitialized.Instance;
+        }
+
+        public ClosureCell([NotNone] object value) {
             Value = value;
         }
 

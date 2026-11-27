@@ -271,6 +271,23 @@ namespace IronPython.Modules {
             public const int C_RAISE = 1 << 16;
         }
 
+        private sealed class CoroutineOriginTrackingState {
+            public int Depth;
+        }
+
+        private static readonly ConditionalWeakTable<
+            PythonContext,
+            CoroutineOriginTrackingState> _coroutineOriginTracking = new();
+
+        private sealed class AsyncGeneratorHookState {
+            public object FirstIter;
+            public object Finalizer;
+        }
+
+        private static readonly ConditionalWeakTable<
+            PythonContext,
+            AsyncGeneratorHookState> _asyncGeneratorHooks = new();
+
         private sealed class LazyImportState {
             public string Mode = "normal";
             public object Filter;
@@ -627,11 +644,30 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             return context.LanguageContext.GetTrace();
         }
 
+        public static int get_coroutine_origin_tracking_depth(
+            CodeContext context) {
+            return _coroutineOriginTracking
+                .GetOrCreateValue(context.LanguageContext)
+                .Depth;
+        }
+
+        public static void set_coroutine_origin_tracking_depth(
+            CodeContext context,
+            int depth) {
+            if (depth < 0) {
+                throw PythonOps.ValueError("depth must be non-negative");
+            }
+            _coroutineOriginTracking
+                .GetOrCreateValue(context.LanguageContext)
+                .Depth = depth;
+        }
+
         public static PythonTuple get_asyncgen_hooks(CodeContext context) {
-            PythonContext pyContext = context.LanguageContext;
+            AsyncGeneratorHookState state = _asyncGeneratorHooks
+                .GetOrCreateValue(context.LanguageContext);
             return PythonTuple.MakeTuple(
-                pyContext.AsyncGenFirstIterHook,
-                pyContext.AsyncGenFinalizerHook);
+                state.FirstIter,
+                state.Finalizer);
         }
 
         public static void set_asyncgen_hooks(
@@ -651,9 +687,12 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
                     PythonOps.GetPythonTypeName(finalizer));
             }
 
-            PythonContext pyContext = context.LanguageContext;
-            pyContext.AsyncGenFirstIterHook = firstiter;
-            pyContext.AsyncGenFinalizerHook = finalizer;
+            AsyncGeneratorHookState state = _asyncGeneratorHooks
+                .GetOrCreateValue(context.LanguageContext);
+            lock (state) {
+                state.FirstIter = firstiter;
+                state.Finalizer = finalizer;
+            }
         }
 
         public static void setrecursionlimit(CodeContext/*!*/ context, int limit) {
