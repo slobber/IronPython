@@ -131,7 +131,7 @@ namespace IronPythonTest.Cases {
         private int RunTestImpl(TestInfo testcase) {
             var isolationLevel = testcase.Options.IsolationLevel;
             if (testcase.Options.Arguments is null
-                && IsNestedTestPackage(testcase.Path)) {
+                && IsCPythonNestedTestPackage(testcase.Path)) {
                 isolationLevel = TestIsolationLevel.PROCESS;
             }
             // when RUN_IGNORED is set, always isolate ignored tests
@@ -296,19 +296,24 @@ namespace IronPythonTest.Cases {
         }
 
         private static string GetDefaultArguments(string path) {
-            if (IsNestedTestPackage(path)) {
+            if (IsCPythonNestedTestPackage(path)) {
                 return "-m \"$(TEST_MODULE)\"";
             }
             return "\"$(TEST_FILE)\"";
         }
 
-        private static bool IsNestedTestPackage(string path) {
-            string parent = Path.GetDirectoryName(path) ?? string.Empty;
+        private static bool IsCPythonNestedTestPackage(string path) {
             string testRoot = CPythonTestEnvironment.TestRoot;
-            return !string.Equals(
-                    Path.GetFullPath(parent),
-                    Path.GetFullPath(testRoot),
-                    StringComparison.OrdinalIgnoreCase)
+            if (testRoot.Length == 0) {
+                return false;
+            }
+
+            testRoot = Path.GetFullPath(testRoot);
+            string parent = Path.GetDirectoryName(path) ?? string.Empty;
+            string fullParent = Path.GetFullPath(parent);
+            string testRootPrefix = Path.TrimEndingDirectorySeparator(testRoot)
+                + Path.DirectorySeparatorChar;
+            return fullParent.StartsWith(testRootPrefix, StringComparison.OrdinalIgnoreCase)
                 && File.Exists(Path.Combine(parent, "__init__.py"));
         }
 
