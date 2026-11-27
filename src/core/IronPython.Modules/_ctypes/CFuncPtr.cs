@@ -935,7 +935,7 @@ namespace IronPython.Modules {
                     return string.Format("<COM method offset {0}: {1} at {2}>", _comInterfaceIndex, DynamicHelpers.GetPythonType(this).Name, _id);
                 }
 
-                return ObjectOps.__repr__(this);
+                return ObjectOps.__repr__(context, this);
             }
         }
     }

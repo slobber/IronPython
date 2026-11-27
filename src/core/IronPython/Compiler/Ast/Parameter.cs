@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Collections.Generic;
+using System.Diagnostics;
 
 using Microsoft.Scripting;
 
@@ -17,6 +18,7 @@ namespace IronPython.Compiler.Ast {
 
     public enum ParameterKind {
         Normal,
+        PositionalOnly,
         List,
         Dictionary,
         KeywordOnly,
@@ -26,7 +28,7 @@ namespace IronPython.Compiler.Ast {
     /// Parameter base class
     /// </summary>
     public class Parameter : Node {
-        protected readonly ParameterKind _kind;
+        protected ParameterKind _kind;
         protected Expression _defaultValue;
 
         public Parameter(string name)
@@ -55,6 +57,15 @@ namespace IronPython.Compiler.Ast {
         public bool IsDictionary => _kind == ParameterKind.Dictionary;
 
         internal bool IsKeywordOnly => _kind == ParameterKind.KeywordOnly;
+
+        internal bool IsPositionalOnly => _kind == ParameterKind.PositionalOnly;
+
+        internal bool IsPositional => _kind is ParameterKind.Normal or ParameterKind.PositionalOnly;
+
+        internal void MakePositionalOnly() {
+            Debug.Assert(_kind == ParameterKind.Normal);
+            _kind = ParameterKind.PositionalOnly;
+        }
 
         internal ParameterKind Kind => _kind;
 

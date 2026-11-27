@@ -44,6 +44,8 @@ namespace IronPython.Runtime {
             }
         }
 
+        public object __wrapped__ => _func;
+
         public bool __isabstractmethod__ {
             get {
                 object isabstract;
@@ -81,6 +83,8 @@ namespace IronPython.Runtime {
         internal override bool GetAlwaysSucceeds => true;
 
         public object __func__ => _func;
+
+        public object __wrapped__ => _func;
 
         public bool __isabstractmethod__ {
             get {

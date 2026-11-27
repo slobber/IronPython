@@ -64,6 +64,7 @@ namespace IronPython.Runtime {
             _normalDelegate = code;
             _lambda = scope;
             co_argcount = scope.ArgCount;
+            co_posonlyargcount = scope.PosOnlyArgCount;
             co_kwonlyargcount = scope.KwOnlyArgCount;
             _initialDoc = documentation;
 
@@ -91,6 +92,7 @@ namespace IronPython.Runtime {
             _initialDoc = documentation;
             _localCount = scope.Variables == null ? 0 : scope.Variables.Count;
             co_argcount = scope.ArgCount;
+            co_posonlyargcount = scope.PosOnlyArgCount;
             co_kwonlyargcount = scope.KwOnlyArgCount;
 
             if (tracing.HasValue) {
@@ -432,6 +434,8 @@ namespace IronPython.Runtime {
         }
 
         public int co_argcount { get; }
+
+        public int co_posonlyargcount { get; }
 
         public int co_kwonlyargcount { get; }
 

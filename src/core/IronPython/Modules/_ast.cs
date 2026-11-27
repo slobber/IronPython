@@ -26,6 +26,7 @@ using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
+using SpecialName = System.Runtime.CompilerServices.SpecialNameAttribute;
 using AstExpression = IronPython.Compiler.Ast.Expression;
 using DynamicExpression = System.Linq.Expressions.Expression;
 using Generic = System.Collections.Generic;
@@ -49,6 +50,13 @@ namespace IronPython.Modules {
 
         [ThreadStatic]
         private static string _conversionSource;
+
+        [SpecialName]
+        public static void PerformModuleReload(
+            PythonContext context,
+            PythonDictionary moduleDict) {
+            _install_match_args(DefaultContext.Default);
+        }
 
         public static bool _is_deleted(object value) => false;
 

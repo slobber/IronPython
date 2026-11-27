@@ -112,6 +112,17 @@ namespace IronPython.Compiler.Ast {
             }
         }
 
+        internal override int PosOnlyArgCount {
+            get {
+                int argCount = 0;
+                while (argCount < _parameters.Length
+                    && _parameters[argCount].IsPositionalOnly) {
+                    argCount++;
+                }
+                return argCount;
+            }
+        }
+
         internal override int KwOnlyArgCount {
             get {
                 int kwOnlyArgCount = 0;
@@ -354,7 +365,7 @@ namespace IronPython.Compiler.Ast {
             }
 
             foreach (var param in _parameters) {
-                if (param.Kind == ParameterKind.Normal && param.DefaultValue != null) {
+                if (param.IsPositional && param.DefaultValue != null) {
                     defaults.Add(AstUtils.Convert(param.DefaultValue, typeof(object)));
                 }
 
@@ -546,7 +557,7 @@ namespace IronPython.Compiler.Ast {
             int defaultCount = 0;
             for (int i = _parameters.Length - 1; i >= 0; i--) {
                 var param = _parameters[i];
-                if (param.Kind == ParameterKind.Normal && param.DefaultValue != null) {
+                if (param.IsPositional && param.DefaultValue != null) {
                     compiler.Compile(AstUtils.Convert(param.DefaultValue, typeof(object)));
                     defaultCount++;
                 }

@@ -17,6 +17,7 @@ using System.Text;
 using System.Threading;
 
 using IronPython.Runtime.Binding;
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 
 using Microsoft.Scripting;
@@ -899,6 +900,12 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
         private bool IsSubscriptableGenericType() {
             if (IsSystemType) {
+                if (IsSubclassOf(TypeCache.BaseException)
+                    && UnderlyingSystemType != typeof(PythonExceptions._BaseExceptionGroup)
+                    && UnderlyingSystemType != typeof(PythonExceptions._ExceptionGroup)) {
+                    return false;
+                }
+
                 return this != TypeCache.Object
                     && Name != "range"
                     && this != TypeCache.Int32
@@ -2204,8 +2211,12 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 return res;
             }
 
+            return GetDefaultMemberNames(context, self);
+        }
+
+        internal PythonList GetDefaultMemberNames(CodeContext context, object self) {
             Dictionary<string, string> keys = new Dictionary<string, string>();
-            res = new PythonList();
+            PythonList res = new PythonList();
 
             for (int i = 0; i < _resolutionOrder.Count; i++) {
                 PythonType dt = _resolutionOrder[i];
@@ -2216,6 +2227,8 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                     AddUserTypeMembers(context, keys, dt, res);
                 }
             }
+
+            keys["__dir__"] = "__dir__";
 
             var extMethods = context.ModuleContext.ExtensionMethods;
             if (extMethods != ExtensionMethodSet.Empty) {

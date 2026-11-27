@@ -15,14 +15,20 @@ namespace IronPython.Runtime {
     [PythonType("reversed")]
     public class ReversedEnumerator : IEnumerator<object?>, IEnumerable<object?> {
         private readonly int _savedIndex;
+        private readonly CodeContext _context;
         private object? _obj;
         private object? _getItemMethod;
         private int _index;
 
-        protected ReversedEnumerator(int length, object obj, object getitem) {
+        protected ReversedEnumerator(CodeContext context, int length, object obj, object getitem) {
+            _context = context;
             _index = _savedIndex = length;
             _obj = obj;
             _getItemMethod = getitem;
+        }
+
+        protected ReversedEnumerator(int length, object obj, object getitem)
+            : this(DefaultContext.Default, length, obj, getitem) {
         }
 
         public static object? __new__(CodeContext context, [NotNone] PythonType type, [NotNone] IReversible o) {
@@ -33,11 +39,22 @@ namespace IronPython.Runtime {
             if (PythonTypeOps.TryInvokeUnaryOperator(context, o, "__reversed__", out object? res))
                 return res;
 
+            if (o is PythonDictionary dictionary) {
+                var keys = new PythonList();
+                foreach (object key in dictionary.Keys) {
+                    keys.AddNoLock(key);
+                }
+                return __new__(
+                    context,
+                    type,
+                    keys);
+            }
+
             object boundFunc;
 
             PythonTypeSlot getitem;
             PythonType pt = DynamicHelpers.GetPythonType(o);
-            if (o is null || o is PythonDictionary
+            if (o is null
                 || !pt.TryResolveSlot(context, "__getitem__", out getitem)
                 || !getitem.TryGetValue(context, o, pt, out boundFunc)) {
                 throw PythonOps.TypeError("argument to reversed() must be a sequence");
@@ -49,13 +66,22 @@ namespace IronPython.Runtime {
             }
 
             if (type.UnderlyingSystemType == typeof(ReversedEnumerator)) {
-                return new ReversedEnumerator(length, o, boundFunc);
+                return new ReversedEnumerator(context, length, o, boundFunc);
             }
 
             return type.CreateInstance(context, length, getitem);
         }
 
-        public int __length_hint__() => _obj is null ? 0 : _index;
+        public int __length_hint__() {
+            if (_obj is null) {
+                return 0;
+            }
+            if (!DynamicHelpers.GetPythonType(_obj)
+                .TryGetLength(_context, _obj, out int length)) {
+                return _index;
+            }
+            return Math.Min(_index, length);
+        }
 
         public ReversedEnumerator/*!*/ __iter__() => this;
 

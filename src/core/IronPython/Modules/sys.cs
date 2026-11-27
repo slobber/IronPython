@@ -638,6 +638,35 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             return context.LanguageContext.GetTrace();
         }
 
+        public static PythonTuple get_asyncgen_hooks(CodeContext context) {
+            PythonContext pyContext = context.LanguageContext;
+            return PythonTuple.MakeTuple(
+                pyContext.AsyncGenFirstIterHook,
+                pyContext.AsyncGenFinalizerHook);
+        }
+
+        public static void set_asyncgen_hooks(
+            CodeContext context,
+            [Optional] object firstiter,
+            [Optional] object finalizer) {
+            if (firstiter is not null
+                && !PythonOps.IsCallable(context, firstiter)) {
+                throw PythonOps.TypeError(
+                    "firstiter must be callable or None, not {0}",
+                    PythonOps.GetPythonTypeName(firstiter));
+            }
+            if (finalizer is not null
+                && !PythonOps.IsCallable(context, finalizer)) {
+                throw PythonOps.TypeError(
+                    "finalizer must be callable or None, not {0}",
+                    PythonOps.GetPythonTypeName(finalizer));
+            }
+
+            PythonContext pyContext = context.LanguageContext;
+            pyContext.AsyncGenFirstIterHook = firstiter;
+            pyContext.AsyncGenFinalizerHook = finalizer;
+        }
+
         public static void setrecursionlimit(CodeContext/*!*/ context, int limit) {
             context.LanguageContext.RecursionLimit = limit;
         }

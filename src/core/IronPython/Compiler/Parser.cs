@@ -1317,6 +1317,11 @@ namespace IronPython.Compiler {
                         return null;
                     }
 
+                    foreach (Parameter parameterToUpdate in pl) {
+                        if (parameterToUpdate.Kind == ParameterKind.Normal) {
+                            parameterToUpdate.MakePositionalOnly();
+                        }
+                    }
                     readTrueDivide = true;
                 } else if (MaybeEat(TokenKind.Multiply)) {
                     if (readMultiply) {
@@ -1378,7 +1383,8 @@ namespace IronPython.Compiler {
                     needDefault = true;
                     parameter.DefaultValue = ParseTest();
                 } else if (needDefault) {
-                    ReportSyntaxError(IronPython.Resources.DefaultRequired);
+                    ReportSyntaxError(
+                        "parameter without a default follows parameter with a default");
                 }
             }
             return parameter;

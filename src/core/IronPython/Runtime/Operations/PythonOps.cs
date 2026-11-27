@@ -315,6 +315,12 @@ namespace IronPython.Runtime.Operations {
             => GetReprObject(context, o).ToString() ?? "<unknown>";
 
         public static string Format(CodeContext/*!*/ context, object? argValue, string formatSpec) {
+            if (formatSpec.Length == 0
+                && argValue is string
+                && DynamicHelpers.GetPythonType(argValue) != TypeCache.String) {
+                return ToString(context, argValue);
+            }
+
             object? res;
             // call __format__ with the format spec (__format__ is defined on object, so this always succeeds)
             PythonTypeOps.TryInvokeBinaryOperator(
@@ -349,7 +355,6 @@ namespace IronPython.Runtime.Operations {
             if (o is string x) return x;
             if (o is null) return "None";
             if (o is double) return DoubleOps.__str__(context, (double)o);
-            if (o is PythonType dt) return dt.__repr__(DefaultContext.Default);
             if (o.GetType() == typeof(object).Assembly.GetType("System.__ComObject")) return ComOps.__repr__(o);
 
             object value = PythonContext.InvokeUnaryOperator(context, UnaryOperators.String, o);
@@ -3064,10 +3069,7 @@ namespace IronPython.Runtime.Operations {
                 return val;
             }
 
-            throw PythonOps.TypeError("{0}() takes exactly {1} arguments ({2} given)",
-                function.__name__,
-                function.NormalArgumentCount,
-                argCnt);
+            throw function.MissingArgumentError(argCnt);
         }
 
         public static void AddDictionaryArgument(PythonFunction function, string name, object value, PythonDictionary dict) {
@@ -3186,13 +3188,7 @@ namespace IronPython.Runtime.Operations {
                 }
             }
 
-            throw BinderOps.TypeErrorForIncorrectArgumentCount(
-                function.__name__,
-                function.NormalArgumentCount,
-                function.Defaults.Length,
-                argCnt,
-                function.ExpandListPosition != -1,
-                dict.Count > 0);
+            throw function.MissingArgumentError(argCnt);
         }
 
         public static ArgumentTypeException SimpleTypeError(string message) {
@@ -4578,6 +4574,39 @@ namespace IronPython.Runtime.Operations {
 
         public static Exception UnexpectedKeywordArgumentError(PythonFunction function, string? name) {
             return TypeError("{0}() got an unexpected keyword argument '{1}'", function.__name__, name);
+        }
+
+        public static Exception PositionalOnlyKeywordArgumentError(
+            PythonFunction function,
+            string[] names) {
+            return TypeError(
+                "{0}() got some positional-only arguments passed as keyword arguments: '{1}'",
+                function.__name__,
+                string.Join(", ", names));
+        }
+
+        public static Exception MissingKeywordOnlyArgumentError(
+            PythonFunction function,
+            string[] names) {
+            string formatted;
+            if (names.Length == 1) {
+                formatted = $"'{names[0]}'";
+            } else if (names.Length == 2) {
+                formatted = $"'{names[0]}' and '{names[1]}'";
+            } else {
+                var quoted = new List<string>(names.Length);
+                foreach (string name in names) {
+                    quoted.Add($"'{name}'");
+                }
+                formatted = string.Join(", ", quoted.GetRange(0, quoted.Count - 1))
+                    + $", and {quoted[^1]}";
+            }
+            return TypeError(
+                "{0}() missing {1} required keyword-only argument{2}: {3}",
+                function.__name__,
+                names.Length,
+                names.Length == 1 ? string.Empty : "s",
+                formatted);
         }
 
         public static Exception StaticAssignmentFromInstanceError(PropertyTracker tracker, bool isAssignment) {

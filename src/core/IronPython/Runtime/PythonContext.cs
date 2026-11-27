@@ -46,6 +46,8 @@ namespace IronPython.Runtime {
         internal const string/*!*/ IronPythonFileExtensions = ".py";
         internal List<object> AuditHooks { get; } = new List<object>();
         internal object AuditHooksLock { get; } = new object();
+        internal object AsyncGenFirstIterHook { get; set; }
+        internal object AsyncGenFinalizerHook { get; set; }
 
         private static readonly Guid PythonLanguageGuid = new Guid("03ed4b80-d10b-442f-ad9a-47dae85b2051");
         private static readonly Guid LanguageVendor_Microsoft = new Guid(-1723120188, -6423, 0x11d2, 0x90, 0x3f, 0, 0xc0, 0x4f, 0xa3, 2, 0xa1);
