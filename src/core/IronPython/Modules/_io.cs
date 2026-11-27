@@ -98,6 +98,8 @@ namespace IronPython.Modules {
         [PythonType, DontMapGetMemberNamesToDir]
         public class _IOBase : IDisposable, IEnumerator<object>, IEnumerable<object>, IWeakReferenceable, IDynamicMetaObjectProvider, IPythonExpandable {
             private bool _closed;
+            private volatile bool _closing;
+            private int _closingThread;
             internal CodeContext/*!*/ context;
 
             public _IOBase(CodeContext/*!*/ context) {
@@ -126,7 +128,7 @@ namespace IronPython.Modules {
             }
 
             internal void _checkClosed(string? msg) {
-                if (closed) {
+                if (IsClosedForCurrentThread) {
                     throw PythonOps.ValueError(msg ?? "I/O operation on closed file.");
                 }
             }
@@ -164,17 +166,42 @@ namespace IronPython.Modules {
 #nullable restore
 
             public virtual void close(CodeContext/*!*/ context) {
+                if (!TryBeginClose()) {
+                    return;
+                }
+
                 try {
-                    if (!_closed) {
-                        flush(context);
-                    }
+                    flush(context);
                 } finally {
                     _closed = true;
+                    EndClose();
                 }
             }
 
             public virtual bool closed {
-                get { return _closed; }
+                get { return _closed || _closing; }
+            }
+
+            protected bool TryBeginClose() {
+                if (closed) {
+                    return false;
+                }
+
+                _closingThread = Environment.CurrentManagedThreadId;
+                _closing = true;
+                return true;
+            }
+
+            protected void EndClose() {
+                _closingThread = 0;
+                _closing = false;
+            }
+
+            private bool IsClosedForCurrentThread {
+                get {
+                    return closed
+                        && !(_closing && _closingThread == Environment.CurrentManagedThreadId);
+                }
             }
 
             public virtual int fileno(CodeContext/*!*/ context) {
@@ -318,6 +345,10 @@ namespace IronPython.Modules {
 
             ~_IOBase() {
                 try {
+                    if (this is IPythonObject self
+                        && UserTypeOps.TryGetNonInheritedValueHelper(self, "__del__", out _)) {
+                        return;
+                    }
                     close(context);
                 } catch { }
             }
@@ -691,15 +722,21 @@ namespace IronPython.Modules {
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (!closed) {
+                if (!TryBeginClose()) {
+                    return;
+                }
+
+                try {
+                    flush(context);
+                } finally {
                     try {
-                        flush(context);
-                    } finally {
                         if (_rawIO != null) {
                             _rawIO.close(context);
                         } else {
                             PythonOps.Invoke(context, _raw, "close");
                         }
+                    } finally {
+                        EndClose();
                     }
                 }
             }
@@ -733,6 +770,9 @@ namespace IronPython.Modules {
 
             public override bool closed {
                 get {
+                    if (base.closed) {
+                        return true;
+                    }
                     if (_rawIO != null) {
                         return _rawIO.closed;
                     }
@@ -920,17 +960,20 @@ namespace IronPython.Modules {
                 return _readBuf;
             }
 
-            public override Bytes read1(CodeContext/*!*/ context, int length = 0) {
+            public override Bytes read1(CodeContext/*!*/ context, int length = -1) {
+                flush(context);
                 if (length == 0) {
                     return Bytes.Empty;
-                } else if (length < 0) {
-                    // TODO: in Python 3.7 negative length works
+                } else if (length < -1) {
                     throw PythonOps.ValueError("number of bytes to read must be positive");
                 }
 
                 lock (this) {
                     int bufLen = _readBuf.Count - _readBufPos;
-                    return ReadNoLock(context, bufLen > 0 ? Math.Min(length, bufLen) : length, read1: true);
+                    int count = length < 0
+                        ? (bufLen > 0 ? bufLen : _bufSize)
+                        : (bufLen > 0 ? Math.Min(length, bufLen) : length);
+                    return ReadNoLock(context, count, read1: true);
                 }
             }
 
@@ -1075,8 +1118,13 @@ namespace IronPython.Modules {
 
             public string __repr__(CodeContext/*!*/ context) {
                 string name = string.Empty;
-                if (PythonOps.TryGetBoundAttr(this, "name", out var nameObj))
+                if (PythonOps.TryGetBoundAttr(this, "name", out var nameObj)) {
+                    if (ReferenceEquals(nameObj, this)) {
+                        throw PythonOps.RuntimeError(
+                            "maximum recursion depth exceeded while calling a Python object");
+                    }
                     name = $" name={PythonOps.Repr(context, nameObj)}";
+                }
 
                 return $"<_io.BufferedReader{name}>";
             }
@@ -1123,19 +1171,17 @@ namespace IronPython.Modules {
 
             internal static BufferedWriter Create(CodeContext/*!*/ context,
                 object raw,
-                int buffer_size = DEFAULT_BUFFER_SIZE,
-                object max_buffer_size = null) {
+                int buffer_size = DEFAULT_BUFFER_SIZE) {
 
-                var res = new BufferedWriter(context, raw, buffer_size, max_buffer_size);
-                res.__init__(context, raw, buffer_size, max_buffer_size);
+                var res = new BufferedWriter(context, raw, buffer_size);
+                res.__init__(context, raw, buffer_size);
                 return res;
             }
 
             public BufferedWriter(
                 CodeContext/*!*/ context,
                 object raw,
-                int buffer_size = DEFAULT_BUFFER_SIZE,
-                object max_buffer_size = null
+                int buffer_size = DEFAULT_BUFFER_SIZE
             )
                 : base(context) {
             }
@@ -1143,13 +1189,8 @@ namespace IronPython.Modules {
             public void __init__(
                 CodeContext/*!*/ context,
                 object raw,
-                int buffer_size = DEFAULT_BUFFER_SIZE,
-                object max_buffer_size = null
+                int buffer_size = DEFAULT_BUFFER_SIZE
             ) {
-                if (max_buffer_size != null) {
-                    PythonOps.Warn(context, PythonExceptions.DeprecationWarning, "max_buffer_size is deprecated");
-                }
-
                 this.raw = raw;
                 if (_rawIO != null) {
                     if (!_rawIO.writable(context)) {
@@ -1183,15 +1224,21 @@ namespace IronPython.Modules {
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (!closed) {
+                if (!TryBeginClose()) {
+                    return;
+                }
+
+                try {
+                    flush(context);
+                } finally {
                     try {
-                        flush(context);
-                    } finally {
                         if (_rawIO != null) {
                             _rawIO.close(context);
                         } else {
                             PythonOps.Invoke(context, _raw, "close");
                         }
+                    } finally {
+                        EndClose();
                     }
                 }
             }
@@ -1236,6 +1283,9 @@ namespace IronPython.Modules {
 
             public override bool closed {
                 get {
+                    if (base.closed) {
+                        return true;
+                    }
                     if (_rawIO != null) {
                         return _rawIO.closed;
                     }
@@ -1424,8 +1474,13 @@ namespace IronPython.Modules {
 
             public string __repr__(CodeContext/*!*/ context) {
                 string name = string.Empty;
-                if (PythonOps.TryGetBoundAttr(this, "name", out var nameObj))
+                if (PythonOps.TryGetBoundAttr(this, "name", out var nameObj)) {
+                    if (ReferenceEquals(nameObj, this)) {
+                        throw PythonOps.RuntimeError(
+                            "maximum recursion depth exceeded while calling a Python object");
+                    }
                     name = $" name={PythonOps.Repr(context, nameObj)}";
+                }
 
                 return $"<_io.BufferedWriter{name}>";
             }
@@ -1450,30 +1505,24 @@ namespace IronPython.Modules {
 
             internal static BufferedRandom Create(CodeContext/*!*/ context,
                 _IOBase raw,
-                int buffer_size = DEFAULT_BUFFER_SIZE,
-                object max_buffer_size = null) {
-                var res = new BufferedRandom(context, raw, buffer_size, max_buffer_size);
-                res.__init__(context, raw, buffer_size, max_buffer_size);
+                int buffer_size = DEFAULT_BUFFER_SIZE) {
+                var res = new BufferedRandom(context, raw, buffer_size);
+                res.__init__(context, raw, buffer_size);
                 return res;
             }
 
             public BufferedRandom(
                 CodeContext/*!*/ context,
                 _IOBase raw,
-                int buffer_size = DEFAULT_BUFFER_SIZE,
-                object max_buffer_size = null
+                int buffer_size = DEFAULT_BUFFER_SIZE
             ) : base(context) {
             }
 
             public void __init__(
                 CodeContext/*!*/ context,
                 _IOBase raw,
-                int buffer_size = DEFAULT_BUFFER_SIZE,
-                object max_buffer_size = null
+                int buffer_size = DEFAULT_BUFFER_SIZE
             ) {
-                if (max_buffer_size != null) {
-                    PythonOps.Warn(context, PythonExceptions.DeprecationWarning, "max_buffer_size is deprecated");
-                }
                 raw._checkSeekable();
                 if (buffer_size <= 0) {
                     throw PythonOps.ValueError("invalid buffer size (must be positive)");
@@ -1495,19 +1544,22 @@ namespace IronPython.Modules {
                 get {
                     return _inner;
                 }
-                set {
-                    _inner = value;
-                }
             }
 
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (!closed) {
+                if (!TryBeginClose()) {
+                    return;
+                }
+
+                try {
+                    flush(context);
+                } finally {
                     try {
-                        flush(context);
-                    } finally {
                         _inner.close(context);
+                    } finally {
+                        EndClose();
                     }
                 }
             }
@@ -1542,7 +1594,7 @@ namespace IronPython.Modules {
             }
 
             public override bool closed {
-                get { return _inner.closed; }
+                get { return base.closed || _inner is null || _inner.closed; }
             }
 
             public object name {
@@ -1680,17 +1732,20 @@ namespace IronPython.Modules {
                 return _readBuf;
             }
 
-            public override Bytes read1(CodeContext/*!*/ context, int length = 0) {
+            public override Bytes read1(CodeContext/*!*/ context, int length = -1) {
                 flush(context);
                 if (length == 0) {
                     return Bytes.Empty;
-                } else if (length < 0) {
+                } else if (length < -1) {
                     throw PythonOps.ValueError("number of bytes to read must be positive");
                 }
 
                 lock (this) {
                     PeekNoLock(context, 1);
-                    return ReadNoLock(context, Math.Min(length, _readBuf.Count - _readBufPos));
+                    int buffered = _readBuf.Count - _readBufPos;
+                    return ReadNoLock(
+                        context,
+                        length < 0 ? buffered : Math.Min(length, buffered));
                 }
             }
 
@@ -1793,6 +1848,7 @@ namespace IronPython.Modules {
             #endregion
 
             public override BigInteger readinto(CodeContext/*!*/ context, object buf) {
+                _checkClosed("read of closed file");
                 flush(context);
                 return base.readinto(context, buf);
             }
@@ -1850,6 +1906,19 @@ namespace IronPython.Modules {
                 } else {
                     return res - _readBuf.Count + _readBufPos;
                 }
+            }
+
+            public string __repr__(CodeContext/*!*/ context) {
+                string name = string.Empty;
+                if (PythonOps.TryGetBoundAttr(this, "name", out var nameObj)) {
+                    if (ReferenceEquals(nameObj, this)) {
+                        throw PythonOps.RuntimeError(
+                            "maximum recursion depth exceeded while calling a Python object");
+                    }
+                    name = $" name={PythonOps.Repr(context, nameObj)}";
+                }
+
+                return $"<_io.BufferedRandom{name}>";
             }
 
             #endregion
@@ -1914,7 +1983,7 @@ namespace IronPython.Modules {
                 get { return _writer; }
                 set {
                     if (!(value is BufferedWriter writer)) {
-                        writer = BufferedWriter.Create(context, value, DEFAULT_BUFFER_SIZE, null);
+                        writer = BufferedWriter.Create(context, value, DEFAULT_BUFFER_SIZE);
                     }
                     _writer = writer;
                 }
@@ -1968,10 +2037,18 @@ namespace IronPython.Modules {
             }
 
             public override void close(CodeContext/*!*/ context) {
+                if (!TryBeginClose()) {
+                    return;
+                }
+
                 try {
-                    _writer.close(context);
+                    try {
+                        _writer.close(context);
+                    } finally {
+                        _reader.close(context);
+                    }
                 } finally {
-                    _reader.close(context);
+                    EndClose();
                 }
                 GC.KeepAlive(this);
             }
@@ -1984,7 +2061,7 @@ namespace IronPython.Modules {
 
             public override bool closed {
                 get {
-                    return _writer.closed;
+                    return base.closed || _writer is null || _writer.closed;
                 }
             }
 
@@ -2144,21 +2221,30 @@ namespace IronPython.Modules {
             }
 
             public override void close(CodeContext/*!*/ context) {
-                if (!closed) {
+                if (!TryBeginClose()) {
+                    return;
+                }
+
+                try {
+                    flush(context);
+                } finally {
                     try {
-                        flush(context);
-                    } finally {
                         if (_bufferTyped != null) {
                             _bufferTyped.close(context);
                         } else {
                             PythonOps.Invoke(context, _buffer, "close");
                         }
+                    } finally {
+                        EndClose();
                     }
                 }
             }
 
             public override bool closed {
                 get {
+                    if (base.closed) {
+                        return true;
+                    }
                     return _bufferTyped != null ?
                         _bufferTyped.closed :
                         PythonOps.IsTrue(
@@ -2699,8 +2785,13 @@ namespace IronPython.Modules {
 #nullable enable
             public string __repr__(CodeContext/*!*/ context) {
                 string name = string.Empty;
-                if (PythonOps.TryGetBoundAttr(buffer, "name", out var nameObj))
+                if (PythonOps.TryGetBoundAttr(buffer, "name", out var nameObj)) {
+                    if (ReferenceEquals(nameObj, this)) {
+                        throw PythonOps.RuntimeError(
+                            "maximum recursion depth exceeded while calling a Python object");
+                    }
                     name = $" name={PythonOps.Repr(context, nameObj)}";
+                }
 
                 string mode = string.Empty;
                 if (PythonOps.TryGetBoundAttr(this, "mode", out var modeObj))
@@ -2929,9 +3020,9 @@ namespace IronPython.Modules {
 
             _BufferedIOBase buffer;
             if (updating) {
-                buffer = BufferedRandom.Create(context, fio, buffering, null);
+                buffer = BufferedRandom.Create(context, fio, buffering);
             } else if (writing || appending || creating) {
-                buffer = BufferedWriter.Create(context, fio, buffering, null);
+                buffer = BufferedWriter.Create(context, fio, buffering);
             } else if (reading) {
                 buffer = BufferedReader.Create(context, fio, buffering);
             } else {
@@ -2961,14 +3052,14 @@ namespace IronPython.Modules {
                 var encoding = StringOps.GetEncodingName(io.OutputEncoding);
                 sio = new StreamBox(io.GetStreamProxy(type), type);
                 var fio = new FileIO(cc, sio) { name = name };
-                var buffer = BufferedWriter.Create(cc, fio, DEFAULT_BUFFER_SIZE, null);
+                var buffer = BufferedWriter.Create(cc, fio, DEFAULT_BUFFER_SIZE);
                 return TextIOWrapper.Create(cc, buffer, encoding, null, null, true);
             } else {
                 Debug.Assert(type == ConsoleStreamType.ErrorOutput);
                 var encoding = StringOps.GetEncodingName(io.ErrorEncoding);
                 sio = new StreamBox(io.GetStreamProxy(type), type);
                 var fio = new FileIO(cc, sio) { name = name };
-                var buffer = BufferedWriter.Create(cc, fio, DEFAULT_BUFFER_SIZE, null);
+                var buffer = BufferedWriter.Create(cc, fio, DEFAULT_BUFFER_SIZE);
                 return TextIOWrapper.Create(cc, buffer, encoding, "backslashreplace", null, true);
             }
         }

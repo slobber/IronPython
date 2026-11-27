@@ -70,6 +70,10 @@ namespace IronPython.Runtime.Types {
         private static readonly Dictionary<Type, Dictionary<string, List<MethodInfo>>> _overriddenMethods = new Dictionary<Type, Dictionary<string, List<MethodInfo>>>();
         [MultiRuntimeAware]
         private static readonly Dictionary<Type, Dictionary<string, List<ExtensionPropertyTracker>>> _overriddenProperties = new Dictionary<Type, Dictionary<string, List<ExtensionPropertyTracker>>>();
+        [MultiRuntimeAware]
+        private static readonly Dictionary<(Type InstanceType, Type DeclaringType, string Name), MethodInfo> _baseMethodHelpers = new Dictionary<(Type, Type, string), MethodInfo>();
+
+        private readonly List<(MethodBuilder Builder, MethodInfo Target)> _baseCallHelpers = new List<(MethodBuilder, MethodInfo)>();
 
 
         private NewTypeMaker(NewTypeInfo typeInfo) {
@@ -241,6 +245,7 @@ namespace IronPython.Runtime.Types {
 
             Type ret = FinishType();
 
+            RegisterBaseCallHelpers(ret);
             AddBaseMethods(ret, specialNames);
 
             return ret;
@@ -1346,7 +1351,27 @@ namespace IronPython.Runtime.Types {
             MethodBuilder method = _tg.DefineMethod(BaseMethodPrefix + mi.Name, attrs, mi.CallingConvention);
             ReflectionUtils.CopyMethodSignature(mi, method, true);
             EmitBaseMethodDispatch(mi, new ILGen(method.GetILGenerator()));
+            _baseCallHelpers.Add((method, mi));
             return method;
+        }
+
+        private void RegisterBaseCallHelpers(Type finishedType) {
+            lock (_baseMethodHelpers) {
+                foreach ((MethodBuilder builder, MethodInfo target) in _baseCallHelpers) {
+                    Type[] parameterTypes = ReflectionUtils.GetParameterTypes(target.GetParameters());
+                    MethodInfo helper = finishedType.GetMethod(
+                        builder.Name,
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static,
+                        binder: null,
+                        types: parameterTypes,
+                        modifiers: null);
+
+                    Debug.Assert(helper is not null, $"Missing non-virtual helper for {target.DeclaringType}.{target.Name}");
+                    if (helper is not null) {
+                        _baseMethodHelpers[(finishedType, target.DeclaringType, target.Name)] = helper;
+                    }
+                }
+            }
         }
 
         private KeyValuePair<Type, Dictionary<string, string[]>> SaveType(AssemblyGen ag, string name) {
@@ -1784,6 +1809,18 @@ namespace IronPython.Runtime.Types {
             }
 
             return Array.Empty<MethodInfo>();
+        }
+
+        internal static MethodInfo GetBaseMethodHelper(Type instanceType, Type declaringType, string name) {
+            lock (_baseMethodHelpers) {
+                for (Type current = instanceType; current is not null; current = current.BaseType) {
+                    if (_baseMethodHelpers.TryGetValue((current, declaringType, name), out MethodInfo helper)) {
+                        return helper;
+                    }
+                }
+            }
+
+            return null;
         }
 
         internal static IList<ExtensionPropertyTracker> GetOverriddenProperties(Type type, string name) {
