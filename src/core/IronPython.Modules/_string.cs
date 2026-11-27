@@ -16,5 +16,9 @@ namespace IronPython.Modules {
 
         public static PythonTuple/*!*/ formatter_field_name_split([NotNone] string/*!*/ self)
             => NewStringFormatter.GetFieldNameInfo(self);
+
+        public static void _initialize_template_types() {
+            // Template and Interpolation types are initialized by the runtime on first use.
+        }
     }
 }

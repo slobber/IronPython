@@ -115,5 +115,55 @@ namespace IronPython.Tests {
                     Is.True);
             });
         }
+
+        [Test]
+        public void SupportsParenthesizedContextManagers() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "events = []\n" +
+                "class CM:\n" +
+                "    def __init__(self, name):\n" +
+                "        self.name = name\n" +
+                "    def __enter__(self):\n" +
+                "        events.append('enter-' + self.name)\n" +
+                "        return self.name\n" +
+                "    def __exit__(self, *args):\n" +
+                "        events.append('exit-' + self.name)\n" +
+                "with (\n" +
+                "    CM('a') as first,\n" +
+                "    CM('b') as second,\n" +
+                "):\n" +
+                "    values = (first, second)\n" +
+                "context_ok = (\n" +
+                "    values == ('a', 'b')\n" +
+                "    and events == ['enter-a', 'enter-b', 'exit-b', 'exit-a']\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("context_ok"), Is.True);
+        }
+
+        [Test]
+        public void SupportsTemplateStrings() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "from string.templatelib import Template, Interpolation\n" +
+                "template = t'value={1 + 1!r:03}'\n" +
+                "interpolation = template.interpolations[0]\n" +
+                "template_ok = (\n" +
+                "    isinstance(template, Template)\n" +
+                "    and template.strings == ('value=', '')\n" +
+                "    and template.values == (2,)\n" +
+                "    and isinstance(interpolation, Interpolation)\n" +
+                "    and interpolation.expression == '1 + 1'\n" +
+                "    and interpolation.conversion == 'r'\n" +
+                "    and interpolation.format_spec == '03'\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("template_ok"), Is.True);
+        }
     }
 }

@@ -1399,6 +1399,14 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             }
         }
 
+        internal void SetSystemMember(string name, object value) {
+            if (_dict is null) {
+                return;
+            }
+            _dict[name] = ToTypeSlot(value);
+            UpdateVersion();
+        }
+
         internal static PythonTypeSlot ToTypeSlot(object value) {
             if (value is PythonTypeSlot pts) {
                 return pts;

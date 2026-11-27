@@ -102,12 +102,28 @@ namespace IronPython.Modules {
             }
         }
 
+        public static void _install_match_args(CodeContext context) {
+            foreach (Type type in typeof(_ast).GetNestedTypes()) {
+                if (!typeof(AST).IsAssignableFrom(type) || type.IsAbstract) {
+                    continue;
+                }
+
+                AST instance = (AST)Activator.CreateInstance(type, nonPublic: true);
+                DynamicHelpers.GetPythonTypeFromType(type)
+                    .SetSystemMember(
+                        "__match_args__",
+                        instance._fields);
+            }
+        }
+
         [PythonType]
         public abstract class AST {
             protected int? _lineno; // both lineno and col_offset are expected to be int, in cpython anything is accepted
             protected int? _col_offset;
 
             public PythonTuple _fields { get; protected set; } = PythonTuple.EMPTY;
+
+            public PythonTuple __match_args__ => _fields;
 
             public PythonTuple _attributes { get; protected set; } = PythonTuple.EMPTY;
 
@@ -668,7 +684,7 @@ namespace IronPython.Modules {
 
         [PythonType]
         public abstract class mod : AST {
-            internal abstract PythonList GetStatements();
+            internal virtual PythonList GetStatements() => new PythonList();
         }
 
         [PythonType]

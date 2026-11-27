@@ -78,6 +78,10 @@ Do not reuse:
   `_contextvars`, `_io.text_encoding`, extended `sys.flags`, and the `\z`
   regular-expression anchor.
 - [x] PEP 701 same-quote nested expressions in f-string replacement fields.
+- [x] Python 3.15 `_tokenize.TokenizerIter` and parenthesized context-manager
+  parsing for standard-library startup.
+- [x] Template string literals with `Template` and `Interpolation` runtime
+  objects.
 - [x] 14.1-14.5 Matrix-multiplication parsing, dispatch, reflected/in-place
   operators, `operator` functions, and unsupported-operand diagnostics are
   covered by the restored runtime test.
@@ -98,6 +102,6 @@ Do not reuse:
 4. Port final f-string/t-string tokenizer and parser behavior.
 5. Re-enable the CPython 3.15.2 conformance gates.
 
-The CPython `test_patma` file currently reaches the `_tokenize` import before
-test execution. Add the 3.15 `_tokenize` module as part of the
-tokenizer/conformance work rather than substituting a test-only runner.
+The CPython `test_patma` import now passes `_tokenize` and reaches an `enum.py`
+metaclass iteration failure before test execution. Continue with the standard
+library startup/runtime fixes rather than substituting a test-only runner.

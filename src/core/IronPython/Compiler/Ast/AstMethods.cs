@@ -31,6 +31,8 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo MatchGetSequenceStar = GetMethod((Func<CodeContext, object, int, int, object>)MatchOps.GetSequenceStar);
         public static readonly MethodInfo MatchValidateMappingKeys = GetMethod((Func<object[], bool>)MatchOps.ValidateMappingKeys);
         public static readonly MethodInfo MatchGetMappingRest = GetMethod((Func<CodeContext, object, object[], object>)MatchOps.GetMappingRest);
+        public static readonly MethodInfo MakeInterpolation = GetMethod((Func<object, string, string, object, object>)PythonOps.MakeInterpolation);
+        public static readonly MethodInfo MakeTemplate = GetMethod((Func<string[], object[], object>)PythonOps.MakeTemplate);
         public static readonly MethodInfo RaiseAssertionError = GetMethod((Action<CodeContext, object>)PythonOps.RaiseAssertionError);
         public static readonly MethodInfo RaiseAssertionErrorNoMessage = GetMethod((Action<CodeContext>)PythonOps.RaiseAssertionError);
         public static readonly MethodInfo MakeClass = GetMethod((Func<FunctionCode, Func<CodeContext, CodeContext>, CodeContext, string, PythonTuple, PythonDictionary, string, object>)PythonOps.MakeClass);

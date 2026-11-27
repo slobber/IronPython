@@ -120,6 +120,10 @@ namespace IronPython.Compiler.Ast {
         public virtual bool Walk(TupleExpression node) { return true; }
         public virtual void PostWalk(TupleExpression node) { }
 
+        // TemplateStringExpression
+        public virtual bool Walk(TemplateStringExpression node) { return true; }
+        public virtual void PostWalk(TemplateStringExpression node) { }
+
         // UnaryExpression
         public virtual bool Walk(UnaryExpression node) { return true; }
         public virtual void PostWalk(UnaryExpression node) { }
@@ -430,6 +434,10 @@ namespace IronPython.Compiler.Ast {
         // TupleExpression
         public override bool Walk(TupleExpression node) { return false; }
         public override void PostWalk(TupleExpression node) { }
+
+        // TemplateStringExpression
+        public override bool Walk(TemplateStringExpression node) { return false; }
+        public override void PostWalk(TemplateStringExpression node) { }
 
         // UnaryExpression
         public override bool Walk(UnaryExpression node) { return false; }

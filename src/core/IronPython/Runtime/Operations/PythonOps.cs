@@ -3603,6 +3603,35 @@ namespace IronPython.Runtime.Operations {
             return ((Func<PythonFunction, object, object>)func.__code__.Target)(func, input);
         }
 
+        public static object MakeInterpolation(
+            object? value,
+            string expression,
+            string? conversion,
+            object? formatSpec) {
+            return new InterpolationObject(
+                value,
+                expression,
+                conversion,
+                formatSpec is null ? string.Empty : ToString(formatSpec));
+        }
+
+        public static object MakeTemplate(
+            string[] strings,
+            object[] interpolations) {
+            if (strings.Length != interpolations.Length + 1) {
+                throw new InvalidOperationException(
+                    "Template requires one more string than interpolation.");
+            }
+
+            List<object> parts = new(strings.Length + interpolations.Length);
+            for (int i = 0; i < interpolations.Length; i++) {
+                parts.Add(strings[i]);
+                parts.Add(interpolations[i]);
+            }
+            parts.Add(strings[strings.Length - 1]);
+            return new TemplateObject(parts.ToArray());
+        }
+
         public static FunctionCode MakeFunctionCode(CodeContext/*!*/ context, string name, string documentation, string[] parameterNames, int argCount, FunctionAttributes flags, int startIndex, int endIndex, string path, Delegate code, string[] freeVars, string[] names, string[] cellVars, string[] varNames, int localCount) {
             Compiler.Ast.SerializedScopeStatement scope = new Compiler.Ast.SerializedScopeStatement(name, parameterNames, argCount, flags, startIndex, endIndex, path, freeVars, names, cellVars, varNames);
 

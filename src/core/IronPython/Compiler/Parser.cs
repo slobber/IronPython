@@ -1464,33 +1464,55 @@ namespace IronPython.Compiler {
         private WithStatement ParseWithStmt() {
             Eat(TokenKind.KeywordWith);
 
-            var withItem = ParseWithItem();
-            List<WithItem> items = null;
-            while (MaybeEat(TokenKind.Comma)) {
-                if (items is null) {
-                    items = new List<WithItem>();
-                }
-
-                items.Add(ParseWithItem());
-            }
+            List<WithItem> items = ParseWithItems();
+            WithItem withItem = items[0];
 
             var header = GetEnd();
             Statement body = ParseSuite();
-            if (items is not null) {
-                for (int i = items.Count - 1; i >= 0; i--) {
-                    var curItem = items[i];
-                    var innerWith = new WithStatement(curItem.ContextManager, curItem.Variable, body);
-                    innerWith.HeaderIndex = header;
-                    innerWith.SetLoc(_globalParent, withItem.Start, GetEnd());
-                    body = innerWith;
-                    header = GetEnd();
-                }
+            for (int i = items.Count - 1; i >= 1; i--) {
+                var curItem = items[i];
+                var innerWith = new WithStatement(curItem.ContextManager, curItem.Variable, body);
+                innerWith.HeaderIndex = header;
+                innerWith.SetLoc(_globalParent, withItem.Start, GetEnd());
+                body = innerWith;
+                header = GetEnd();
             }
 
             WithStatement ret = new WithStatement(withItem.ContextManager, withItem.Variable, body);
             ret.HeaderIndex = header;
             ret.SetLoc(_globalParent, withItem.Start, GetEnd());
             return ret;
+        }
+
+        private List<WithItem> ParseWithItems() {
+            bool parenthesized = MaybeEat(TokenKind.LeftParenthesis);
+            while (MaybeEat(TokenKind.NLToken)) {
+            }
+
+            List<WithItem> items = new List<WithItem> {
+                ParseWithItem()
+            };
+            while (true) {
+                while (MaybeEat(TokenKind.NLToken)) {
+                }
+                if (parenthesized && PeekToken(TokenKind.RightParenthesis)) {
+                    break;
+                }
+                if (!MaybeEat(TokenKind.Comma)) {
+                    break;
+                }
+                while (MaybeEat(TokenKind.NLToken)) {
+                }
+                if (parenthesized && PeekToken(TokenKind.RightParenthesis)) {
+                    break;
+                }
+                items.Add(ParseWithItem());
+            }
+
+            if (parenthesized) {
+                Eat(TokenKind.RightParenthesis);
+            }
+            return items;
         }
 
         private WithItem ParseWithItem() {
@@ -1532,27 +1554,18 @@ namespace IronPython.Compiler {
 
             Eat(TokenKind.KeywordWith);
 
-            var withItem = ParseWithItem();
-            List<WithItem> items = null;
-            while (MaybeEat(TokenKind.Comma)) {
-                if (items is null) {
-                    items = new List<WithItem>();
-                }
-
-                items.Add(ParseWithItem());
-            }
+            List<WithItem> items = ParseWithItems();
+            WithItem withItem = items[0];
 
             var header = GetEnd();
             Statement body = ParseSuite();
-            if (items is not null) {
-                for (int i = items.Count - 1; i >= 0; i--) {
-                    var curItem = items[i];
-                    var innerWith = new AsyncWithStatement(curItem.ContextManager, curItem.Variable, body);
-                    innerWith.HeaderIndex = header;
-                    innerWith.SetLoc(_globalParent, withItem.Start, GetEnd());
-                    body = innerWith;
-                    header = GetEnd();
-                }
+            for (int i = items.Count - 1; i >= 1; i--) {
+                var curItem = items[i];
+                var innerWith = new AsyncWithStatement(curItem.ContextManager, curItem.Variable, body);
+                innerWith.HeaderIndex = header;
+                innerWith.SetLoc(_globalParent, withItem.Start, GetEnd());
+                body = innerWith;
+                header = GetEnd();
             }
 
             AsyncWithStatement ret = new AsyncWithStatement(withItem.ContextManager, withItem.Variable, body);
@@ -2161,6 +2174,18 @@ namespace IronPython.Compiler {
         }
 
         private Expression FinishJoinedString(Token t) {
+            if (t is FormattedStringToken { IsTemplate: true } templateToken) {
+                TemplateStringExpression template =
+                    this.DoParseTemplateString(
+                        templateToken.Image.AsSpan(),
+                        templateToken.isRaw);
+                template.SetLoc(
+                    _globalParent,
+                    _token.Span.Start,
+                    _token.Span.End);
+                return template;
+            }
+
             string s;
             List<Expression> expressions;
 

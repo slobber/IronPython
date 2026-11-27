@@ -21,7 +21,7 @@ using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
 namespace IronPython.Runtime {
-    public static class LiteralParser {
+    public static partial class LiteralParser {
         internal delegate IReadOnlyList<char> ParseStringErrorHandler<T>(in ReadOnlySpan<T> data, int start, int end, string reason);
 
         internal static string ParseString(in ReadOnlySpan<char> text, bool isRaw)

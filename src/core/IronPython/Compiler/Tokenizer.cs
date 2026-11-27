@@ -311,7 +311,15 @@ namespace IronPython.Compiler {
             if (_state.IncompleteString != null && Peek() != EOF) {
                 IncompleteString prev = _state.IncompleteString;
                 _state.IncompleteString = null;
-                return ContinueString(prev.IsSingleTickQuote ? '\'' : '"', prev.IsRaw, prev.IsUnicode, isBytes: false, isFormatted: false, prev.IsTripleQuoted, 0);
+                return ContinueString(
+                    prev.IsSingleTickQuote ? '\'' : '"',
+                    prev.IsRaw,
+                    prev.IsUnicode,
+                    isBytes: false,
+                    isFormatted: false,
+                    isTemplate: false,
+                    prev.IsTripleQuoted,
+                    0);
             }
 
             DiscardToken();
@@ -380,6 +388,11 @@ namespace IronPython.Compiler {
                     case 'F':
                         _state.LastNewLine = false;
                         return ReadNameOrFString();
+
+                    case 't':
+                    case 'T':
+                        _state.LastNewLine = false;
+                        return ReadNameOrTString();
 
                     case '_':
                         _state.LastNewLine = false;
@@ -504,6 +517,17 @@ namespace IronPython.Compiler {
             return ReadName();
         }
 
+        private Token ReadNameOrTString() {
+            if (NextChar('\"')) return ReadString('\"', isFormatted: true, isTemplate: true);
+            if (NextChar('\'')) return ReadString('\'', isFormatted: true, isTemplate: true);
+            if (NextChar('r') || NextChar('R')) {
+                if (NextChar('\"')) return ReadString('\"', isRaw: true, isFormatted: true, isTemplate: true);
+                if (NextChar('\'')) return ReadString('\'', isRaw: true, isFormatted: true, isTemplate: true);
+                BufferBack();
+            }
+            return ReadName();
+        }
+
         private Token ReadNameOrBytes() {
             if (NextChar('\"')) return ReadString('\"', isBytes: true);
             if (NextChar('\'')) return ReadString('\'', isBytes: true);
@@ -525,6 +549,10 @@ namespace IronPython.Compiler {
             } else if (NextChar('f') || NextChar('F')) {
                 if (NextChar('\"')) return ReadString('\"', isRaw: true, isFormatted: true);
                 if (NextChar('\'')) return ReadString('\'', isRaw: true, isFormatted: true);
+                BufferBack();
+            } else if (NextChar('t') || NextChar('T')) {
+                if (NextChar('\"')) return ReadString('\"', isRaw: true, isFormatted: true, isTemplate: true);
+                if (NextChar('\'')) return ReadString('\'', isRaw: true, isFormatted: true, isTemplate: true);
                 BufferBack();
             }
             return ReadName();
@@ -562,7 +590,13 @@ namespace IronPython.Compiler {
             return Char.IsLetterOrDigit(unchecked((char)ch)) || ch == '_';
         }
 
-        private Token ReadString(char quote, bool isRaw = false, bool isUni = false, bool isBytes = false, bool isFormatted = false) {
+        private Token ReadString(
+            char quote,
+            bool isRaw = false,
+            bool isUni = false,
+            bool isBytes = false,
+            bool isFormatted = false,
+            bool isTemplate = false) {
             int sadd = 0;
             bool isTriple = false;
 
@@ -582,10 +616,26 @@ namespace IronPython.Compiler {
             if (isBytes) sadd++;
             if (isFormatted) sadd++;
 
-            return ContinueString(quote, isRaw, isUni, isBytes, isFormatted, isTriple, sadd);
+            return ContinueString(
+                quote,
+                isRaw,
+                isUni,
+                isBytes,
+                isFormatted,
+                isTemplate,
+                isTriple,
+                sadd);
         }
 
-        private Token ContinueString(char quote, bool isRaw, bool isUnicode, bool isBytes, bool isFormatted, bool isTriple, int startAdd) {
+        private Token ContinueString(
+            char quote,
+            bool isRaw,
+            bool isUnicode,
+            bool isBytes,
+            bool isFormatted,
+            bool isTemplate,
+            bool isTriple,
+            int startAdd) {
             // PERF: Might be nice to have this not need to get the whole token (which requires a buffer >= in size to the
             // length of the string) and instead build up the string via pieces.  Currently on files w/ large doc strings we
             // are forced to grow our buffer.
@@ -725,15 +775,40 @@ namespace IronPython.Compiler {
 
             MarkTokenEnd();
 
-            return MakeStringToken(quote, isRaw, isUnicode, isBytes, isFormatted, isTriple, _start, TokenLength, startAdd, endAdd);
+            return MakeStringToken(
+                quote,
+                isRaw,
+                isUnicode,
+                isBytes,
+                isFormatted,
+                isTemplate,
+                isTriple,
+                _start,
+                TokenLength,
+                startAdd,
+                endAdd);
         }
 
-        private Token MakeStringToken(char quote, bool isRaw, bool isUnicode, bool isBytes, bool isFormatted, bool isTriple, int tokenStart, int tokenLength, int startAdd, int endAdd) {
+        private Token MakeStringToken(
+            char quote,
+            bool isRaw,
+            bool isUnicode,
+            bool isBytes,
+            bool isFormatted,
+            bool isTemplate,
+            bool isTriple,
+            int tokenStart,
+            int tokenLength,
+            int startAdd,
+            int endAdd) {
             try {
                 var start = tokenStart + startAdd;
                 var length = tokenLength - startAdd - endAdd;
                 if (isFormatted) {
-                    return new FormattedStringToken(_buffer.AsSpan(start, length).ToString(), isRaw);
+                    return new FormattedStringToken(
+                        _buffer.AsSpan(start, length).ToString(),
+                        isRaw,
+                        isTemplate);
                 } else if (isBytes) {
                     List<byte> data = LiteralParser.ParseBytes<char>(_buffer.AsSpan(start, length), isRaw, isAscii: true, normalizeLineEndings: true);
                     return new ConstantValueToken(data.Count == 0 ? Bytes.Empty : new Bytes(data));
