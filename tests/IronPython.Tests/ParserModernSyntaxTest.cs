@@ -153,5 +153,28 @@ namespace IronPython.Tests {
                 scope.GetVariable<bool>("public_ast_ok"),
                 Is.True);
         }
+
+        [Test]
+        public void ExposesTemplateStringsInPublicAst() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import ast\n" +
+                "tree = ast.parse(\"t'Hello {name}'\", mode='eval')\n" +
+                "template = tree.body\n" +
+                "name = 'world'\n" +
+                "rendered = eval(compile(tree, '<template>', 'eval'))\n" +
+                "template_ast_ok = (\n" +
+                "    isinstance(template, ast.TemplateStr)\n" +
+                "    and isinstance(template.values[0], ast.Constant)\n" +
+                "    and isinstance(template.values[1], ast.Interpolation)\n" +
+                "    and template.values[1].conversion == -1\n" +
+                "    and rendered.strings == ('Hello ', '')\n" +
+                "    and template.values[0].value == 'Hello '\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("template_ast_ok"), Is.True);
+        }
     }
 }

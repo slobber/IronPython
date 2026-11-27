@@ -3877,6 +3877,9 @@ namespace IronPython.Runtime.Operations {
             }
         }
 
+        public static object MakeDeferredAnnotation(string source)
+            => new DeferredAnnotation(source);
+
         public static void FunctionPushFrameCodeContext(CodeContext context) {
             FunctionPushFrame(context.LanguageContext);
         }

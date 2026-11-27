@@ -349,6 +349,35 @@ namespace IronPython.Tests {
         }
 
         [Test]
+        public void SupportsDeferredGenericAnnotationsAndTypePickling() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import annotationlib, pickle, typing\n" +
+                "def unresolved(value: typing.Annotated[missing, '']):\n" +
+                "    pass\n" +
+                "annotation = annotationlib.get_annotations(\n" +
+                "    unresolved,\n" +
+                "    format=annotationlib.Format.FORWARDREF,\n" +
+                ")['value']\n" +
+                "Ts = typing.TypeVarTuple('Ts')\n" +
+                "packed = typing.Annotated[tuple[*Ts], 'meta']\n" +
+                "union = int | str\n" +
+                "tuple_alias = typing.Tuple[int, ...]\n" +
+                "roundtrip_ok = (\n" +
+                "    typing.get_origin(annotation) is typing.Annotated\n" +
+                "    and annotation.__origin__.__class__.__name__ == 'ForwardRef'\n" +
+                "    and packed.__parameters__[0].__name__ == 'Ts'\n" +
+                "    and packed[int] == typing.Annotated[tuple[int], 'meta']\n" +
+                "    and pickle.loads(pickle.dumps(union)) == union\n" +
+                "    and pickle.loads(pickle.dumps(tuple_alias)) == tuple_alias\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("roundtrip_ok"), Is.True);
+        }
+
+        [Test]
         public void SupportsPep695TypeParametersAndAliases() {
             ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();

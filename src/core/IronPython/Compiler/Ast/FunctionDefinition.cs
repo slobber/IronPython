@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using IronPython.Runtime;
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 
 using Microsoft.Scripting;
@@ -349,7 +350,7 @@ namespace IronPython.Compiler.Ast {
 
             if (ReturnAnnotation != null) {
                 annotations.Add(Ast.Constant("return", typeof(string)));
-                annotations.Add(AstUtils.Convert(ReturnAnnotation, typeof(object)));
+                annotations.Add(MakeAnnotationValue(ReturnAnnotation));
             }
 
             foreach (var param in _parameters) {
@@ -364,7 +365,7 @@ namespace IronPython.Compiler.Ast {
 
                 if (param.Annotation != null) {
                     annotations.Add(Ast.Constant(param.Name, typeof(string)));
-                    annotations.Add(AstUtils.Convert(param.Annotation, typeof(object)));
+                    annotations.Add(MakeAnnotationValue(param.Annotation));
                 }
             }
 
@@ -565,7 +566,7 @@ namespace IronPython.Compiler.Ast {
             // emit annotations
             int annotationCount = 0;
             if (ReturnAnnotation != null) {
-                compiler.Compile(AstUtils.Convert(ReturnAnnotation, typeof(object)));
+                compiler.Compile(MakeAnnotationValue(ReturnAnnotation));
                 compiler.Compile(AstUtils.Constant("return", typeof(string)));
                 annotationCount++;
             }
@@ -573,13 +574,35 @@ namespace IronPython.Compiler.Ast {
             for (int i = _parameters.Length - 1; i >= 0; i--) {
                 var param = _parameters[i];
                 if (param.Annotation != null) {
-                    compiler.Compile(AstUtils.Convert(param.Annotation, typeof(object)));
+                    compiler.Compile(MakeAnnotationValue(param.Annotation));
                     compiler.Compile(AstUtils.Constant(param.Name, typeof(string)));
                     annotationCount++;
                 }
             }
 
             compiler.Instructions.Emit(new FunctionDefinitionInstruction(globalContext, this, defaultCount, kwdefaultCount, annotationCount, globalName));
+        }
+
+        private MSAst.Expression MakeAnnotationValue(Expression annotation) {
+            MSAst.Expression value = AstUtils.Convert(annotation, typeof(object));
+            string source = GlobalParent.SourceUnit?.GetCode();
+            if (string.IsNullOrEmpty(source)
+                || annotation.StartIndex < 0
+                || annotation.EndIndex > source.Length
+                || annotation.EndIndex <= annotation.StartIndex) {
+                return value;
+            }
+
+            return Ast.TryCatch(
+                value,
+                Ast.Catch(
+                    typeof(UnboundNameException),
+                    Ast.Call(
+                        AstMethods.MakeDeferredAnnotation,
+                        Ast.Constant(
+                            source.Substring(
+                                annotation.StartIndex,
+                                annotation.EndIndex - annotation.StartIndex)))));
         }
 
         private static void CompileAssignment(LightCompiler compiler, MSAst.Expression variable, Action<LightCompiler> compileValue) {

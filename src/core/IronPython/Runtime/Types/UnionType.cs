@@ -37,6 +37,34 @@ namespace IronPython.Runtime.Types {
                 right ?? TypeCache.Null);
         }
 
+        public static UnionType _make_union([NotNone] PythonTuple arguments) {
+            return new UnionType(arguments.ToArray());
+        }
+
+        public PythonTuple __reduce__(CodeContext context) {
+            object left = __args__[0] ?? TypeCache.Null;
+            for (int i = 1; i < __args__.Count - 1; i++) {
+                left = MakeUnion(left, __args__[i]);
+            }
+
+            object operatorModule = Importer.ImportModule(
+                context,
+                context.GlobalDict,
+                "operator",
+                false,
+                0) ?? throw new InvalidOperationException("Failed to import operator");
+            return PythonTuple.MakeTuple(
+                PythonOps.GetBoundAttr(
+                    context,
+                    operatorModule,
+                    "or_"),
+                PythonTuple.MakeTuple(left, __args__[__args__.Count - 1]));
+        }
+
+        public PythonTuple __reduce_ex__(CodeContext context, [NotNone] object protocol) {
+            return __reduce__(context);
+        }
+
         public UnionType __or__(object? other) {
             return MakeUnion(this, other);
         }

@@ -344,6 +344,7 @@ namespace IronPython.Modules {
                     SetComprehension x => new SetComp(x),
                     StarredExpression x => new Starred(x, ctx),
                     JoinedStringExpression x => new JoinedStr(x),
+                    TemplateStringExpression x => new TemplateStr(x),
                     FormattedValueExpression x => new FormattedValue(x),
                     NamedExpression x => new NamedExpr(x),
                     _ => throw new ArgumentTypeException("Unexpected expression type: " + expr.GetType()),
@@ -938,12 +939,12 @@ namespace IronPython.Modules {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(attr), nameof(ctx) });
             }
 
-            public Attribute(expr value, string attr, expr_context ctx,
+            public Attribute(expr value, string attr, [Optional] expr_context ctx,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.value = value;
                 this.attr = attr;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -2305,10 +2306,10 @@ namespace IronPython.Modules {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(elts), nameof(ctx) });
             }
 
-            public List(PythonList elts, expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
+            public List(PythonList elts, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.elts = elts;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -2464,10 +2465,10 @@ namespace IronPython.Modules {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(id), nameof(ctx) });
             }
 
-            public Name(string id, expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
+            public Name(string id, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.id = id;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -2823,10 +2824,10 @@ namespace IronPython.Modules {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(ctx) });
             }
 
-            public Starred(expr value, expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
+            public Starred(expr value, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.value = value;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -2884,12 +2885,12 @@ namespace IronPython.Modules {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(slice), nameof(ctx) });
             }
 
-            public Subscript(expr value, expr slice, expr_context ctx,
+            public Subscript(expr value, expr slice, [Optional] expr_context ctx,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.value = value;
                 this.slice = slice;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -3009,10 +3010,10 @@ namespace IronPython.Modules {
                 _fields = PythonTuple.MakeTuple(new[] { nameof(elts), nameof(ctx) });
             }
 
-            public Tuple(PythonList elts, expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
+            public Tuple(PythonList elts, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.elts = elts;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }

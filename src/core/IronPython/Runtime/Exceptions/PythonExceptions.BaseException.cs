@@ -118,6 +118,37 @@ namespace IronPython.Runtime.Exceptions {
                 return this;
             }
 
+            public void add_note([NotNone] string note) {
+                if (_dict != null
+                    && _dict.TryGetValue("__notes__", out object existing)
+                    && existing is PythonList notes) {
+                    notes.append(note);
+                    return;
+                }
+
+                EnsureDict();
+                PythonList newNotes = new();
+                newNotes.append(note);
+                _dict!["__notes__"] = newNotes;
+            }
+
+            public PythonList __notes__ {
+                get {
+                    if (_dict != null
+                        && _dict.TryGetValue("__notes__", out object notes)
+                        && notes is PythonList notesList) {
+                        return notesList;
+                    }
+
+                    throw PythonOps.AttributeError("'__notes__'");
+                }
+                [param: NotNone]
+                set {
+                    EnsureDict();
+                    _dict!["__notes__"] = value;
+                }
+            }
+
             /// <summary>
             /// Returns a tuple of (type, (arg0, ..., argN)) for implementing pickling/copying
             /// </summary>

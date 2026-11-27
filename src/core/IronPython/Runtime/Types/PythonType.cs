@@ -290,6 +290,23 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             _annotationsInitialized = true;
         }
 
+        [SpecialName, PropertyMethod, WrapperDescriptor]
+        public static PythonTuple Get__type_params__([NotNone] PythonType self) {
+            if (self.TryResolveSlot(
+                    DefaultContext.Default,
+                    "__type_params__",
+                    out PythonTypeSlot typeParamsSlot)
+                && typeParamsSlot.TryGetValue(
+                    DefaultContext.Default,
+                    self,
+                    self,
+                    out object typeParams)
+                && typeParams is PythonTuple typeParamsTuple) {
+                return typeParamsTuple;
+            }
+            return PythonTuple.EMPTY;
+        }
+
         public static object? __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] string name, [NotNone] PythonTuple bases, [NotNone] PythonDictionary dict) {
             return __new__(context, cls, name, bases, dict, string.Empty);
         }

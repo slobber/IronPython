@@ -22,6 +22,14 @@ using Ast = System.Linq.Expressions.Expression;
 using SpecialNameAttribute = System.Runtime.CompilerServices.SpecialNameAttribute;
 
 namespace IronPython.Runtime {
+    internal sealed class DeferredAnnotation {
+        public DeferredAnnotation(string source) {
+            Source = source;
+        }
+
+        public string Source { get; }
+    }
+
     /// <summary>
     /// Created for a user-defined function.  
     /// </summary>
@@ -44,6 +52,7 @@ namespace IronPython.Runtime {
         private string _qualname;                       // the qualified name of the method
         private object _doc;                            // the current documentation string
         private PythonDictionary _annotations;          // annotations for the function
+        private bool _annotationsPrepared;
 
         private static int[] _depth_fast = new int[20]; // hi-perf thread static data to avoid hitting a real thread static
         [ThreadStatic] private static int DepthSlow;    // current depth stored in a real thread static with fast depth runs out
@@ -122,15 +131,63 @@ namespace IronPython.Runtime {
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Usage", "CA2227:CollectionPropertiesShouldBeReadOnly")]
         public PythonDictionary __annotations__ {
             get {
+                PrepareDeferredAnnotations();
                 return _annotations;
             }
             set {
                 _annotations = value ?? new PythonDictionary();
+                _annotationsPrepared = true;
             }
         }
 
         public PythonDictionary __annotate__(CodeContext context, object format) {
+            PrepareDeferredAnnotations();
             return _annotations;
+        }
+
+        private void PrepareDeferredAnnotations() {
+            if (_annotationsPrepared) {
+                return;
+            }
+
+            List<object> deferredNames = new();
+            foreach (KeyValuePair<object, object> pair in _annotations) {
+                if (pair.Value is DeferredAnnotation) {
+                    deferredNames.Add(pair.Key);
+                }
+            }
+
+            if (deferredNames.Count == 0) {
+                _annotationsPrepared = true;
+                return;
+            }
+
+            if (!_context.LanguageContext.SystemStateModules.TryGetValue(
+                    "annotationlib",
+                    out object annotationlib)
+                || annotationlib is null) {
+                return;
+            }
+
+            object forwardRefType = PythonOps.GetBoundAttr(_context, annotationlib, "ForwardRef");
+            object formatType = PythonOps.GetBoundAttr(_context, annotationlib, "Format");
+            object forwardRefFormat = PythonOps.GetBoundAttr(_context, formatType, "FORWARDREF");
+            foreach (object name in deferredNames) {
+                DeferredAnnotation annotation = (DeferredAnnotation)_annotations[name];
+                object forwardRef = PythonCalls.CallWithKeywordArgs(
+                    _context,
+                    forwardRefType,
+                    [annotation.Source, this],
+                    ["owner"]);
+                object evaluate = PythonOps.GetBoundAttr(_context, forwardRef, "evaluate");
+                _annotations[name] = PythonCalls.CallWithKeywordArgs(
+                    _context,
+                    evaluate,
+                    [this, forwardRefFormat],
+                    ["owner", "format"]);
+            }
+
+            _annotationsPrepared = true;
         }
 
         [PropertyMethod, SpecialName, System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Performance", "CA1822:MarkMembersAsStatic")]
