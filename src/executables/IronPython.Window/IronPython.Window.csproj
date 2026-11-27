@@ -7,14 +7,11 @@
     <AssemblyName>ipyw</AssemblyName>
     <ApplicationIcon>ipyw.ico</ApplicationIcon>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\core\IronPython\IronPython.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 
   <Import Project="$(AfterTargetFiles)" />

@@ -4,7 +4,7 @@ Param(
     [Parameter(Position=1)]
     [String] $target = "build",
     [String] $configuration = "Release",
-    [String[]] $frameworks=@('net462','net8.0','net10.0'),
+    [String[]] $frameworks=@('net10.0','net11.0'),
     [String] $platform = $null,  # auto-detect
     [switch] $runIgnored,
     [int] $jobs = [System.Environment]::ProcessorCount
@@ -36,19 +36,6 @@ function Main([String] $target, [String] $configuration) {
 
 function GenerateRunSettings([String] $framework, [String] $platform, [String] $configuration, [bool] $runIgnored) {
     [System.Xml.XmlDocument]$doc = New-Object System.Xml.XmlDocument
-
-#   <RunSettings>
-#     <RunConfiguration>
-#       <TargetPlatform>x64</TargetPlatform>
-#     </RunConfiguration>
-#     <TestRunParameters>
-#       <Parameter name="FRAMEWORK" value="net462" />
-#       <Parameter name="CONFIGURATION" value="Release" />
-#     </TestRunParameters>
-#     <NUnit>
-#       <Verbosity>-1</Verbosity>
-#     </NUnit>
-#   </RunSettings>
 
     $dec = $doc.CreateXmlDeclaration("1.0","UTF-8",$null)
     $doc.AppendChild($dec) | Out-Null
@@ -233,51 +220,8 @@ function Test([String] $target, [String] $configuration, [String[]] $frameworks,
     }
 }
 
-function Ngen([String] $configuration) {
-    if ($global:isUnix) {
-        Write-Warning "ngen is only available on Windows"
-        return
-    }
-
-    $binDir = [System.IO.Path]::Combine($_BASEDIR, "bin", $configuration, "net462")
-    $frameworkDir = [System.IO.Path]::Combine($env:SystemRoot, "Microsoft.NET")
-
-    # ipy.exe is AnyCPU so ngen needs to match the bitness of the process it will run as
-    $targets = @(
-        @{ exe = "ipy.exe"; framework = $(if ([System.Environment]::Is64BitOperatingSystem) { "Framework64" } else { "Framework" }) },
-        @{ exe = "ipy32.exe"; framework = "Framework" }
-    )
-
-    foreach ($target in $targets) {
-        $exePath = [System.IO.Path]::Combine($binDir, $target.exe)
-        if (!(Test-Path $exePath)) {
-            Write-Error "Could not find $exePath, build the $configuration configuration first"
-            $global:Result = -1
-            return
-        }
-
-        $ngen = [System.IO.Path]::Combine($frameworkDir, $target.framework, "v4.0.30319", "ngen.exe")
-
-        # installing the exe also compiles its static dependencies (IronPython, Microsoft.Scripting, etc.),
-        & $ngen install $exePath /nologo
-        if ($LastExitCode -ne 0) { $global:Result = $LastExitCode }
-
-        # but modules loaded at runtime have to be listed explicitly and bound using the exe's configuration
-        $assemblies = @([System.IO.Path]::Combine($binDir, "IronPython.Modules.dll")) + @(Get-ChildItem -Path ([System.IO.Path]::Combine($binDir, "DLLs")) -Filter "IronPython.*.dll" | ForEach-Object { $_.FullName })
-        foreach ($assembly in $assemblies) {
-            & $ngen install $assembly /ExeConfig:$exePath /nologo
-            if ($LastExitCode -ne 0) { $global:Result = $LastExitCode }
-        }
-    }
-}
-
 function ReadyToRun([String] $configuration, [String[]] $frameworks) {
     foreach ($framework in $frameworks) {
-        if ($framework -eq "net462") {
-            Write-Warning "ReadyToRun is not available for $framework, use the ngen target instead"
-            continue
-        }
-
         $binDir = [System.IO.Path]::Combine($_BASEDIR, "bin", $configuration, $framework)
         $workDir = [System.IO.Path]::Combine($_BASEDIR, "obj", "ReadyToRun", $configuration, $framework)
         $publishDir = [System.IO.Path]::Combine($workDir, "publish")
@@ -337,7 +281,6 @@ switch -wildcard ($target) {
     "test"          { Test "all" $configuration $frameworks $platform; break }
 
     # utility targets
-    "ngen"          { Ngen $configuration }
     "readytorun"    { ReadyToRun $configuration $frameworks }
     "purge"         { Purge }
 
