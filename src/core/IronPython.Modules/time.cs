@@ -138,7 +138,21 @@ namespace IronPython.Modules {
 
         public static double perf_counter() => clock();
 
+        public static BigInteger perf_counter_ns()
+            => (BigInteger)Stopwatch.GetTimestamp()
+                * 1_000_000_000
+                / Stopwatch.Frequency;
+
         public static double process_time() => Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds;
+
+        public static BigInteger process_time_ns()
+            => (BigInteger)(
+                Process.GetCurrentProcess().TotalProcessorTime.Ticks
+                * 100);
+
+        public static double thread_time() => process_time();
+
+        public static BigInteger thread_time_ns() => process_time_ns();
 
         public static string ctime(CodeContext/*!*/ context)
             => asctime(context, localtime());
@@ -179,6 +193,9 @@ namespace IronPython.Modules {
 
         public static double time()
             => TicksToTimestamp(DateTime.UtcNow.Ticks);
+
+        public static BigInteger time_ns()
+            => (BigInteger)(DateTime.UtcNow.Ticks - epochTicks) * 100;
 
         public static PythonTuple localtime()
             => localtime(null);

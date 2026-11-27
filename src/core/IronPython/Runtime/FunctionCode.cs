@@ -37,6 +37,7 @@ namespace IronPython.Runtime {
         private readonly int _localCount;                           // the number of local variables in the code
         private bool _compilingLight;                               // true if we're compiling for light exceptions
         private int _exceptionCount;
+        private FunctionAttributes? _flagsOverride;
 
         // debugging/tracing support
         private LambdaExpression _tracingLambda;                    // the transformed lambda used for tracing/debugging
@@ -368,8 +369,27 @@ namespace IronPython.Runtime {
 
         internal FunctionAttributes Flags {
             get {
-                return _lambda.Flags;
+                return _flagsOverride ?? _lambda.Flags;
             }
+        }
+
+        public FunctionCode replace(
+            [ParamDictionary] IDictionary<object, object> changes) {
+            FunctionCode result = (FunctionCode)MemberwiseClone();
+            foreach (KeyValuePair<object, object> change in changes) {
+                string name = change.Key as string
+                    ?? throw PythonOps.TypeError(
+                        "code.replace() keywords must be strings");
+                if (name == "co_flags") {
+                    result._flagsOverride =
+                        (FunctionAttributes)Converter.ConvertToInt32(change.Value);
+                } else {
+                    throw PythonOps.NotImplementedError(
+                        "code.replace() does not support changing {0}",
+                        name);
+                }
+            }
+            return result;
         }
 
         internal bool IsModule {

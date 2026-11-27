@@ -370,5 +370,46 @@ namespace IronPython.Tests {
                 scope.GetVariable<bool>("dataclass_ok"),
                 Is.True);
         }
+
+        [Test]
+        public void SupportsModernRuntimeHelperModules() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import _opcode, _sysconfig, _thread, time\n" +
+                "timers_ok = all(\n" +
+                "    isinstance(value, int) and value > 0\n" +
+                "    for value in (\n" +
+                "        time.time_ns(), time.perf_counter_ns(),\n" +
+                "        time.process_time_ns(), time.thread_time_ns()\n" +
+                "    )\n" +
+                ")\n" +
+                "thread_values = []\n" +
+                "thread_handle = _thread._make_thread_handle(-1)\n" +
+                "_thread.start_joinable_thread(\n" +
+                "    lambda: thread_values.append(1),\n" +
+                "    thread_handle,\n" +
+                "    daemon=True,\n" +
+                ")\n" +
+                "thread_handle.join()\n" +
+                "def code_replace_probe():\n" +
+                "    return 1\n" +
+                "replaced_code = code_replace_probe.__code__.replace(\n" +
+                "    co_flags=code_replace_probe.__code__.co_flags | 32\n" +
+                ")\n" +
+                "runtime_helpers_ok = (\n" +
+                "    timers_ok\n" +
+                "    and thread_values == [1]\n" +
+                "    and thread_handle.is_done()\n" +
+                "    and _opcode.get_executor(object(), 0) is None\n" +
+                "    and _sysconfig.config_vars()['VERSION'] == '3.15'\n" +
+                "    and replaced_code.co_flags == 32\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("runtime_helpers_ok"),
+                Is.True);
+        }
     }
 }

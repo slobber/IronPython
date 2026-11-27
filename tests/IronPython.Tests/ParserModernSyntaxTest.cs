@@ -88,5 +88,17 @@ namespace IronPython.Tests {
 
             Assert.That(scope.GetVariable<bool>("nested_ok"), Is.True);
         }
+
+        [Test]
+        public void ParsesBackslashInsideFStringExpressionString() {
+            ScriptEngine engine = Python.CreateEngine();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "value = f\"{'a\\tb'}\"\n" +
+                "backslash_ok = value == 'a\\tb'\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("backslash_ok"), Is.True);
+        }
     }
 }

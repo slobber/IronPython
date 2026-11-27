@@ -254,13 +254,15 @@ namespace IronPython.Runtime {
             int i = 0;
             while (i < data.Length) {
                 char ch = data[i++];
-                if (ch == '\\') {
-                    error = "f-string expression part cannot include a backslash";
-                    return false;
-                }
 
                 // read until to end of string
                 if (inString) {
+                    if (ch == '\\') {
+                        if (i < data.Length) {
+                            i++;
+                        }
+                        continue;
+                    }
                     if (ch == quote) {
                         if (isTriple) {
                             if (i + 1 < data.Length && data[i] == ch && data[i + 1] == ch) {
