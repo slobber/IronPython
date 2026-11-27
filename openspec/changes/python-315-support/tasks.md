@@ -122,7 +122,7 @@
 
 - [x] 7.1 Port arbitrary decorator expressions from `_parseDecorator`.
 - [x] 7.2 Port starred subscripts, annotations, and `for` iterables.
-- [ ] 7.3 Port structural pattern matching from `_parseMatchStatement`.
+- [x] 7.3 Port structural pattern matching from `_parseMatchStatement`.
 - [ ] 7.4 Port PEP 695 type aliases and type parameters.
 - [ ] 7.5 Port parenthesized context managers and starred multi-imports.
 - [ ] 7.6 Port modern f-string replacement-field parsing.
@@ -132,13 +132,13 @@
 
 ## 8. Compiler AST and runtime lowering
 
-- [ ] 8.1 Extend compiler AST nodes for match statements and patterns.
-- [ ] 8.2 Add lowering for exhaustive matching and capture semantics.
+- [x] 8.1 Extend compiler AST nodes for match statements and patterns.
+- [x] 8.2 Add lowering for exhaustive matching and capture semantics.
 - [ ] 8.3 Add type-alias and type-parameter metadata to function/class nodes.
 - [ ] 8.4 Add annotation-scope and deferred-annotation lowering.
 - [ ] 8.5 Add `except*` and exception-group lowering.
 - [ ] 8.6 Add t-string runtime objects and lowering.
-- [ ] 8.7 Preserve source positions for every new AST node.
+- [x] 8.7 Preserve source positions for every new AST node.
 
 ## 9. Public `_ast` compatibility
 

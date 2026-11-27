@@ -33,7 +33,7 @@ namespace IronPython.Compiler {
     //   # starts a comment
     // that's probably about all you need to know to get stuck in.
 
-    public class Parser : IDisposable { // TODO: remove IDisposable
+    public partial class Parser : IDisposable { // TODO: remove IDisposable
         // immutable properties:
         private readonly Tokenizer _tokenizer;
 
@@ -53,6 +53,7 @@ namespace IronPython.Compiler {
         // state:
         private TokenWithSpan _token;
         private TokenWithSpan _lookahead;
+        private readonly Queue<TokenWithSpan> _bufferedLookahead = new();
         private Stack<FunctionDefinition> _functions;
         private Stack<ClassDefinition> _classes;
         private bool _fromFutureAllowed;
@@ -320,6 +321,7 @@ namespace IronPython.Compiler {
             _languageFeatures = languageFeatures;
             _token = new TokenWithSpan();
             _lookahead = new TokenWithSpan();
+            _bufferedLookahead.Clear();
             _fromFutureAllowed = true;
             _functions = null;
             _privatePrefix = null;
@@ -431,6 +433,9 @@ namespace IronPython.Compiler {
                 case TokenKind.KeywordAsync:
                     return ParseAsyncStmt();
                 default:
+                    if (IsMatchStatementStart()) {
+                        return ParseMatchStmt();
+                    }
                     return ParseSimpleStmt();
             }
         }
@@ -3493,7 +3498,29 @@ namespace IronPython.Compiler {
         }
 
         private void FetchLookahead() {
-            _lookahead = new TokenWithSpan(_tokenizer.GetNextToken(), _tokenizer.TokenSpan);
+            _lookahead = _bufferedLookahead.Count > 0
+                ? _bufferedLookahead.Dequeue()
+                : new TokenWithSpan(_tokenizer.GetNextToken(), _tokenizer.TokenSpan);
+        }
+
+        private TokenWithSpan PeekLookahead(int offset) {
+            Debug.Assert(offset >= 0);
+            if (offset == 0) {
+                return _lookahead;
+            }
+
+            while (_bufferedLookahead.Count < offset) {
+                _bufferedLookahead.Enqueue(new TokenWithSpan(_tokenizer.GetNextToken(), _tokenizer.TokenSpan));
+            }
+
+            int index = 0;
+            foreach (TokenWithSpan token in _bufferedLookahead) {
+                if (index++ == offset - 1) {
+                    return token;
+                }
+            }
+
+            throw new InvalidOperationException("Lookahead buffer is shorter than requested.");
         }
 
         private bool PeekToken(TokenKind kind) {

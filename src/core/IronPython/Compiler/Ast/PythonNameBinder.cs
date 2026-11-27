@@ -248,6 +248,30 @@ namespace IronPython.Compiler.Ast {
             PopScope();
         }
 
+        // MatchStatement
+        public override bool Walk(MatchStatement node) {
+            node.Parent = _currentScope;
+            node.Subject.Walk(this);
+
+            foreach (MatchCase matchCase in node.Cases) {
+                matchCase.Parent = _currentScope;
+                matchCase.Pattern.Parent = _currentScope;
+
+                List<NameExpression> captures = new List<NameExpression>();
+                matchCase.Pattern.CollectCaptures(captures);
+                foreach (NameExpression capture in captures) {
+                    capture.Parent = _currentScope;
+                    _define.Walk(capture);
+                    capture.Reference = Reference(capture.Name);
+                }
+
+                matchCase.Pattern.WalkValueExpressions(this);
+                matchCase.Guard?.Walk(this);
+                matchCase.Body.Walk(this);
+            }
+            return false;
+        }
+
         // DelStatement
         public override bool Walk(DelStatement node) {
             node.Parent = _currentScope;

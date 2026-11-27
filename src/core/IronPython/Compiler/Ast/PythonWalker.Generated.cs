@@ -200,6 +200,46 @@ namespace IronPython.Compiler.Ast {
         public virtual bool Walk(IfStatement node) { return true; }
         public virtual void PostWalk(IfStatement node) { }
 
+        // MatchAs
+        public virtual bool Walk(MatchAs node) { return true; }
+        public virtual void PostWalk(MatchAs node) { }
+
+        // MatchCase
+        public virtual bool Walk(MatchCase node) { return true; }
+        public virtual void PostWalk(MatchCase node) { }
+
+        // MatchClass
+        public virtual bool Walk(MatchClass node) { return true; }
+        public virtual void PostWalk(MatchClass node) { }
+
+        // MatchMapping
+        public virtual bool Walk(MatchMapping node) { return true; }
+        public virtual void PostWalk(MatchMapping node) { }
+
+        // MatchOr
+        public virtual bool Walk(MatchOr node) { return true; }
+        public virtual void PostWalk(MatchOr node) { }
+
+        // MatchSequence
+        public virtual bool Walk(MatchSequence node) { return true; }
+        public virtual void PostWalk(MatchSequence node) { }
+
+        // MatchSingleton
+        public virtual bool Walk(MatchSingleton node) { return true; }
+        public virtual void PostWalk(MatchSingleton node) { }
+
+        // MatchStar
+        public virtual bool Walk(MatchStar node) { return true; }
+        public virtual void PostWalk(MatchStar node) { }
+
+        // MatchStatement
+        public virtual bool Walk(MatchStatement node) { return true; }
+        public virtual void PostWalk(MatchStatement node) { }
+
+        // MatchValue
+        public virtual bool Walk(MatchValue node) { return true; }
+        public virtual void PostWalk(MatchValue node) { }
+
         // ImportStatement
         public virtual bool Walk(ImportStatement node) { return true; }
         public virtual void PostWalk(ImportStatement node) { }
@@ -470,6 +510,46 @@ namespace IronPython.Compiler.Ast {
         // IfStatement
         public override bool Walk(IfStatement node) { return false; }
         public override void PostWalk(IfStatement node) { }
+
+        // MatchAs
+        public override bool Walk(MatchAs node) { return false; }
+        public override void PostWalk(MatchAs node) { }
+
+        // MatchCase
+        public override bool Walk(MatchCase node) { return false; }
+        public override void PostWalk(MatchCase node) { }
+
+        // MatchClass
+        public override bool Walk(MatchClass node) { return false; }
+        public override void PostWalk(MatchClass node) { }
+
+        // MatchMapping
+        public override bool Walk(MatchMapping node) { return false; }
+        public override void PostWalk(MatchMapping node) { }
+
+        // MatchOr
+        public override bool Walk(MatchOr node) { return false; }
+        public override void PostWalk(MatchOr node) { }
+
+        // MatchSequence
+        public override bool Walk(MatchSequence node) { return false; }
+        public override void PostWalk(MatchSequence node) { }
+
+        // MatchSingleton
+        public override bool Walk(MatchSingleton node) { return false; }
+        public override void PostWalk(MatchSingleton node) { }
+
+        // MatchStar
+        public override bool Walk(MatchStar node) { return false; }
+        public override void PostWalk(MatchStar node) { }
+
+        // MatchStatement
+        public override bool Walk(MatchStatement node) { return false; }
+        public override void PostWalk(MatchStatement node) { }
+
+        // MatchValue
+        public override bool Walk(MatchValue node) { return false; }
+        public override void PostWalk(MatchValue node) { }
 
         // ImportStatement
         public override bool Walk(ImportStatement node) { return false; }

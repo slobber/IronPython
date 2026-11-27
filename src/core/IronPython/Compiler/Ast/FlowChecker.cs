@@ -516,6 +516,53 @@ namespace IronPython.Compiler.Ast {
             return false;
         }
 
+        // MatchStmt
+        public override bool Walk(MatchStatement node) {
+            node.Subject.Walk(this);
+
+            BitArray result = new BitArray(_bits.Length, true);
+            BitArray possible = new BitArray(_bits);
+
+            foreach (MatchCase matchCase in node.Cases) {
+                BitArray patternFailed = new BitArray(possible);
+                BitArray matched = new BitArray(possible);
+
+                _bits = matched;
+                matchCase.Pattern.WalkValueExpressions(this);
+
+                List<NameExpression> captures = new List<NameExpression>();
+                matchCase.Pattern.CollectCaptures(captures);
+                foreach (NameExpression capture in captures) {
+                    Define(capture.Name);
+                }
+
+                matchCase.Guard?.Walk(this);
+
+                BitArray matchedAfterGuard = new BitArray(_bits);
+                BitArray bodyPath = new BitArray(matchedAfterGuard);
+                _bits = bodyPath;
+                matchCase.Body.Walk(this);
+                result.And(_bits);
+
+                if (matchCase.Guard is null && matchCase.Pattern.IsIrrefutable) {
+                    return false;
+                }
+
+                if (matchCase.Guard is null) {
+                    possible = patternFailed;
+                } else if (matchCase.Pattern.IsIrrefutable) {
+                    possible = matchedAfterGuard;
+                } else {
+                    patternFailed.And(matchedAfterGuard);
+                    possible = patternFailed;
+                }
+            }
+
+            result.And(possible);
+            _bits = result;
+            return false;
+        }
+
         // ImportStmt
         public override bool Walk(ImportStatement node) {
             for (int i = 0; i < node.Names.Count; i++) {

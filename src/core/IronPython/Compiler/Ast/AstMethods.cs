@@ -17,6 +17,20 @@ using IronPython.Runtime.Types;
 namespace IronPython.Compiler.Ast {
     internal static class AstMethods {
         public static readonly MethodInfo IsTrue = GetMethod((Func<object, bool>)PythonOps.IsTrue);
+        public static readonly MethodInfo EqualRetBool = GetMethod((Func<object, object, bool>)PythonOps.EqualRetBool);
+        public static readonly MethodInfo GetIndex = GetMethod((Func<CodeContext, object, object, object>)PythonOps.GetIndex);
+        public static readonly MethodInfo GetBoundAttr = GetMethod((Func<CodeContext, object, string, object>)PythonOps.GetBoundAttr);
+        public static readonly MethodInfo IsMappingType = GetMethod((Func<CodeContext, object, bool>)PythonOps.IsMappingType);
+        public static readonly MethodInfo Length = GetMethod((Func<object, int>)PythonOps.Length);
+        public static readonly MethodInfo MatchIsSequence = GetMethod((Func<CodeContext, object, bool>)MatchOps.IsSequence);
+        public static readonly MethodInfo MatchIsInstance = GetMethod((Func<CodeContext, object, object, bool>)MatchOps.IsInstance);
+        public static readonly MethodInfo MatchGetClassArgs = GetMethod((Func<CodeContext, object, int, string[]>)MatchOps.GetClassArgs);
+        public static readonly MethodInfo MatchGetClassAttribute = GetMethod((Func<CodeContext, object, string[], int, object>)MatchOps.GetClassAttribute);
+        public static readonly MethodInfo MatchValidateClassPattern = GetMethod((Func<string[], string[], bool>)MatchOps.ValidateClassPattern);
+        public static readonly MethodInfo MatchMappingContains = GetMethod((Func<CodeContext, object, object, bool>)MatchOps.MappingContains);
+        public static readonly MethodInfo MatchGetSequenceStar = GetMethod((Func<CodeContext, object, int, int, object>)MatchOps.GetSequenceStar);
+        public static readonly MethodInfo MatchValidateMappingKeys = GetMethod((Func<object[], bool>)MatchOps.ValidateMappingKeys);
+        public static readonly MethodInfo MatchGetMappingRest = GetMethod((Func<CodeContext, object, object[], object>)MatchOps.GetMappingRest);
         public static readonly MethodInfo RaiseAssertionError = GetMethod((Action<CodeContext, object>)PythonOps.RaiseAssertionError);
         public static readonly MethodInfo RaiseAssertionErrorNoMessage = GetMethod((Action<CodeContext>)PythonOps.RaiseAssertionError);
         public static readonly MethodInfo MakeClass = GetMethod((Func<FunctionCode, Func<CodeContext, CodeContext>, CodeContext, string, PythonTuple, PythonDictionary, string, object>)PythonOps.MakeClass);

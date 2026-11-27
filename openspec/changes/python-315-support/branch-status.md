@@ -67,6 +67,10 @@ Do not reuse:
 - [x] 15.13 `continue` in `finally`.
 - [x] 15.14 Dictionary union operators.
 - [x] 15.18 `zip(strict=True)`.
+- [x] Structural pattern matching parser, compiler AST, lowering, and
+  capture/guard flow semantics.
+- [x] Python 3.15 import bootstrap compatibility for pyc magic, source hashes,
+  audit hooks, path split-root, pycache prefix, and `compile(module=...)`.
 - [x] 14.1-14.5 Matrix-multiplication parsing, dispatch, reflected/in-place
   operators, `operator` functions, and unsupported-operand diagnostics are
   covered by the restored runtime test.
@@ -83,6 +87,6 @@ Do not reuse:
    `net10.0` and `net11.0`.
 2. Apply runtime and standard-library tasks that do not depend on parser-only
    AST nodes.
-3. Port structural pattern matching and PEP 695 syntax/lowering from Pyright.
+3. Port PEP 695 syntax and type-parameter lowering from Pyright.
 4. Port final f-string/t-string tokenizer and parser behavior.
 5. Re-enable the CPython 3.15.2 conformance gates.
