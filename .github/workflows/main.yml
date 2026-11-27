@@ -79,6 +79,9 @@ jobs:
       with:
         dotnet-version: '10.0.x'
       # Build & Test
+    - name: Fetch CPython tests
+      run: ./eng/scripts/fetch-cpython-tests.ps1
+      shell: pwsh
     - name: Build
       run: pwsh make.ps1
     - name: ReadyToRun

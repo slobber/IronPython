@@ -96,6 +96,12 @@ namespace IronPythonTest.Cases {
                     paths.Insert(0, Path.Combine(root, "src", "core", "IronPython.StdLib", "lib"));
                 }
             }
+
+            string cpythonLibraryRoot = CPythonTestEnvironment.LibraryRoot;
+            if (cpythonLibraryRoot.Length > 0
+                && !paths.Contains(cpythonLibraryRoot, StringComparer.OrdinalIgnoreCase)) {
+                paths.Add(cpythonLibraryRoot);
+            }
             engine.SetSearchPaths(paths);
         }
 
@@ -149,11 +155,24 @@ namespace IronPythonTest.Cases {
         }
 
         private static string GetIronPythonPath() {
-            var path = Path.Combine(FindRoot(), "src", "core", "IronPython.StdLib", "lib");
-            if (Directory.Exists(path)) {
-                return path;
+            var paths = new List<string>();
+
+            string stdlibPath = Path.Combine(
+                FindRoot(),
+                "src",
+                "core",
+                "IronPython.StdLib",
+                "lib");
+            if (Directory.Exists(stdlibPath)) {
+                paths.Add(stdlibPath);
             }
-            return string.Empty;
+
+            string cpythonLibraryRoot = CPythonTestEnvironment.LibraryRoot;
+            if (cpythonLibraryRoot.Length > 0) {
+                paths.Add(cpythonLibraryRoot);
+            }
+
+            return string.Join(Path.PathSeparator, paths);
         }
 
         // the module name of a StdLib file, for packages with relative imports to run with -m

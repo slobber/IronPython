@@ -1,7 +1,7 @@
 {
   "cpython": {
     "tag": "v3.15.2",
-    "commit": "a4ed3466611d5941876ff91610601eb29543a5ff"
+    "commit": "5e58eaad7c58df58dfa8ea549c87996e01dd1077"
   },
   "pyright": {
     "commit": "2981f9f1ce41be5c15667da1f7a3cfda4f245089"

@@ -240,6 +240,12 @@ function ReadyToRun([String] $configuration, [String[]] $frameworks) {
     }
 }
 
+function FetchCPythonTests() {
+    $scriptPath = Join-Path $_BASEDIR "eng/scripts/fetch-cpython-tests.ps1"
+    & $scriptPath
+    $global:Result = $LastExitCode
+}
+
 function Purge() {
     Main "Clean" "Release"
     Main "Clean" "Debug"
@@ -281,6 +287,7 @@ switch -wildcard ($target) {
     "test"          { Test "all" $configuration $frameworks $platform; break }
 
     # utility targets
+    "fetch-cpython-tests" { FetchCPythonTests; break }
     "readytorun"    { ReadyToRun $configuration $frameworks }
     "purge"         { Purge }
 
