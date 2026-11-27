@@ -176,5 +176,29 @@ namespace IronPython.Tests {
 
             Assert.That(scope.GetVariable<bool>("template_ast_ok"), Is.True);
         }
+
+        [Test]
+        public void ExposesExceptStarAsTryStarInPublicAst() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import ast\n" +
+                "tree = ast.parse(\n" +
+                "    'try:\\n'\n" +
+                "    '    pass\\n'\n" +
+                "    'except* ValueError:\\n'\n" +
+                "    '    pass\\n'\n" +
+                ")\n" +
+                "statement = tree.body[0]\n" +
+                "exec(compile(tree, '<try-star>', 'exec'))\n" +
+                "try_star_ok = (\n" +
+                "    isinstance(statement, ast.TryStar)\n" +
+                "    and len(statement.handlers) == 1\n" +
+                "    and isinstance(statement.handlers[0], ast.ExceptHandler)\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("try_star_ok"), Is.True);
+        }
     }
 }

@@ -507,6 +507,33 @@ namespace IronPython.Tests {
         }
 
         [Test]
+        public void SupportsExceptStarHandlers() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "handled = []\n" +
+                "try:\n" +
+                "    raise ExceptionGroup('group', [\n" +
+                "        ValueError('value'),\n" +
+                "        TypeError('type'),\n" +
+                "    ])\n" +
+                "except* ValueError as error:\n" +
+                "    handled.append((str(error), error.exceptions))\n" +
+                "except* TypeError as error:\n" +
+                "    handled.append((str(error), error.exceptions))\n" +
+                "except_star_ok = (\n" +
+                "    len(handled) == 2\n" +
+                "    and handled[0][0] == 'group (1 sub-exception)'\n" +
+                "    and type(handled[0][1][0]) is ValueError\n" +
+                "    and handled[1][0] == 'group (1 sub-exception)'\n" +
+                "    and type(handled[1][1][0]) is TypeError\n" +
+                ")\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("except_star_ok"), Is.True);
+        }
+
+        [Test]
         public void SupportsFutureAnnotationsAndModuleGetAttr() {
             ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();

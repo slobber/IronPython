@@ -2647,6 +2647,55 @@ namespace IronPython.Runtime.Operations {
             return res;
         }
 
+        public static object EnsureExceptionGroup(
+            CodeContext context,
+            [NotNone] object exception) {
+            if (exception is PythonExceptions._BaseExceptionGroup) {
+                return exception;
+            }
+
+            PythonType groupType = IsInstance(
+                context,
+                exception,
+                PythonExceptions.Exception)
+                ? PythonExceptions.ExceptionGroup
+                : PythonExceptions.BaseExceptionGroup;
+            return PythonExceptions._BaseExceptionGroup.__new__(
+                context,
+                groupType,
+                string.Empty,
+                PythonTuple.MakeTuple(exception));
+        }
+
+        public static object?[] SplitExceptionGroup(
+            CodeContext context,
+            object? group,
+            [NotNone] object condition) {
+            if (group is null) {
+                return new object?[] { null, null };
+            }
+
+            PythonTuple split = ((PythonExceptions._BaseExceptionGroup)group).split(
+                context,
+                condition);
+            return new[] { split[0], split[1] };
+        }
+
+        public static object? ExceptionGroupPart([NotNone] object?[] parts, int index)
+            => parts[index];
+
+        public static Exception GetExceptionForRethrow([NotNone] object exception) {
+            return exception switch {
+                PythonExceptions.BaseException pythonException =>
+                    pythonException.GetClrException(),
+                Exception clrException =>
+                    ExceptionHelpers.UpdateForRethrow(clrException),
+                _ => throw TypeError(
+                    "except* can only re-raise exceptions, not {0}",
+                    GetPythonTypeName(exception))
+            };
+        }
+
         private static HandledException? GetCurrentHandledException() {
             var ex = CurrentExceptionState;
             while (ex != null && ex.Exception == null) {

@@ -22,6 +22,28 @@ using CompilerTemplateStringExpression = IronPython.Compiler.Ast.TemplateStringE
 namespace IronPython.Modules {
     public static partial class _ast {
         [PythonType]
+        public class TryStar : Try {
+            public TryStar() {
+            }
+
+            public TryStar(
+                PythonList body,
+                PythonList handlers,
+                PythonList orelse,
+                PythonList finalbody,
+                [Optional] int? lineno,
+                [Optional] int? col_offset)
+                : base(body, handlers, orelse, finalbody, lineno, col_offset) {
+            }
+
+            internal TryStar(IronPython.Compiler.Ast.TryStatement statement)
+                : base(statement) {
+            }
+
+            protected override bool IsStarNode => true;
+        }
+
+        [PythonType]
         public class TemplateStr : expr {
             public TemplateStr() {
                 _fields = PythonTuple.MakeTuple(nameof(values));

@@ -58,6 +58,8 @@ namespace IronPython.Compiler.Ast {
         /// </summary>
         public IReadOnlyList<TryStatementHandler> Handlers => _handlers;
 
+        public bool IsStar => _handlers.Length > 0 && _handlers[0].IsStar;
+
         public override MSAst.Expression Reduce() {
             // allocated all variables here so they won't be shared w/ other 
             // locals allocated during the body or except blocks.
@@ -263,6 +265,9 @@ namespace IronPython.Compiler.Ast {
         /// <returns>Null if there are no except handlers. Else the statement to go inside the catch handler</returns>
         private MSAst.Expression TransformHandlers(MSAst.ParameterExpression exception, MSAst.ParameterExpression previousException) {
             Assert.NotEmpty(_handlers);
+            if (IsStar) {
+                return TransformStarHandlers(exception, previousException);
+            }
 
             MSAst.ParameterExpression extracted = Ast.Variable(typeof(object), "$extracted");
 
@@ -432,6 +437,122 @@ namespace IronPython.Compiler.Ast {
             );
         }
 
+        private MSAst.Expression TransformStarHandlers(
+            MSAst.ParameterExpression exception,
+            MSAst.ParameterExpression previousException) {
+            MSAst.ParameterExpression extracted =
+                Ast.Variable(typeof(object), "$extracted");
+            MSAst.ParameterExpression group =
+                Ast.Variable(typeof(object), "$exceptionGroup");
+            MSAst.ParameterExpression remaining =
+                Ast.Variable(typeof(object), "$remainingExceptions");
+            MSAst.ParameterExpression split =
+                Ast.Variable(typeof(object[]), "$exceptionSplit");
+            MSAst.ParameterExpression match =
+                Ast.Variable(typeof(object), "$matchingExceptions");
+
+            List<MSAst.Expression> expressions = new() {
+                Parent.GetSaveLineNumberExpression(exception, false),
+                Ast.Assign(
+                    extracted,
+                    Ast.Call(
+                        AstMethods.SetCurrentException,
+                        Parent.LocalContext,
+                        exception)),
+                Ast.Assign(
+                    group,
+                    Ast.Call(
+                        AstMethods.EnsureExceptionGroup,
+                        Parent.LocalContext,
+                        extracted)),
+                Ast.Assign(remaining, group)
+            };
+
+            foreach (TryStatementHandler handler in _handlers) {
+                MSAst.Expression handlerBody = GlobalParent.AddDebugInfo(
+                    handler.Body,
+                    new SourceSpan(
+                        GlobalParent.IndexToLocation(handler.StartIndex),
+                        GlobalParent.IndexToLocation(handler.HeaderIndex)));
+                handlerBody = Ast.Block(
+                    Ast.Call(
+                        AstMethods.SetCurrentException,
+                        Parent.LocalContext,
+                        Ast.Call(
+                            AstMethods.GetExceptionForRethrow,
+                            Ast.Convert(match, typeof(object)))),
+                    handlerBody,
+                    AstUtils.Empty());
+
+                MSAst.Expression cleanup = Ast.Call(
+                    AstMethods.RestoreCurrentExceptionState,
+                    previousException);
+                if (handler.Target is not null) {
+                    handlerBody = Ast.Block(
+                        handler.Target.TransformSet(
+                            SourceSpan.None,
+                            match,
+                            PythonOperationKind.None),
+                        handlerBody,
+                        AstUtils.Empty());
+                    cleanup = Ast.Block(
+                        cleanup,
+                        handler.Target.TransformSet(
+                            SourceSpan.None,
+                            AstUtils.Constant(null),
+                            PythonOperationKind.None),
+                        handler.Target.TransformDelete());
+                }
+
+                if (handler.Test is null) {
+                    expressions.Add(
+                        Ast.Block(
+                            Ast.Assign(match, remaining),
+                            Ast.Assign(remaining, AstUtils.Constant(null)),
+                            AstUtils.IfThen(
+                                Ast.NotEqual(match, AstUtils.Constant(null)),
+                                Ast.TryFinally(handlerBody, cleanup))));
+                } else {
+                    expressions.Add(
+                        Ast.Block(
+                            Ast.Assign(
+                                split,
+                                Ast.Call(
+                                    AstMethods.SplitExceptionGroup,
+                                    Parent.LocalContext,
+                                    remaining,
+                                    Ast.Convert(handler.Test, typeof(object)))),
+                            Ast.Assign(
+                                match,
+                                Ast.Convert(
+                                    Ast.ArrayIndex(split, Ast.Constant(0)),
+                                    typeof(object))),
+                            Ast.Assign(
+                                remaining,
+                                Ast.Convert(
+                                    Ast.ArrayIndex(split, Ast.Constant(1)),
+                                    typeof(object))),
+                            AstUtils.IfThen(
+                                Ast.NotEqual(match, AstUtils.Constant(null)),
+                                Ast.TryFinally(handlerBody, cleanup))));
+                }
+            }
+
+            expressions.Add(
+                AstUtils.IfThen(
+                    Ast.NotEqual(remaining, AstUtils.Constant(null)),
+                    Ast.Throw(
+                        Ast.Call(
+                            AstMethods.GetExceptionForRethrow,
+                            remaining))));
+            expressions.Add(Ast.Assign(extracted, AstUtils.Constant(null)));
+            expressions.Add(AstUtils.Empty());
+
+            return Ast.Block(
+                new[] { extracted, group, remaining, split, match },
+                expressions);
+        }
+
         /// <summary>
         /// Surrounds the body of an except block w/ the appropriate code for maintaining the traceback.
         /// </summary>
@@ -473,6 +594,19 @@ namespace IronPython.Compiler.Ast {
             _target = target;
             _body = body;
         }
+
+        public TryStatementHandler(
+            Expression test,
+            Expression target,
+            Statement body,
+            bool isStar) {
+            _test = test;
+            _target = target;
+            _body = body;
+            IsStar = isStar;
+        }
+
+        public bool IsStar { get; }
 
         public SourceLocation Header {
             get { return GlobalParent.IndexToLocation(_headerIndex); }

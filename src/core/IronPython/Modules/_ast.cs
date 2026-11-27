@@ -261,7 +261,7 @@ namespace IronPython.Modules {
                     IfStatement s => new If(s),
                     WithStatement s => new With(s),
                     RaiseStatement s => new Raise(s),
-                    TryStatement s => new Try(s),
+                    TryStatement s => s.IsStar ? new TryStar(s) : new Try(s),
                     AssertStatement s => new Assert(s),
                     ImportStatement s => new Import(s),
                     FromImportStatement s => new ImportFrom(s),
@@ -1555,8 +1555,12 @@ namespace IronPython.Modules {
                 body = ConvertStatements(stmt.Body);
             }
 
-            internal TryStatementHandler RevertHandler() {
-                return new TryStatementHandler(expr.Revert(type), expr.Revert(name), stmt.RevertStmts(body));
+            internal TryStatementHandler RevertHandler(bool isStar = false) {
+                return new TryStatementHandler(
+                    expr.Revert(type),
+                    expr.Revert(name),
+                    stmt.RevertStmts(body),
+                    isStar);
             }
 
             public expr type { get; set; }
@@ -2990,10 +2994,12 @@ namespace IronPython.Modules {
             internal override Statement Revert() {
                 TryStatementHandler[] tshs = new TryStatementHandler[handlers.Count];
                 for (int i = 0; i < handlers.Count; i++) {
-                    tshs[i] = ((ExceptHandler)handlers[i]).RevertHandler();
+                    tshs[i] = ((ExceptHandler)handlers[i]).RevertHandler(IsStarNode);
                 }
                 return new TryStatement(RevertStmts(body), tshs, orelse.Count == 0 ? null : RevertStmts(orelse), RevertStmts(finalbody));
             }
+
+            protected virtual bool IsStarNode => false;
 
             public PythonList body { get; set; }
 

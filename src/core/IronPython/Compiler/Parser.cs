@@ -1783,10 +1783,20 @@ namespace IronPython.Compiler {
             } else {
                 List<TryStatementHandler> handlers = new List<TryStatementHandler>();
                 TryStatementHandler dh = null;
+                bool? isStar = null;
                 do {
                     TryStatementHandler handler = ParseTryStmtHandler();
                     end = handler.EndIndex;
                     handlers.Add(handler);
+
+                    if (isStar is null) {
+                        isStar = handler.IsStar;
+                    } else if (isStar != handler.IsStar) {
+                        ReportSyntaxError(
+                            handler.StartIndex,
+                            handler.EndIndex,
+                            "cannot mix 'except' and 'except*' clauses");
+                    }
 
                     if (dh != null) {
                         ReportSyntaxError(dh.StartIndex, dh.EndIndex, "default 'except' must be last");
@@ -1839,6 +1849,7 @@ namespace IronPython.Compiler {
         // except_clause: 'except' [expression ['as' identifier]]
         private TryStatementHandler ParseTryStmtHandler() {
             Eat(TokenKind.KeywordExcept);
+            bool isStar = MaybeEat(TokenKind.Multiply);
 
             var start = GetStart();
             Expression test = null, target = null;
@@ -1859,7 +1870,7 @@ namespace IronPython.Compiler {
             }
             var mid = GetEnd();
             Statement body = ParseSuite();
-            TryStatementHandler ret = new TryStatementHandler(test, target, body);
+            TryStatementHandler ret = new TryStatementHandler(test, target, body, isStar);
             ret.HeaderIndex = mid;
             ret.SetLoc(_globalParent, start, body.EndIndex);
             return ret;
