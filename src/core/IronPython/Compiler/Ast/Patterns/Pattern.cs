@@ -80,10 +80,20 @@ namespace IronPython.Compiler.Ast {
             MSAst.Expression[] assignments = new MSAst.Expression[_captures.Count];
             for (int i = 0; i < _captures.Count; i++) {
                 CaptureBinding binding = _captures[i];
-                assignments[i] = binding.Target.TransformSet(
-                    binding.Target.Span,
-                    binding.Value,
-                    Runtime.Binding.PythonOperationKind.None);
+                if (binding.Target.Reference?.PythonVariable?.Kind
+                    == VariableKind.Global) {
+                    assignments[i] = Ast.Call(
+                        null,
+                        AstMethods.SetName,
+                        binding.Target.Parent.LocalContext,
+                        Ast.Constant(binding.Target.Name),
+                        binding.Value);
+                } else {
+                    assignments[i] = binding.Target.TransformSet(
+                        binding.Target.Span,
+                        binding.Value,
+                        Runtime.Binding.PythonOperationKind.None);
+                }
             }
             return Ast.Block(assignments.Append(Ast.Constant(true)));
         }
