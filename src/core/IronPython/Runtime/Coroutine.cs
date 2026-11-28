@@ -32,6 +32,7 @@ namespace IronPython.Runtime {
         // first access; _task caches the materialized Task. Calling an async def is therefore side-effect free until the coroutine is first
         // driven (send/AsTask/GetAwaiter) — PEP 492.
         private readonly Func<Task<object?>> _factory;
+        private readonly object _taskGate = new();
         private Task<object?>? _task;
         private Task<object?>? _asTask;
         private readonly string _name;
@@ -39,6 +40,8 @@ namespace IronPython.Runtime {
         private readonly AsyncInterruptSource _interrupts;
         private readonly AsyncSuspensionCoordinator _coordinator;
         private readonly CodeContext _context;
+        private object? _asyncioTask;
+        private object? _asyncioLoop;
         [ThreadStatic]
         private static PythonCoroutine? _current;
         internal static PythonCoroutine? Current => _current;
@@ -72,33 +75,42 @@ namespace IronPython.Runtime {
         }
 
         private Task<object?> EnsureTask() {
-            if (_task is null) {
-                _task = _factory();
-                AwaitableTasks.AddOrUpdate(_task, this);
-                _task.ContinueWith(
-                    _ => _coordinator.NotifyCompleted(),
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
+            Task<object?>? task = _task;
+            if (task is not null) {
+                return task;
             }
-            return _task;
+
+            lock (_taskGate) {
+                if (_task is null) {
+                    _task = _factory();
+                    AwaitableTasks.AddOrUpdate(_task, this);
+                    _task.ContinueWith(
+                        _ => _coordinator.NotifyCompleted(),
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+                return _task;
+            }
         }
 
 
         [LightThrowing]
         public object? send(object? value) {
+            CaptureAsyncioContext();
             PythonCoroutine? previous = _current;
             _current = this;
             try {
-                if (_task is not null) _coordinator.ResumeAndWait(_task, value);
+                if (_task is not null) {
+                    _coordinator.ResumeAndWait(_task, value);
+                }
                 var task = EnsureTask();
                 if (!task.IsCompleted) {
                     if (_coordinator.TryConsumeYield(out object? yielded)) {
                         return yielded;
                     }
                     if (_coordinator.TryGetAwait(out Task? awaited)) {
-                        if (AsyncSuspensionCoordinator.IsYield(awaited)) return null;
-                        return WaitForCoroutine(awaited);
+                        return WaitForAwait(awaited);
                     }
                     return WaitForCoroutine(task);
                 }
@@ -175,8 +187,7 @@ namespace IronPython.Runtime {
             var task = EnsureTask();
             if (!task.IsCompleted) {
                 if (_coordinator.TryGetAwait(out Task? awaited)) {
-                    if (AsyncSuspensionCoordinator.IsYield(awaited)) return null;
-                    return WaitForCoroutine(awaited);
+                    return WaitForAwait(awaited);
                 }
                 return WaitForCoroutine(task);
             }
@@ -218,6 +229,19 @@ namespace IronPython.Runtime {
             return true;
         }
 
+        private object? WaitForAwait(Task awaited) {
+            if (AsyncSuspensionCoordinator.IsYield(awaited)) {
+                if (!AwaitableTasks.TryGetValue(awaited, out PythonCoroutine? nestedCoroutine)) {
+                    return null;
+                }
+
+                long version = nestedCoroutine.ProgressVersion;
+                return WaitForCoroutine(nestedCoroutine.WaitForProgress(version));
+            }
+
+            return WaitForCoroutine(awaited);
+        }
+
         private static bool IsCancellation(Exception exception) {
             object pythonException = PythonExceptions.ToPython(exception);
             return DynamicHelpers.GetPythonType(pythonException).Name == "CancelledError";
@@ -255,11 +279,19 @@ namespace IronPython.Runtime {
                 return LightExceptions.Throw(exception);
             }
 
-            task.ContinueWith(
-                _ => NotifyFuture(loop, future),
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+            if (PythonOps.TryAddObservedFutureBridge(task, future)) {
+                return future;
+            }
+
+            if (task.IsCompleted) {
+                CompleteFutureIfPending(future);
+            } else {
+                task.ContinueWith(
+                    _ => NotifyFuture(loop, future),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
             return future;
         }
 
@@ -307,6 +339,9 @@ namespace IronPython.Runtime {
 
         public object __await__() => new CoroutineWrapper(this);
 
+        public void __ironpython_set_asyncio_task__([NotNone] object task, [NotNone] object loop)
+            => SetAsyncioTaskContext(task, loop);
+
         public FunctionCode? cr_code => _code;
 
         // A not-yet-driven coroutine reports 0 (not running) without materializing the Task.
@@ -321,18 +356,52 @@ namespace IronPython.Runtime {
 
         /// <summary>Returns the underlying <see cref="Task{Object}"/>, starting the body on first call.</summary>
         public Task<object?> AsTask() {
+            CaptureAsyncioContext();
             _coordinator.Disable();
-            if (_asTask is null) {
-                _asTask = EnsureTask();
-                if (_coordinator.SawBareYield) AsyncSuspensionCoordinator.MarkYield(_asTask);
+            lock (_taskGate) {
+                if (_asTask is null) {
+                    _asTask = EnsureTask();
+                    if (_coordinator.SawBareYield) AsyncSuspensionCoordinator.MarkYield(_asTask);
+                }
+                return _asTask;
             }
-            return _asTask;
         }
 
         /// <summary>Enables <c>await coroutine</c> from C# code.</summary>
         public TaskAwaiter<object?> GetAwaiter() => AsTask().GetAwaiter();
 
         internal Task<object?> Task => EnsureTask();
+        internal long ProgressVersion => _coordinator.ProgressVersion;
+        internal Task WaitForProgress(long version) => _coordinator.WaitForProgress(version);
+
+        private void CaptureAsyncioContext() {
+            if (_asyncioTask is not null) {
+                return;
+            }
+
+            PythonCoroutine? parent = _current;
+            if (parent is not null && parent != this && parent._asyncioTask is not null) {
+                SetAsyncioTaskContext(parent._asyncioTask, parent._asyncioLoop);
+                return;
+            }
+
+            if (!AsyncioContext.TryCapture(_context, out object? task, out object? loop)) {
+                return;
+            }
+
+            SetAsyncioTaskContext(task, loop);
+        }
+
+        private void SetAsyncioTaskContext(object? task, object? loop) {
+            if (task is null || loop is null || _asyncioTask is not null) {
+                return;
+            }
+
+            _asyncioTask = task;
+            _asyncioLoop = loop;
+            _coordinator.SetExecutionContext(
+                () => AsyncioContext.Enter(_context, _asyncioTask, _asyncioLoop));
+        }
 
 #else  // !FEATURE_NET_ASYNC
 
@@ -488,6 +557,9 @@ namespace IronPython.Runtime {
         public CoroutineWrapper __iter__() {
             return this;
         }
+
+        public void __ironpython_set_asyncio_task__([NotNone] object task, [NotNone] object loop)
+            => _coroutine.__ironpython_set_asyncio_task__(task, loop);
 
         IEnumerator IEnumerable.GetEnumerator() => new CoroutineWrapperEnumerator(_coroutine);
 

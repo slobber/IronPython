@@ -4301,12 +4301,9 @@ namespace IronPython.Runtime.Operations {
 
             if (value is PythonGenerator generator &&
                 (generator.gi_code.co_flags & (int)CompileFlags.CO_ITERABLE_COROUTINE) != 0) {
-                var sawBareYield = new StrongBox<bool>();
                 Task<object?> iteratorTask = DriveAwaitIterator(
                     generator,
-                    sawBareYield,
-                    Microsoft.Scripting.Runtime.AsyncHelpers.CurrentCoordinator);
-                if (sawBareYield.Value) AsyncSuspensionCoordinator.MarkYield(iteratorTask);
+                    coordinator: null);
                 task = iteratorTask;
                 return true;
             }
@@ -4343,12 +4340,28 @@ namespace IronPython.Runtime.Operations {
 
         private sealed class ObservedFutureState {
             public readonly TaskCompletionSource<object?> Completion = new();
+            private readonly object _bridgesLock = new();
+            private List<object>? _bridges;
             public object? Future;
             public readonly object ResultMethod;
 
             public ObservedFutureState(object future, object resultMethod) {
                 Future = future;
                 ResultMethod = resultMethod;
+            }
+
+            public void AddBridge(object bridge) {
+                lock (_bridgesLock) {
+                    (_bridges ??= []).Add(bridge);
+                }
+            }
+
+            public List<object>? TakeBridges() {
+                lock (_bridgesLock) {
+                    List<object>? bridges = _bridges;
+                    _bridges = null;
+                    return bridges;
+                }
             }
         }
 
@@ -4366,6 +4379,16 @@ namespace IronPython.Runtime.Operations {
             PythonOps.SetAttr(DefaultContext.Default, future, "__ironpython_future_state__", state);
             PythonCalls.Call(DefaultContext.Default, addDoneCallback, ObserveFutureCompletion);
             return state.Completion.Task;
+        }
+
+        internal static bool TryAddObservedFutureBridge(Task task, object bridge) {
+            if (!ObservedFutureTasks.TryGetValue(task, out ObservedFutureState? state)
+                || state.Future is null) {
+                return false;
+            }
+
+            state.AddBridge(bridge);
+            return true;
         }
 
         internal static bool TryCancelObservedFuture(
@@ -4396,7 +4419,18 @@ namespace IronPython.Runtime.Operations {
                 object? cancelled = message is null
                     ? PythonCalls.Call(DefaultContext.Default, cancel)
                     : PythonCalls.Call(DefaultContext.Default, cancel, message);
-                return IsTrue(cancelled);
+                if (IsTrue(cancelled)) {
+                    return true;
+                }
+
+                // The underlying Future may already hold a result whose
+                // wakeup is still queued. Cancelling the Task at that point
+                // must still cancel the await; complete its observation as
+                // cancelled so the DLR body receives CancelledError first.
+                state.Completion.TrySetCanceled();
+                state.Future = null;
+                ObservedFutureTasks.Remove(state.Completion.Task);
+                return false;
             } catch {
                 return false;
             }
@@ -4414,8 +4448,22 @@ namespace IronPython.Runtime.Operations {
             } catch (Exception exception) {
                 state.Completion.TrySetException(exception);
             } finally {
+                if (state.TakeBridges() is { } bridges) {
+                    foreach (object bridge in bridges) {
+                        CompletePendingFuture(bridge);
+                    }
+                }
                 state.Future = null;
                 ObservedFutureTasks.Remove(state.Completion.Task);
+            }
+        }
+
+        private static void CompletePendingFuture(object future) {
+            CodeContext context = DefaultContext.Default;
+            if (TryGetBoundAttr(context, future, "done", out object? done)
+                && !IsTrue(PythonCalls.Call(context, done))
+                && TryGetBoundAttr(context, future, "set_result", out object? setResult)) {
+                PythonCalls.Call(context, setResult, (object?)null);
             }
         }
 
@@ -4461,7 +4509,7 @@ namespace IronPython.Runtime.Operations {
                     if (coordinator is not null) {
                         await coordinator.WaitForBareYield();
                     } else {
-                        await Task.Yield();
+                        await YieldToEventLoop();
                     }
                 } else {
                     // The yielded value is itself awaitable — drive it and feed the result back in.
@@ -4481,6 +4529,15 @@ namespace IronPython.Runtime.Operations {
 
             static object? StopIterationValue(StopIterationException e)
                 => ((IPythonAwareException)e).PythonException is PythonExceptions._StopIteration si ? si.value : null;
+        }
+
+        private static Task YieldToEventLoop() {
+            var completion = new TaskCompletionSource<object?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            ThreadPool.QueueUserWorkItem(
+                static state => ((TaskCompletionSource<object?>)state!).TrySetResult(null),
+                completion);
+            return completion.Task;
         }
 
 
@@ -4615,6 +4672,9 @@ namespace IronPython.Runtime.Operations {
         public static PythonDictionary GetLocalSnapshot(CodeContext context) {
             return Builtin.locals(context) as PythonDictionary ?? context.Dict;
         }
+
+        public static object? GetModuleSpec(CodeContext context)
+            => context.TryGetVariable("__spec__", out object? spec) ? spec : null;
 
         public static PythonDictionary MakeAnnotationLocals(
             CodeContext context,
