@@ -2435,6 +2435,7 @@ namespace IronPython.Modules {
             private bool _readUniversal;
             private bool _readTranslate;
             internal bool _writeTranslate;
+            private bool _pendingBom;
             private string _readNL, _writeNL;
 
             private int _decodedCharsUsed;
@@ -2529,9 +2530,8 @@ namespace IronPython.Modules {
                 _buffer = buffer;
                 _encoding = encoding;
                 _errors = errors;
-                _seekable = _telling = _bufferTyped != null ?
-                    _bufferTyped.seekable(context) :
-                    PythonOps.IsTrue(PythonOps.Invoke(context, _buffer, "seekable"));
+                _seekable = _telling = PythonOps.IsTrue(
+                    PythonOps.Invoke(context, _buffer, "seekable"));
 
                 _line_buffering = line_buffering;
                 _write_through = write_through;
@@ -2548,6 +2548,126 @@ namespace IronPython.Modules {
             #region Public API
 
             public object buffer => _buffer;
+
+            public void reconfigure(
+                CodeContext/*!*/ context,
+                string encoding = null,
+                string errors = null,
+                string newline = "\0__missing__",
+                object line_buffering = null,
+                object write_through = null) {
+                _checkClosed();
+
+                string newEncoding = encoding is null
+                    ? _encoding
+                    : text_encoding(context, encoding, stacklevel: 1);
+                if (newEncoding is not null && newEncoding.Contains('\0')) {
+                    throw PythonOps.LookupError("embedded null character");
+                }
+                if (newEncoding is not null && ContainsSurrogate(newEncoding)) {
+                    int index = FindSurrogate(newEncoding);
+                    throw PythonOps.UnicodeEncodeError(
+                        "encoding",
+                        newEncoding,
+                        index,
+                        index + 1,
+                        "surrogates not allowed");
+                }
+                bool encodingChanged = !string.Equals(
+                    newEncoding,
+                    _encoding,
+                    StringComparison.OrdinalIgnoreCase);
+                bool newlineSpecified = newline != "\0__missing__";
+                bool newlineChanged = newlineSpecified && newline != _readNL;
+
+                if (_decoder != null && (encodingChanged || newlineChanged)) {
+                    throw UnsupportedOperationWithMessage(
+                        context,
+                        "Cannot change encoding or newline after reading from the stream");
+                }
+
+                flush(context);
+
+                if (encodingChanged) {
+                    if (string.Equals(
+                        newEncoding,
+                        "locale",
+                        StringComparison.OrdinalIgnoreCase)) {
+                        newEncoding = PythonLocale.PreferredEncoding;
+                    }
+                    PythonOps.LookupTextEncoding(context, newEncoding, "codecs.lookup()");
+
+                    if (string.Equals(
+                        newEncoding,
+                        "utf-8-sig",
+                        StringComparison.OrdinalIgnoreCase)
+                        ) {
+                        if (_seekable && tell(context) > 0) {
+                            newEncoding = "utf-8";
+                        } else if (!_seekable) {
+                            newEncoding = "utf-8";
+                            _pendingBom = true;
+                        }
+                    }
+                    _encoding = newEncoding;
+                    _encoder = null;
+                    _decoder = null;
+                    _nextInput = null;
+                    _decodeFlags = 0;
+                }
+
+                if (errors is not null) {
+                    if (ContainsSurrogate(errors)) {
+                        int index = FindSurrogate(errors);
+                        throw PythonOps.UnicodeEncodeError(
+                            "errors",
+                            errors,
+                            index,
+                            index + 1,
+                            "surrogates not allowed");
+                    }
+                    LightExceptions.CheckAndThrow(
+                        PythonOps.LookupEncodingError(context, errors));
+                    _errors = errors;
+                    _encoder = null;
+                    _decoder = null;
+                } else if (encodingChanged) {
+                    _errors = "strict";
+                }
+
+                if (newlineSpecified) {
+                    switch (newline) {
+                        case null:
+                        case "":
+                        case "\n":
+                        case "\r":
+                        case "\r\n":
+                            break;
+                        default:
+                            throw PythonOps.ValueError(
+                                "illegal newline value: {0}",
+                                PythonOps.Repr(context, newline));
+                    }
+
+                    _readUniversal = string.IsNullOrEmpty(newline);
+                    _readTranslate = newline is null;
+                    _readNL = newline;
+                    _writeTranslate = newline != "";
+                    _writeNL = string.IsNullOrEmpty(newline)
+                        ? Environment.NewLine
+                        : newline;
+                    _decoder = null;
+                    _encoder = null;
+                    _nextInput = null;
+                }
+
+                if (line_buffering is not null) {
+                    _line_buffering = ConvertBoolOption(line_buffering);
+                }
+                if (write_through is not null) {
+                    _write_through = ConvertBoolOption(write_through);
+                }
+            }
 
             public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
                 => ReduceForPickling(context, protocol);
@@ -2662,7 +2782,16 @@ namespace IronPython.Modules {
                     str = str.Replace("\n", _writeNL);
                 }
 
-                var bytes = StringOps.encode(context, str, _encoding, _errors);
+                Bytes bytes = StringOps.encode(context, str, _encoding, _errors);
+                if (_pendingBom) {
+                    _pendingBom = false;
+                    bytes = Bytes.Concat(
+                        new[] {
+                            Bytes.Make(new byte[] { 0xEF, 0xBB, 0xBF }),
+                            bytes
+                        },
+                        bytes.Count + 3);
+                }
                 if (_bufferTyped != null) {
                     _bufferTyped.write(context, bytes);
                 } else {
@@ -3194,6 +3323,34 @@ namespace IronPython.Modules {
             #endregion
 
             #region Private implementation details
+
+            private static bool ContainsSurrogate(string value) {
+                for (int i = 0; i < value.Length; i++) {
+                    if (char.IsSurrogate(value[i])) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            private static int FindSurrogate(string value) {
+                for (int i = 0; i < value.Length; i++) {
+                    if (char.IsSurrogate(value[i])) {
+                        return i;
+                    }
+                }
+                return -1;
+            }
+
+            private static bool ConvertBoolOption(object value) {
+                if (!TryGetBigInt(PythonOps.Index(value), out BigInteger index)) {
+                    throw PythonOps.TypeError("an integer is required");
+                }
+                if (index > int.MaxValue || index < int.MinValue) {
+                    throw PythonOps.OverflowError("Python int too large to convert to C int");
+                }
+                return index != 0;
+            }
 
             private void UnpackCookie(BigInteger cookie, out BigInteger pos, out int decodeFlags, out int bytesFed, out int skip, out bool needEOF) {
                 BigInteger mask = (BigInteger.One << 64) - 1;
