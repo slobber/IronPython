@@ -1787,6 +1787,7 @@ namespace IronPython.Compiler {
                         ReportSyntaxError("expected default value expression");
                     }
                     parameter.DefaultValue = ParseTest();
+                    RejectUnparenthesizedNamedExpression();
                 } else if (needDefault) {
                     ReportSyntaxError(
                         "parameter without a default follows parameter with a default");
@@ -1823,6 +1824,7 @@ namespace IronPython.Compiler {
             // expression
             if (allowAnnotations && MaybeEat(TokenKind.Colon)) {
                 parameter.Annotation = ParseAnnotationExpression();
+                RejectUnparenthesizedNamedExpression();
                 if (parameter.Annotation is StarredExpression
                     && parameterKind != ParameterKind.List) {
                     ReportSyntaxError(
@@ -1846,6 +1848,12 @@ namespace IronPython.Compiler {
                 ParseInAnnotationScope(ParseTest));
             starred.SetLoc(_globalParent, start, GetEnd());
             return DeferAnnotation(starred);
+        }
+
+        private void RejectUnparenthesizedNamedExpression() {
+            if (PeekToken(TokenKind.Walrus)) {
+                ReportSyntaxError("invalid syntax");
+            }
         }
 
         private void CompleteParameterName(
@@ -2240,9 +2248,13 @@ namespace IronPython.Compiler {
                     return new ErrorExpression();
                 }
                 CheckReservedBinding(name.Name);
-                NamedExpression ret = new(name, ParseTest());
+                Expression namedExpressionValue = ParseTest();
+                NamedExpression ret = new(name, namedExpressionValue);
                 ret.SetLoc(_globalParent, expr.StartIndex, ret.Value.EndIndex);
                 _hasNamedExpressions = true;
+                if (PeekToken(TokenKind.Walrus)) {
+                    ReportSyntaxError("invalid syntax");
+                }
                 return ret;
             }
             return expr;
@@ -3431,6 +3443,7 @@ namespace IronPython.Compiler {
                     ReportSyntaxError("expected argument value expression");
                 }
                 Expression val = ParseTest();
+                RejectUnparenthesizedNamedExpression();
                 var arg = new Keyword(n.Name, val);
                 arg.SetLoc(_globalParent, n.StartIndex, val.EndIndex);
                 return arg;

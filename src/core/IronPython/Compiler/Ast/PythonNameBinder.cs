@@ -64,6 +64,9 @@ namespace IronPython.Compiler.Ast {
         public override bool Walk(ListExpression node) {
             return true;
         }
+        public override bool Walk(StarredExpression node) {
+            return true;
+        }
     }
 
     internal class DeleteBinder : PythonWalkerNonRecursive {
@@ -74,6 +77,9 @@ namespace IronPython.Compiler.Ast {
         public override bool Walk(NameExpression node) {
             _binder.DefineDeleted(node.Name);
             return false;
+        }
+        public override bool Walk(StarredExpression node) {
+            return true;
         }
     }
 
@@ -425,7 +431,9 @@ namespace IronPython.Compiler.Ast {
             var scope = currentScope;
             while (IsComprehension(scope)) {
                 if (scope.TryGetVariable(name, out _)) {
-                    ReportSyntaxError($"assignment expression cannot rebind comprehension iteration variable '{name}'", node);
+                    ReportSyntaxError(
+                        $"assignment expression cannot rebind comprehension iteration variable '{GetDiagnosticName(name)}'",
+                        node);
                 }
                 scope = scope.Parent;
             }
@@ -1094,6 +1102,28 @@ namespace IronPython.Compiler.Ast {
                 }
                 return false;
             }
+
+            public override bool Walk(StarredExpression node) {
+                node.Value.Walk(this);
+                return false;
+            }
+        }
+
+        private string GetDiagnosticName(string name) {
+            HashSet<ScopeStatement> visited = new();
+            for (ScopeStatement scope = _currentScope;
+                scope is not null && visited.Add(scope);
+                scope = scope.Parent) {
+                if (scope is ClassDefinition classDefinition) {
+                    string prefix = "_" + classDefinition.Name;
+                    if (name.StartsWith(prefix, StringComparison.Ordinal)
+                        && name.Length > prefix.Length) {
+                        return name[prefix.Length..];
+                    }
+                    break;
+                }
+            }
+            return name;
         }
 
         // CallExpression
