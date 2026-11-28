@@ -808,7 +808,9 @@ namespace IronPython.Runtime {
             };
             flags.quiet = PythonOptions.Quiet ? 1 : 0;
             flags.isolated = PythonOptions.Isolated ? 1 : 0;
+            flags.dev_mode = PythonOptions.DevMode;
             flags.utf8_mode = PythonOptions.Utf8Mode ? 1 : 0;
+            flags.warn_default_encoding = PythonOptions.WarnDefaultEncoding ? 1 : 0;
         }
 
         internal bool ShouldInterpret(PyAst.PythonAst ast) {

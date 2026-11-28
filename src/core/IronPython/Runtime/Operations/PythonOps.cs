@@ -5178,6 +5178,15 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static void Warn(CodeContext/*!*/ context, PythonType category, string message, params object?[] args) {
+            WarnWithStackLevel(context, category, 2, message, args);
+        }
+
+        public static void WarnWithStackLevel(
+            CodeContext/*!*/ context,
+            PythonType category,
+            int stackLevel,
+            string message,
+            params object?[] args) {
             PythonContext pc = context.LanguageContext;
             object? warnings = pc.GetWarningsModule();
             object? warn = null;
@@ -5191,7 +5200,7 @@ namespace IronPython.Runtime.Operations {
             if (warn == null) {
                 PythonOps.PrintWithDest(context, pc.SystemStandardError, $"warning: {category.Name}: {message}");
             } else {
-                PythonCalls.Call(context, warn, message, category, 2);
+                PythonCalls.Call(context, warn, message, category, stackLevel);
             }
         }
 

@@ -44,6 +44,11 @@ namespace IronPython.Runtime {
         private readonly bool _isFContig;
         private bool _releasing;
 
+        private int ByteLength
+            => _itemSize == 0
+                ? _buffer.AsReadOnlySpan().Length - _offset
+                : checked(_itemSize * _numItems);
+
         /// <seealso href="https://docs.python.org/3/c-api/memoryview.html#c.PyMemoryView_FromObject"/>
         public MemoryView(
             CodeContext context,
@@ -79,7 +84,9 @@ namespace IronPython.Runtime {
             ReadOnlySpan<byte> memblock = _buffer.AsReadOnlySpan();
 
             if (   (_buffer.ItemCount != 0 && !VerifyStructure(memblock.Length, _buffer.ItemSize, _buffer.NumOfDims, _buffer.Shape, _buffer.Strides, _buffer.Offset))
-                || (_buffer.Shape == null && (_buffer.Offset != 0 || _buffer.NumBytes() != memblock.Length))
+                || (_buffer.Shape == null
+                    && (_buffer.Offset != 0
+                        || _buffer.ItemSize != 0 && _buffer.NumBytes() != memblock.Length))
                ) {
                 throw PythonOps.BufferError("memoryview: invalid buffer exported from object of type {0}", PythonOps.GetPythonTypeName(@object));
             }
@@ -174,8 +181,7 @@ namespace IronPython.Runtime {
             // reformat
             _format = newFormat;
 
-            _numItems *= _itemSize;
-            _numItems /= newItemSize;
+            _numItems = ByteLength / newItemSize;
 
             _itemSize = newItemSize;
 
@@ -244,10 +250,10 @@ namespace IronPython.Runtime {
 
             if (itemsize == 0) {
                 // itemsize == 0 is not checked in verify_structure, but can cause a failure below
-                // such a buffer can be built with ctypes and an empty struct
+                // Such a buffer can be built with ctypes and an empty struct. A zero-sized
+                // struct can subsequently be extended with ctypes.resize(), in which case
+                // the exported memory remains addressable even though the item size is zero.
                 if (offset != 0)
-                    return false;
-                if (memlen != 0)
                     return false;
                 if (strides != null && strides.Any(v => v != 0))
                     return false;
@@ -425,7 +431,7 @@ namespace IronPython.Runtime {
         public int nbytes {
             get {
                 CheckBuffer();
-                return _itemSize * _numItems;
+                return ByteLength;
             }
         }
 
@@ -570,11 +576,12 @@ namespace IronPython.Runtime {
             }
 
             int newItemsize = TypecodeOps.GetTypecodeWidth(typecode);
-            if ((_numItems * _itemSize) % newItemsize != 0) {
+            int byteLength = ByteLength;
+            if (byteLength % newItemsize != 0) {
                 throw PythonOps.TypeError("memoryview: length is not a multiple of itemsize");
             }
 
-            int newLength = _numItems * _itemSize / newItemsize;
+            int newLength = byteLength / newItemsize;
             int[] newShape;
             if (shapeAsTuple != null) {
                 newShape = new int[shapeAsTuple.Count];
@@ -1096,7 +1103,7 @@ namespace IronPython.Runtime {
             if (_buffer == null) throw new ObjectDisposedException(nameof(MemoryView));
 
             if (_isCContig) {
-                return _buffer.AsReadOnlySpan().Slice(_offset, _numItems * _itemSize);
+                return _buffer.AsReadOnlySpan().Slice(_offset, ByteLength);
             } else {
                 return _buffer.AsReadOnlySpan();
             }
@@ -1107,7 +1114,7 @@ namespace IronPython.Runtime {
             if (_isReadOnly) throw new InvalidOperationException("memoryview: object is not writable");
 
             if (_isCContig) {
-                return _buffer.AsSpan().Slice(_offset, _numItems * _itemSize);
+                return _buffer.AsSpan().Slice(_offset, ByteLength);
             } else {
                 return _buffer.AsSpan();
             }

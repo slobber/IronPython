@@ -28,10 +28,17 @@ using IronPython.Runtime.Types;
 [assembly: PythonModule("_io", typeof(IronPython.Modules.PythonIOModule))]
 namespace IronPython.Modules {
     public static partial class PythonIOModule {
-        public static string text_encoding(string encoding, int stacklevel = 2) {
-            if (encoding is null
-                || string.Equals(encoding, "locale", StringComparison.OrdinalIgnoreCase)) {
-                return "utf-8";
+        public static string text_encoding(CodeContext context, string encoding, int stacklevel = 2) {
+            if (encoding is null) {
+                PythonOptions options = context.LanguageContext.PythonOptions;
+                encoding = options.Utf8Mode ? "utf-8" : "locale";
+                if (options.WarnDefaultEncoding) {
+                    PythonOps.WarnWithStackLevel(
+                        context,
+                        PythonExceptions.EncodingWarning,
+                        stacklevel,
+                        "'encoding' argument not specified.");
+                }
             }
             return encoding;
         }
@@ -525,6 +532,16 @@ namespace IronPython.Modules {
                 return PythonOps.OSError("Raw stream returned invalid position {0}", pos);
             }
 
+            internal void InvokeFlush(CodeContext/*!*/ context) {
+                if (_dict is not null
+                    && _dict.TryGetValue("flush", out object flushOverride)
+                    && PythonOps.IsCallable(context, flushOverride)) {
+                    PythonCalls.Call(context, flushOverride);
+                } else {
+                    flush(context);
+                }
+            }
+
             #endregion
         }
 
@@ -567,9 +584,12 @@ namespace IronPython.Modules {
                 }
                 sizeInt = readCount;
 
-                // cannot use arr.UnsafeByteList.RemoveRange(sizeInt, res.Count - sizeInt)
-                // because HTTPResponse.client.readinto may wrap `arr` in `memoryview`
-                // and never release it
+                if (sizeInt < arr.Count) {
+                    // The default implementation truncates its temporary bytearray. A
+                    // consumer retaining an exported view may therefore prevent the
+                    // conversion, consistently with CPython's buffer lifetime checks.
+                    arr.UnsafeByteList.CheckBuffer();
+                }
                 using var buf = ((IBufferProtocol)arr).GetBuffer();
                 return Bytes.Make(buf.AsReadOnlySpan().Slice(0, sizeInt).ToArray());
             }
@@ -637,6 +657,12 @@ namespace IronPython.Modules {
                 }
 
                 Bytes data = GetBytes(dataObj, "read()");
+                if (data.Count > length) {
+                    throw PythonOps.ValueError(
+                        "read() returned too much data: {0} bytes requested, {1} returned",
+                        length,
+                        data.Count);
+                }
                 int count = Math.Min(data.Count, length);
                 data.UnsafeByteArray.AsSpan(0, count).CopyTo(target.AsSpan());
                 GC.KeepAlive(this);
@@ -797,7 +823,7 @@ namespace IronPython.Modules {
             public override void close(CodeContext/*!*/ context) {
                 if (!closed) {
                     CloseBuffered(
-                        () => flush(context),
+                        () => InvokeFlush(context),
                         () => {
                         if (_rawIO != null) {
                             _rawIO.close(context);
@@ -1319,7 +1345,7 @@ namespace IronPython.Modules {
             public override void close(CodeContext/*!*/ context) {
                 if (!closed) {
                     CloseBuffered(
-                        () => flush(context),
+                        () => InvokeFlush(context),
                         () => {
                         if (_rawIO != null) {
                             _rawIO.close(context);
@@ -1347,6 +1373,11 @@ namespace IronPython.Modules {
             public object __reduce__(CodeContext/*!*/ context)
                 => throw CannotPickle(this);
 
+            public override Bytes read1(CodeContext/*!*/ context, int length = 0) {
+                _checkClosed();
+                throw UnsupportedOperation(context, "read1");
+            }
+
             public override bool seekable(CodeContext/*!*/ context) {
                 if (_rawIO != null) {
                     var res = _rawIO.seekable(context);
@@ -1356,23 +1387,9 @@ namespace IronPython.Modules {
                 return PythonOps.IsTrue(PythonOps.Invoke(context, _raw, "seekable"));
             }
 
-            public override bool readable(CodeContext/*!*/ context) {
-                if (_rawIO != null) {
-                    var res = _rawIO.readable(context);
-                    GC.KeepAlive(this);
-                    return res;
-                }
-                return PythonOps.IsTrue(PythonOps.Invoke(context, _raw, "readable"));
-            }
+            public override bool readable(CodeContext/*!*/ context) => false;
 
-            public override bool writable(CodeContext/*!*/ context) {
-                if (_rawIO != null) {
-                    var res = _rawIO.writable(context);
-                    GC.KeepAlive(this);
-                    return res;
-                }
-                return PythonOps.IsTrue(PythonOps.Invoke(context, _raw, "writable"));
-            }
+            public override bool writable(CodeContext/*!*/ context) => true;
 
             public override bool closed {
                 get {
@@ -1650,7 +1667,7 @@ namespace IronPython.Modules {
                 _closing = true;
                 try {
                     CloseBuffered(
-                        () => flush(context),
+                        () => InvokeFlush(context),
                         () => {
                             if (_inner is not null && !ReferenceEquals(_inner, this)) {
                                 _inner.close(context);
@@ -2245,9 +2262,19 @@ namespace IronPython.Modules {
                 string encoding = null,
                 string errors = null,
                 string newline = null,
-                bool line_buffering = false, bool write_through = false) {
+                bool line_buffering = false,
+                bool write_through = false,
+                bool validateEncodingArguments = true) {
                 var res = new TextIOWrapper(context);
-                res.__init__(context, buffer, encoding, errors, newline, line_buffering, write_through);
+                res.Initialize(
+                    context,
+                    buffer,
+                    encoding,
+                    errors,
+                    newline,
+                    line_buffering,
+                    write_through,
+                    validateEncodingArguments);
                 return res;
             }
 
@@ -2259,7 +2286,25 @@ namespace IronPython.Modules {
                 string newline = null,
                 bool line_buffering = false,
                 bool write_through = false
-            ) {
+            ) => Initialize(
+                context,
+                buffer,
+                encoding,
+                errors,
+                newline,
+                line_buffering,
+                write_through,
+                validateEncodingArguments: true);
+
+            private void Initialize(
+                CodeContext/*!*/ context,
+                object buffer,
+                string encoding,
+                string errors,
+                string newline,
+                bool line_buffering,
+                bool write_through,
+                bool validateEncodingArguments) {
                 switch (newline) {
                     case null:
                     case "":
@@ -2271,14 +2316,22 @@ namespace IronPython.Modules {
                         throw PythonOps.ValueError("illegal newline value: {0}", newline);
                 }
 
-                // CPython 3.15 uses UTF-8 as the text default independent of
-                // the process locale. The explicit locale path remains
-                // available through locale.getpreferredencoding().
-                encoding ??= "utf-8";
-                encoding = text_encoding(encoding);
+                encoding = text_encoding(context, encoding, stacklevel: 1);
+                if (string.Equals(encoding, "locale", StringComparison.OrdinalIgnoreCase)) {
+                    encoding = PythonLocale.PreferredEncoding;
+                }
 
                 if (errors == null) {
                     errors = "strict";
+                } else if (validateEncodingArguments
+                    && context.LanguageContext.PythonOptions.DevMode) {
+                    LightExceptions.CheckAndThrow(
+                        PythonOps.LookupEncodingError(context, errors));
+                }
+
+                if (validateEncodingArguments
+                    && context.LanguageContext.PythonOptions.DevMode) {
+                    PythonOps.LookupTextEncoding(context, encoding, "codecs.lookup()");
                 }
 
                 _bufferTyped = buffer as _BufferedIOBase;
@@ -2334,21 +2387,15 @@ namespace IronPython.Modules {
             }
 
             public override bool seekable(CodeContext/*!*/ context) {
-                return _bufferTyped != null ?
-                    _bufferTyped.seekable(context) :
-                    PythonOps.IsTrue(PythonOps.Invoke(context, _buffer, "seekable"));
+                return PythonOps.IsTrue(PythonOps.Invoke(context, _buffer, "seekable"));
             }
 
             public override bool readable(CodeContext/*!*/ context) {
-                return _bufferTyped != null ?
-                    _bufferTyped.readable(context) :
-                    PythonOps.IsTrue(PythonOps.Invoke(context, _buffer, "readable"));
+                return PythonOps.IsTrue(PythonOps.Invoke(context, _buffer, "readable"));
             }
 
             public override bool writable(CodeContext/*!*/ context) {
-                return _bufferTyped != null ?
-                    _bufferTyped.writable(context) :
-                    PythonOps.IsTrue(PythonOps.Invoke(context, _buffer, "writable"));
+                return PythonOps.IsTrue(PythonOps.Invoke(context, _buffer, "writable"));
             }
 
             public override void flush(CodeContext/*!*/ context) {
@@ -2363,7 +2410,7 @@ namespace IronPython.Modules {
             public override void close(CodeContext/*!*/ context) {
                 if (!closed) {
                     CloseBuffered(
-                        () => flush(context),
+                        () => InvokeFlush(context),
                         () => {
                         if (_bufferTyped != null) {
                             _bufferTyped.close(context);
@@ -2605,14 +2652,14 @@ namespace IronPython.Modules {
                 if (whenceInt == 1) {
                     // seek relative to the current position
                     if (cookie != 0) {
-                        throw PythonOps.OSError("can't do nonzero cur-relative seeks");
+                        throw UnsupportedOperationWithMessage(context, "can't do nonzero cur-relative seeks");
                     }
                     whenceInt = 0;
                     cookie = tell(context);
                 } else if (whenceInt == 2) {
                     // seek relative to the end of the stream
                     if (cookie != 0) {
-                        throw PythonOps.OSError("can't do nonzero end-relative seeks");
+                        throw UnsupportedOperationWithMessage(context, "can't do nonzero end-relative seeks");
                     }
                     flush(context);
                     BigInteger pos = _bufferTyped != null ?
@@ -2768,6 +2815,11 @@ namespace IronPython.Modules {
 
                     return res.ToString();
                 }
+            }
+
+            public override Bytes read1(CodeContext/*!*/ context, int length = -1) {
+                _checkClosed();
+                throw UnsupportedOperation(context, "read1");
             }
 
             public override object readline(CodeContext/*!*/ context, int limit = -1) {
@@ -3120,6 +3172,18 @@ namespace IronPython.Modules {
             if (binary && newline != null) {
                 throw PythonOps.ValueError("binary mode doesn't take a newline argument");
             }
+            if (!binary && context.LanguageContext.PythonOptions.DevMode) {
+                if (encoding != null) {
+                    PythonOps.LookupTextEncoding(context, encoding, "codecs.lookup()");
+                }
+                if (errors != null) {
+                    LightExceptions.CheckAndThrow(
+                        PythonOps.LookupEncodingError(context, errors));
+                }
+            }
+            if (!binary && encoding == null) {
+                encoding = text_encoding(context, encoding, stacklevel: 1);
+            }
 
             mode = reading ? "r" : "";
             if (creating)
@@ -3179,20 +3243,41 @@ namespace IronPython.Modules {
                 sio = new StreamBox(io.GetStreamProxy(type), type);
                 var fio = new FileIO(cc, sio) { name = name };
                 var buffer = BufferedReader.Create(cc, fio, DEFAULT_BUFFER_SIZE);
-                return TextIOWrapper.Create(cc, buffer, encoding, null, null, true);
+                return TextIOWrapper.Create(
+                    cc,
+                    buffer,
+                    encoding,
+                    null,
+                    null,
+                    true,
+                    validateEncodingArguments: false);
             } else if (type == ConsoleStreamType.Output) {
                 var encoding = StringOps.GetEncodingName(io.OutputEncoding);
                 sio = new StreamBox(io.GetStreamProxy(type), type);
                 var fio = new FileIO(cc, sio) { name = name };
                 var buffer = BufferedWriter.Create(cc, fio, DEFAULT_BUFFER_SIZE);
-                return TextIOWrapper.Create(cc, buffer, encoding, null, null, true);
+                return TextIOWrapper.Create(
+                    cc,
+                    buffer,
+                    encoding,
+                    null,
+                    null,
+                    true,
+                    validateEncodingArguments: false);
             } else {
                 Debug.Assert(type == ConsoleStreamType.ErrorOutput);
                 var encoding = StringOps.GetEncodingName(io.ErrorEncoding);
                 sio = new StreamBox(io.GetStreamProxy(type), type);
                 var fio = new FileIO(cc, sio) { name = name };
                 var buffer = BufferedWriter.Create(cc, fio, DEFAULT_BUFFER_SIZE);
-                return TextIOWrapper.Create(cc, buffer, encoding, "backslashreplace", null, true);
+                return TextIOWrapper.Create(
+                    cc,
+                    buffer,
+                    encoding,
+                    "backslashreplace",
+                    null,
+                    true,
+                    validateEncodingArguments: false);
             }
         }
 

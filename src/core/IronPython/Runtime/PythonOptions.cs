@@ -78,6 +78,16 @@ namespace IronPython.Runtime {
         internal bool Utf8Mode { get; }
 
         /// <summary>
+        /// Enable Python development mode diagnostics.
+        /// </summary>
+        internal bool DevMode { get; }
+
+        /// <summary>
+        /// Warn when a text API relies on its default encoding.
+        /// </summary>
+        internal bool WarnDefaultEncoding { get; }
+
+        /// <summary>
         /// Enables the verbose option which traces import statements.  This is ignored by IronPython
         /// except for setting sys.flags.
         /// </summary>
@@ -177,6 +187,8 @@ namespace IronPython.Runtime {
             NoImportLib = GetOption(options, "NoImportLib", false);
             Isolated = GetOption(options, "Isolated", false);
             Utf8Mode = GetOption(options, "Utf8Mode", false);
+            DevMode = GetOption(options, "DevMode", false);
+            WarnDefaultEncoding = GetOption(options, "WarnDefaultEncoding", false);
             ConsoleSupportLevel = GetEnumOption(options, "ConsoleSupportLevel", SharedIO.SupportLevel.Full);
         }
 
