@@ -202,7 +202,15 @@ namespace IronPython.Modules {
 
         public static PythonTuple localtime(object? seconds) {
             DateTime utc = seconds is null ? DateTime.UtcNow : TimestampToUtcDateTime(seconds);
-            return GetDateTimeTuple(UtcToLocalDateTime(utc), TimeZoneInfo.Local.IsDaylightSavingTime(utc));
+            DateTime local = UtcToLocalDateTime(utc);
+            TimeZoneInfo zone = TimeZoneInfo.Local;
+            return GetDateTimeTuple(
+                local,
+                zone.IsDaylightSavingTime(utc),
+                zone.IsDaylightSavingTime(local)
+                    ? zone.DaylightName
+                    : zone.StandardName,
+                (int)zone.GetUtcOffset(local).TotalSeconds);
         }
 
         public static PythonTuple gmtime()
@@ -210,7 +218,7 @@ namespace IronPython.Modules {
 
         public static PythonTuple gmtime(object? seconds) {
             DateTime dt = seconds is null ? DateTime.UtcNow : TimestampToUtcDateTime(seconds);
-            return GetDateTimeTuple(dt, false);
+            return GetDateTimeTuple(dt, false, "UTC", 0);
         }
 
         public static double mktime(CodeContext/*!*/ context, [NotNone] PythonTuple localTime) {
@@ -527,8 +535,23 @@ namespace IronPython.Modules {
             return new struct_time(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second, Weekday(dayOfWeek ?? dt.DayOfWeek), dt.DayOfYear, last);
         }
 
-        internal static struct_time GetDateTimeTuple(DateTime dt, bool dstMode) {
-            return new struct_time(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second, Weekday(dt), dt.DayOfYear, dstMode ? 1 : 0);
+        internal static struct_time GetDateTimeTuple(
+            DateTime dt,
+            bool dstMode,
+            string? zone = null,
+            int gmtoff = 0) {
+            return new struct_time(
+                dt.Year,
+                dt.Month,
+                dt.Day,
+                dt.Hour,
+                dt.Minute,
+                dt.Second,
+                Weekday(dt),
+                dt.DayOfYear,
+                dstMode ? 1 : 0,
+                zone,
+                gmtoff);
         }
 
         private static int ToInt32(object? o)
@@ -568,6 +591,8 @@ namespace IronPython.Modules {
         [PythonType]
         public class struct_time : PythonTuple {
             private static readonly PythonType _StructTimeType = DynamicHelpers.GetPythonTypeFromType(typeof(struct_time));
+            private readonly string? _tmZone;
+            private readonly int? _tmGmtoff;
 
             public object? tm_year => _data[0];
             public object? tm_mon => _data[1];
@@ -578,17 +603,34 @@ namespace IronPython.Modules {
             public object? tm_wday => _data[6];
             public object? tm_yday => _data[7];
             public object? tm_isdst => _data[8];
+            public object? tm_zone => _tmZone;
+            public object? tm_gmtoff => _tmGmtoff;
 
-            public int n_fields => _data.Length;
-            public int n_sequence_fields => _data.Length;
-            public int n_unnamed_fields => 0;
+            public int n_fields => 11;
+            public int n_sequence_fields => 9;
+            public int n_unnamed_fields => 2;
 
-            internal struct_time(int year, int month, int day, int hour, int minute, int second, int dayOfWeek, int dayOfYear, int isDst)
+            internal struct_time(
+                int year,
+                int month,
+                int day,
+                int hour,
+                int minute,
+                int second,
+                int dayOfWeek,
+                int dayOfYear,
+                int isDst,
+                string? tmZone = null,
+                int? tmGmtoff = null)
                 : base(new object[] { year, month, day, hour, minute, second, dayOfWeek, dayOfYear, isDst }) {
+                _tmZone = tmZone;
+                _tmGmtoff = tmGmtoff;
             }
 
             internal struct_time(PythonTuple sequence)
                 : base(DefaultContext.Default, sequence) {
+                _tmZone = null;
+                _tmGmtoff = null;
             }
 
             public static struct_time __new__(CodeContext context, [NotNone] PythonType cls, int year, int month, int day, int hour, int minute, int second, int dayOfWeek, int dayOfYear, int isDst) {

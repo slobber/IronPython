@@ -18,7 +18,7 @@ using IronPython.Runtime.Types;
 using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
 
-[assembly: PythonModule("_datetime", typeof(IronPython.Modules.PythonDateTime))]
+[assembly: PythonModule("_datetime_native", typeof(IronPython.Modules.PythonDateTime))]
 namespace IronPython.Modules {
     public class PythonDateTime {
         public static readonly int MAXYEAR = DateTime.MaxValue.Year;
