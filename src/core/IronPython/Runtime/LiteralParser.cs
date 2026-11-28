@@ -1109,6 +1109,7 @@ namespace IronPython.Runtime {
 
         private static double ParseFloatNoCatch(string text, bool replaceUnicode = true) {
             string s = replaceUnicode ? ReplaceUnicodeCharacters(text) : text;
+            s = RemoveNumericUnderscores(s);
             switch (s.ToLowerAsciiTriggered().lstrip()) {
                 case "nan":
                 case "+nan":
@@ -1133,6 +1134,38 @@ namespace IronPython.Runtime {
                     return (res == 0.0 && text.lstrip().StartsWith('-')) ? DoubleOps.NegativeZero : res;
             }
         }
+
+        private static string RemoveNumericUnderscores(string text) {
+            int underscore = text.IndexOf('_');
+            if (underscore < 0) {
+                return text;
+            }
+
+            string trimmed = text.Trim();
+            bool isHex = trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("+0x", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("-0x", StringComparison.OrdinalIgnoreCase);
+            var result = new StringBuilder(text.Length - 1);
+            for (int i = 0; i < text.Length; i++) {
+                if (text[i] != '_') {
+                    result.Append(text[i]);
+                    continue;
+                }
+
+                if (i == 0
+                    || i + 1 >= text.Length
+                    || !IsFloatDigit(text[i - 1], isHex)
+                    || !IsFloatDigit(text[i + 1], isHex)) {
+                    throw new FormatException();
+                }
+            }
+            return result.ToString();
+        }
+
+        private static bool IsFloatDigit(char value, bool allowHex)
+            => char.IsDigit(value)
+                || allowHex
+                    && (value is >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
         private static string ReplaceUnicodeCharacters(string text) {
             StringBuilder replacement = null;
@@ -1214,10 +1247,8 @@ namespace IronPython.Runtime {
 
         public static Complex ParseImaginary(string text) {
             try {
-                return MathUtils.MakeImaginary(double.Parse(
-                    text.Substring(0, text.Length - 1),
-                    System.Globalization.CultureInfo.InvariantCulture.NumberFormat
-                    ));
+                return MathUtils.MakeImaginary(ParseFloatNoCatch(
+                    text.Substring(0, text.Length - 1)));
             } catch (OverflowException) {
                 return new Complex(0, double.PositiveInfinity);
             }

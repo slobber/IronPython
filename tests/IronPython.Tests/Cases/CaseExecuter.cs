@@ -55,13 +55,14 @@ namespace IronPythonTest.Cases {
 
         private ScriptEngine defaultEngine;
 
-        public static ScriptEngine CreateEngine(TestOptions options) {
+        public static ScriptEngine CreateEngine(TestOptions options, bool utf8Mode = false) {
             var engine = Python.CreateEngine(new Dictionary<string, object> {
                 {"Debug", options.Debug },
                 {"Frames", options.Frames || options.FullFrames },
                 {"FullFrames", options.FullFrames },
                 {"RecursionLimit", options.MaxRecursion },
-                {"Tracing", options.Tracing }
+                {"Tracing", options.Tracing },
+                {"Utf8Mode", utf8Mode }
             });
 
             engine.SetHostVariables(
@@ -208,7 +209,9 @@ namespace IronPythonTest.Cases {
                 throw new Exception("Arguments have no effect with IsolationLevel=SCOPE or ENGINE, use PROCESS instead.");
             }
 
-            var engine = CreateEngine(testcase.Options);
+            var engine = CreateEngine(
+                testcase.Options,
+                utf8Mode: testcase.Category == "CPython");
             var source = engine.CreateScriptSourceFromFile(
                testcase.Path, System.Text.Encoding.UTF8, SourceCodeKind.File);
 
@@ -230,6 +233,8 @@ namespace IronPythonTest.Cases {
 
             // add the arguments - in the normal case no arguments should be added
             var arguments = new List<string>();
+            if (testcase.Category == "CPython")
+                arguments.Add("-Xutf8");
             if (testcase.Options.Debug)
                 arguments.Add("-X:Debug");
             if (!testcase.Options.Frames)
@@ -330,10 +335,13 @@ namespace IronPythonTest.Cases {
                 throw new Exception("Arguments have no effect with IsolationLevel=SCOPE or ENGINE, use PROCESS instead.");
             }
 
-            var source = this.defaultEngine.CreateScriptSourceFromString(
+            ScriptEngine engine = testcase.Category == "CPython"
+                ? CreateEngine(testcase.Options, utf8Mode: true)
+                : this.defaultEngine;
+            var source = engine.CreateScriptSourceFromString(
                 testcase.Text, testcase.Path, SourceCodeKind.File);
 
-            return GetResult(testcase, this.defaultEngine, source, testcase.Path, testcase.Options.WorkingDirectory);
+            return GetResult(testcase, engine, source, testcase.Path, testcase.Options.WorkingDirectory);
         }
 
         private int GetResult(TestInfo testcase, ScriptEngine engine, ScriptSource source, string testPath, string workingDir) {

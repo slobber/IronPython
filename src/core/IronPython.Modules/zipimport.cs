@@ -275,6 +275,7 @@ module, or raises ZipImportError if it wasn't found.")]
                 dict.Add("__name__", fullname);
                 dict.Add("__loader__", this);
                 dict.Add("__package__", null);
+                dict.Add("__spec__", find_spec(context, fullname));
 
                 if (ispackage) {
                     // add __path__ to the module *before* the code

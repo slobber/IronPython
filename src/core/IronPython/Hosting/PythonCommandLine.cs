@@ -183,10 +183,17 @@ namespace IronPython.Hosting {
                     Options.FileName = "<stdin>";
                 } else {
                     if (Directory.Exists(Options.FileName)) {
-                        Options.FileName = Path.Combine(Options.FileName, "__main__.py");
+                        string mainSource = Path.Combine(Options.FileName, "__main__.py");
+                        Options.FileName = File.Exists(mainSource)
+                            ? mainSource
+                            : Path.ChangeExtension(mainSource, ".pyc");
                     }
 
-                    if (!File.Exists(Options.FileName)) {
+                    bool isZipPath = Options.FileName.Contains(
+                        ".zip" + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase)
+                        || Options.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+                    if (!File.Exists(Options.FileName) && !isZipPath) {
                         Console.WriteLine(
                             String.Format(
                                 System.Globalization.CultureInfo.InvariantCulture,
@@ -224,11 +231,13 @@ namespace IronPython.Hosting {
         private void InitializePath(ref int pathIndex) {
             // paths, environment vars
             if (!Options.IgnoreEnvironmentVariables) {
-                string? path = Environment.GetEnvironmentVariable("IRONPYTHONPATH");
-                if (!string.IsNullOrEmpty(path)) {
-                    string[] paths = path.Split(Path.PathSeparator);
-                    foreach (string p in paths) {
-                        PythonContext.InsertIntoPath(pathIndex++, p);
+                foreach (string variableName in new[] { "IRONPYTHONPATH", "PYTHONPATH" }) {
+                    string? path = Environment.GetEnvironmentVariable(variableName);
+                    if (!string.IsNullOrEmpty(path)) {
+                        string[] paths = path.Split(Path.PathSeparator);
+                        foreach (string p in paths) {
+                            PythonContext.InsertIntoPath(pathIndex++, p);
+                        }
                     }
                 }
             }
@@ -632,10 +641,12 @@ namespace IronPython.Hosting {
         }
 
         private int RunFileWorker(string/*!*/ fileName) {
+            SetMainModuleSpec(fileName);
             try {
                 // There is no PEP for this case, only http://bugs.python.org/issue1739468
                 object importer;
                 if (Importer.TryImportMainFromZip(DefaultContext.Default, fileName, out importer)) {
+                    SetMainModuleSpec(fileName);
                     return 0;
                 }
                 if (importer != null) {
@@ -663,6 +674,7 @@ namespace IronPython.Hosting {
                 out compiledCode);
             PythonContext.PublishModule("__main__", module);
             Scope = module.Scope;
+            SetMainModuleSpec(fileName);
 
             try {
                 compiledCode.Run(Scope);
@@ -675,6 +687,27 @@ namespace IronPython.Hosting {
             }
 
             return 0;
+        }
+
+        private void SetMainModuleSpec(string fileName) {
+            string? argv0 = (PythonContext.GetSystemStateValue("argv") as PythonList)?[0] as string;
+            if (string.IsNullOrEmpty(argv0)
+                || !(Directory.Exists(argv0)
+                    || argv0.Contains(".zip" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    || argv0.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                    || fileName.Equals(Path.Combine(argv0, "__main__.py"), StringComparison.OrdinalIgnoreCase))) {
+                return;
+            }
+
+            if (PythonContext.GetSystemStateValue("modules") is PythonDictionary modules
+                && modules.TryGetValue("__main__", out object main)
+                && main is PythonModule mainModule) {
+                mainModule.Get__dict__()["__spec__"] =
+                    new SimpleNamespace(new Dictionary<string, object?> {
+                        ["name"] = "__main__",
+                        ["origin"] = argv0
+                    });
+            }
         }
 
         #endregion

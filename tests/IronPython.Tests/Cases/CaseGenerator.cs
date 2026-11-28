@@ -19,6 +19,7 @@ namespace IronPythonTest.Cases {
         public TestInfo(string path, string baseName, string rootDir, TestManifest testManifest) {
             this.Path = path;
             this.Text = LoadTest(path);
+            this.Category = baseName;
             this.Name = GetName(path, baseName, rootDir);
             this.Options = testManifest[this.Name];
         }
@@ -26,6 +27,7 @@ namespace IronPythonTest.Cases {
         public string Path { get; }
         public string Text { get; }
         public string Name { get; }
+        public string Category { get; }
         public TestOptions Options { get; }
 
         private static string LoadTest(string path) {
