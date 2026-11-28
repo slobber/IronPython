@@ -94,10 +94,24 @@ namespace IronPython.Modules {
 
                 _streams = _context.FileManager.GetStreams(fd); // OSError here if no such fd
 
-                name = fd;
+                PythonOps.SetAttr(context, this, "name", fd);
 
                 _closefd = closefd && !_streams.IsConsoleStream();
                 InitializePythonFinalization(context);
+            }
+
+            public FileIO(
+                CodeContext/*!*/ context,
+                bool fd,
+                [NotNone] string mode = "r",
+                bool closefd = true,
+                object? opener = null)
+                : this(context, fd ? 1 : 0, mode, closefd, opener) {
+                PythonOps.WarnWithStackLevel(
+                    context,
+                    PythonExceptions.RuntimeWarning,
+                    1,
+                    "bool is used as a file descriptor");
             }
 
             public FileIO(
@@ -341,6 +355,12 @@ namespace IronPython.Modules {
                 if (_closed) {
                     return;
                 }
+                try {
+                    EnsureDescriptorOpen();
+                } catch {
+                    _closed = true;
+                    throw;
+                }
 
                 CloseBuffered(
                     () => InvokeFlush(context),
@@ -390,7 +410,10 @@ namespace IronPython.Modules {
             }
 #pragma warning restore IPY01
 
-            public int _blksize => 8192;
+            public int _blksize
+                => RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                    ? 128 * 1024
+                    : 4096;
 
 
             [Documentation("Return underlying file descriptor if one exists.")]
@@ -529,6 +552,7 @@ namespace IronPython.Modules {
                 """)]
             public override BigInteger seek(CodeContext/*!*/ context, BigInteger offset, [Optional, NotNone] object whence) {
                 _checkClosed();
+                EnsureDescriptorOpen();
 
                 var origin = (SeekOrigin)GetInt(whence);
                 if (origin < SeekOrigin.Begin || origin > SeekOrigin.End)
@@ -558,6 +582,7 @@ namespace IronPython.Modules {
             [Documentation("tell() -> int\n\nCurrent file position.")]
             public override BigInteger tell(CodeContext/*!*/ context) {
                 _checkClosed();
+                EnsureDescriptorOpen();
 
                 return _streams.ReadStream.Position;
             }
@@ -745,6 +770,7 @@ namespace IronPython.Modules {
                         "I/O operation on closed file");
                 }
                 _checkClosed();
+                EnsureDescriptorOpen();
                 _checkReadable("File not open for reading");
             }
 
@@ -755,7 +781,18 @@ namespace IronPython.Modules {
                         "I/O operation on closed file");
                 }
                 _checkClosed();
+                EnsureDescriptorOpen();
                 _checkWritable("File not open for writing");
+            }
+
+            private void EnsureDescriptorOpen() {
+                if (_streams.Id >= 0
+                    && (!_context.FileManager.TryGetStreams(_streams.Id, out StreamBox? current)
+                        || !ReferenceEquals(current, _streams))) {
+                    throw PythonOps.OSError(
+                        PythonErrno.EBADF,
+                        "Bad file descriptor");
+                }
             }
 
             #endregion

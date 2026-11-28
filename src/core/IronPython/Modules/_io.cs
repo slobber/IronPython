@@ -3523,19 +3523,9 @@ namespace IronPython.Modules {
             if (i == null) {
                 value = int.MinValue;
                 return false;
-            } else if (i is int i32) {
-                value = i32;
-                return true;
-            } else if (i is BigInteger bi) {
-                return bi.AsInt32(out value);
             }
 
-            if (i is Extensible<BigInteger> ebi) {
-                return ebi.Value.AsInt32(out value);
-            }
-
-            value = int.MinValue;
-            return false;
+            return Converter.TryConvertToIndex(i, out value, throwOverflowError: true);
         }
 
         /// <summary>
