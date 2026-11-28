@@ -93,14 +93,18 @@ namespace IronPython.Modules {
         private static readonly Encoding _utf8Encoding;
         private static readonly Encoding _mbcsEncoding;
 
+        [DllImport("kernel32.dll")]
+        private static extern uint GetACP();
+
         static PythonNT() {
             // TODO: Python 3.6: use sys.getfilesystemencodeerrors()
 
-            _mbcsEncoding = Encoding.GetEncoding(0); // on errors does diacritics stripping if possible else replace
-
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                _mbcsEncoding = Encoding.GetEncoding((int)GetACP());
                 _utf8Encoding = new PythonSurrogatePassEncoding(Encoding.UTF8);
             } else {
+                _mbcsEncoding = Encoding.UTF8;
                 // TODO: Verify: CPython uses surrogateescape, but .NET will handle using replace
                 // so paths produced as output will never have surrogates, but have errors replaced by U+FFFD
                 // and paths provided as input will have any surrogates replaced by U+FFFD or ?
