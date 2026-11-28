@@ -43,7 +43,7 @@ namespace IronPython.Modules {
             }
             return encoding;
         }
-        public const int DEFAULT_BUFFER_SIZE = 8192;
+        public const int DEFAULT_BUFFER_SIZE = 128 * 1024;
 
         private static readonly object _blockingIOErrorKey = new object();
         private static readonly object _unsupportedOperationKey = new object();
