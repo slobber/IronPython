@@ -345,6 +345,7 @@ namespace IronPython.Modules {
 
             public bool closefd => _closefd;
 
+#pragma warning disable IPY01
             public object _finalizing {
                 get => _isFinalizing;
                 set {
@@ -359,6 +360,7 @@ namespace IronPython.Modules {
                     _isFinalizing = finalizing;
                 }
             }
+#pragma warning restore IPY01
 
             public int _blksize => 8192;
 
