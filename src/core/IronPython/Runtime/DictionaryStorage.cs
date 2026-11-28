@@ -79,6 +79,8 @@ namespace IronPython.Runtime {
 
         public abstract int Count { get; }
 
+        public virtual int StructuralVersion => 0;
+
 #if DEBUG
         public bool IsMutable {
             get {

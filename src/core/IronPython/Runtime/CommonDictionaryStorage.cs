@@ -14,6 +14,7 @@ using Microsoft.Scripting.Generation;
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
@@ -41,6 +42,7 @@ namespace IronPython.Runtime {
         protected Bucket[] _buckets;
         private int _count;
         private int _version;
+        private int _structuralVersion;
         private NullValue _nullValue;  // value stored in null bucket
         private readonly List<OrderedEntry> _orderedEntries = new List<OrderedEntry>();
 
@@ -115,6 +117,8 @@ namespace IronPython.Runtime {
                 return _version;
             }
         }
+
+        public override int StructuralVersion => _structuralVersion;
 
         /// <summary>
         /// Creates a new dictionary storage with the given set of buckets
@@ -349,6 +353,7 @@ namespace IronPython.Runtime {
 
             // the key wasn't found, but we did find a fresh or recycled (unused) bucket
             _version++;
+            _structuralVersion++;
             buckets[firstUsableIndex].HashCode = hc;
             buckets[firstUsableIndex].Value = value;
             buckets[firstUsableIndex].Entry = entry;
@@ -465,6 +470,7 @@ namespace IronPython.Runtime {
                     eqFunc(key, bucket.Key))) {
                     value = bucket.Value;
                     _version++;
+                    _structuralVersion++;
                     _orderedEntries.Remove(bucket.Entry);
                     _buckets[index].Key = _removed;
                     Thread.MemoryBarrier();
@@ -589,6 +595,7 @@ namespace IronPython.Runtime {
             lock (this) {
                 if (_buckets != null) {
                     _version++;
+                    _structuralVersion++;
                     _buckets = new Bucket[8];
                     _count = 0;
                 }
@@ -777,7 +784,14 @@ namespace IronPython.Runtime {
         private int Hash(object key) {
             if (key is string) return key.GetHashCode() & Int32.MaxValue;
 
-            return _hashFunc(key) & Int32.MaxValue;
+            try {
+                return _hashFunc(key) & Int32.MaxValue;
+            } catch (TypeErrorException error) {
+                throw PythonOps.TypeError(
+                    "cannot use '{0}' as a dict key ({1})",
+                    PythonOps.GetPythonTypeName(key),
+                    error.Message);
+            }
         }
 
         /// <summary>

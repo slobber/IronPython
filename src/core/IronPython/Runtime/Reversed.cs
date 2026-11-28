@@ -55,7 +55,18 @@ namespace IronPython.Runtime {
             return type.CreateInstance(context, length, getitem);
         }
 
-        public int __length_hint__() => _obj is null ? 0 : _index;
+        public int __length_hint__() {
+            if (_obj is null || _index == 0) {
+                return 0;
+            }
+            if (DynamicHelpers.GetPythonType(_obj).TryGetLength(
+                DefaultContext.Default,
+                _obj,
+                out int length)) {
+                return Math.Min(_index, length);
+            }
+            return _index;
+        }
 
         public ReversedEnumerator/*!*/ __iter__() => this;
 

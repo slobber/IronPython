@@ -100,8 +100,10 @@ namespace IronPython.Modules {
 
                 int res = value switch {
                     int i32 => i32,
-                    BigInteger bi => (int)bi,
-                    Extensible<BigInteger> ebi => (int)ebi.Value,
+                    BigInteger bi => bi > int.MaxValue ? int.MaxValue : (int)bi,
+                    Extensible<BigInteger> ebi => ebi.Value > int.MaxValue
+                        ? int.MaxValue
+                        : (int)ebi.Value,
                     _ => throw PythonOps.TypeError("an integer is required")
                 };
 
@@ -509,13 +511,26 @@ namespace IronPython.Modules {
             }
 
             public object __copy__(CodeContext/*!*/ context) {
+                object result;
                 if (GetType() == typeof(deque)) {
                     deque res = new deque(_maxLen);
                     res.extend(context, ((IEnumerable)this).GetEnumerator());
-                    return res;
+                    result = res;
                 } else {
-                    return PythonCalls.Call(context, DynamicHelpers.GetPythonType(this), ((IEnumerable)this).GetEnumerator());
+                    PythonType type = DynamicHelpers.GetPythonType(this);
+                    result = _maxLen < 0
+                        ? PythonCalls.Call(
+                            context,
+                            type,
+                            ((IEnumerable)this).GetEnumerator())
+                        : PythonCalls.Call(
+                            context,
+                            type,
+                            ((IEnumerable)this).GetEnumerator(),
+                            maxlen);
                 }
+                CopyInstanceState(context, result);
+                return result;
             }
 
             public void __delitem__(CodeContext/*!*/ context, object index) {
@@ -554,9 +569,43 @@ namespace IronPython.Modules {
                 return PythonTuple.MakeTuple(
                     DynamicHelpers.GetPythonType(this),
                     _maxLen == -1 ? PythonTuple.EMPTY : PythonTuple.MakeTuple(PythonTuple.EMPTY, maxlen),
-                    GetType() == typeof(deque) ? null : PythonOps.GetBoundAttr(context, this, "__dict__"),
+                    GetType() == typeof(deque)
+                        ? null
+                        : ObjectOps.__getstate__(context, this),
                     PythonOps.GetEnumeratorObject(context, this)
                 );
+            }
+
+            private void CopyInstanceState(CodeContext context, object target) {
+                object state = ObjectOps.__getstate__(context, this);
+                PythonDictionary dict = null;
+                PythonDictionary slots = null;
+                if (state is PythonDictionary dictionary) {
+                    dict = dictionary;
+                } else if (state is PythonTuple tuple) {
+                    dict = tuple[0] as PythonDictionary;
+                    slots = tuple[1] as PythonDictionary;
+                }
+
+                if (dict is not null) {
+                    object targetDict = PythonOps.GetBoundAttr(
+                        context,
+                        target,
+                        "__dict__");
+                    PythonCalls.Call(
+                        context,
+                        PythonOps.GetBoundAttr(context, targetDict, "update"),
+                        dict);
+                }
+                if (slots is not null) {
+                    foreach (KeyValuePair<object, object> item in slots) {
+                        PythonOps.SetAttr(
+                            context,
+                            target,
+                            item.Key as string,
+                            item.Value);
+                    }
+                }
             }
 
             public int __len__() {

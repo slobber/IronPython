@@ -239,9 +239,14 @@ namespace IronPython.Runtime {
         }
 
         public virtual IEnumerator __reversed__() {
-            object[] keys = _storage.GetKeys().ToArray();
-            Array.Reverse(keys);
-            return ((IEnumerable)keys).GetEnumerator();
+            object[] keys = _storage
+                .GetKeys()
+                .Reverse()
+                .ToArray();
+            return new DictionaryReverseEnumerator(
+                _storage,
+                keys,
+                keys);
         }
 
         #endregion
@@ -949,22 +954,25 @@ namespace IronPython.Runtime {
     public sealed class DictionaryKeyEnumerator : IEnumerator<object> {
         private readonly int _size;
         private readonly DictionaryStorage _dict;
-        private readonly IEnumerator<object> _keys;
+        private readonly List<object> _keys;
+        private readonly int _structuralVersion;
         private int _pos;
 
         internal DictionaryKeyEnumerator(DictionaryStorage dict) {
             _dict = dict;
             _size = dict.Count;
-            _keys = dict.GetKeys().GetEnumerator();
+            _keys = dict.GetKeys().ToList();
+            _structuralVersion = dict.StructuralVersion;
             _pos = -1;
         }
 
         bool IEnumerator.MoveNext() {
-            if (_size != _dict.Count) {
+            if (_structuralVersion != _dict.StructuralVersion) {
                 _pos = _size - 1; // make the length 0
-                throw PythonOps.RuntimeError("dictionary changed size during iteration");
+                throw PythonOps.RuntimeError(
+                    "dictionary changed size during iteration");
             }
-            if (_keys.MoveNext()) {
+            if (_pos + 1 < _keys.Count) {
                 _pos++;
                 return true;
             } else {
@@ -973,13 +981,12 @@ namespace IronPython.Runtime {
         }
 
         void IEnumerator.Reset() {
-            _keys.Reset();
             _pos = -1;
         }
 
-        object IEnumerator<object>.Current => _keys.Current;
+        object IEnumerator<object>.Current => _keys[_pos];
 
-        object IEnumerator.Current => _keys.Current;
+        object IEnumerator.Current => _keys[_pos];
 
         void IDisposable.Dispose() { }
 
@@ -992,7 +999,11 @@ namespace IronPython.Runtime {
         public object __reduce__(CodeContext context) {
             object iter;
             context.TryLookupBuiltin("iter", out iter);
-            return PythonTuple.MakeTuple(iter, PythonTuple.MakeTuple(PythonList.FromArrayNoCopy(_dict.GetKeys().Skip(_pos + 1).ToArray())));
+            return PythonTuple.MakeTuple(
+                iter,
+                PythonTuple.MakeTuple(
+                    PythonList.FromArrayNoCopy(
+                        _keys.Skip(_pos + 1).ToArray())));
         }
 
         #endregion
@@ -1008,26 +1019,27 @@ namespace IronPython.Runtime {
     public sealed class DictionaryValueEnumerator : IEnumerator<object> {
         private readonly int _size;
         private readonly DictionaryStorage _dict;
-        private readonly object[] _values;
+        private readonly List<object> _keys;
+        private readonly int _structuralVersion;
         private int _pos;
 
         internal DictionaryValueEnumerator(DictionaryStorage dict) {
             _dict = dict;
             _size = dict.Count;
-            _values = new object[_size];
-            int i = 0;
+            _keys = new List<object>(_size);
             foreach (KeyValuePair<object, object> kvp in dict.GetItems()) {
-                _values[i++] = kvp.Value;
+                _keys.Add(kvp.Key);
             }
+            _structuralVersion = dict.StructuralVersion;
             _pos = -1;
         }
 
         bool IEnumerator.MoveNext() {
-            if (_size != _dict.Count) {
+            if (_structuralVersion != _dict.StructuralVersion) {
                 _pos = _size - 1; // make the length 0
                 throw PythonOps.RuntimeError("dictionary changed size during iteration");
             }
-            if (_pos + 1 < _size) {
+            if (_pos + 1 < _keys.Count) {
                 _pos++;
                 return true;
             } else {
@@ -1039,9 +1051,14 @@ namespace IronPython.Runtime {
             _pos = -1;
         }
 
-        object IEnumerator<object>.Current => _values[_pos];
+        object IEnumerator<object>.Current {
+            get {
+                _dict.TryGetValue(_keys[_pos], out object value);
+                return value;
+            }
+        }
 
-        object IEnumerator.Current => _values[_pos];
+        object IEnumerator.Current => ((IEnumerator<object>)this).Current;
 
         void IDisposable.Dispose() { }
 
@@ -1054,7 +1071,16 @@ namespace IronPython.Runtime {
         public object __reduce__(CodeContext context) {
             object iter;
             context.TryLookupBuiltin("iter", out iter);
-            return PythonTuple.MakeTuple(iter, PythonTuple.MakeTuple(PythonList.FromArrayNoCopy(_dict.GetItems().Skip(_pos + 1).Select(x => x.Value).ToArray())));
+            return PythonTuple.MakeTuple(
+                iter,
+                PythonTuple.MakeTuple(
+                    PythonList.FromArrayNoCopy(
+                        _keys.Skip(_pos + 1)
+                            .Select(key => {
+                                _dict.TryGetValue(key, out object value);
+                                return value;
+                            })
+                            .ToArray())));
         }
 
         #endregion
@@ -1071,23 +1097,22 @@ namespace IronPython.Runtime {
         private readonly int _size;
         private readonly DictionaryStorage _dict;
         private readonly List<object> _keys;
-        private readonly List<object> _values;
+        private readonly int _structuralVersion;
         private int _pos;
 
         internal DictionaryItemEnumerator(DictionaryStorage dict) {
             _dict = dict;
             _keys = new List<object>(dict.Count);
-            _values = new List<object>(dict.Count);
             foreach (KeyValuePair<object, object> kvp in dict.GetItems()) {
                 _keys.Add(kvp.Key);
-                _values.Add(kvp.Value);
             }
-            _size = _values.Count;
+            _size = _keys.Count;
+            _structuralVersion = dict.StructuralVersion;
             _pos = -1;
         }
 
         bool IEnumerator.MoveNext() {
-            if (_size != _dict.Count) {
+            if (_structuralVersion != _dict.StructuralVersion) {
                 _pos = _size - 1; // make the length 0
                 throw PythonOps.RuntimeError("dictionary changed size during iteration");
             }
@@ -1103,9 +1128,15 @@ namespace IronPython.Runtime {
             _pos = -1;
         }
 
-        object IEnumerator<object>.Current => PythonTuple.MakeTuple(_keys[_pos], _values[_pos]);
+        object IEnumerator<object>.Current {
+            get {
+                object key = _keys[_pos];
+                _dict.TryGetValue(key, out object value);
+                return PythonTuple.MakeTuple(key, value);
+            }
+        }
 
-        object IEnumerator.Current => PythonTuple.MakeTuple(_keys[_pos], _values[_pos]);
+        object IEnumerator.Current => ((IEnumerator<object>)this).Current;
 
         void IDisposable.Dispose() { }
 
@@ -1118,10 +1149,86 @@ namespace IronPython.Runtime {
         public object __reduce__(CodeContext context) {
             object iter;
             context.TryLookupBuiltin("iter", out iter);
-            return PythonTuple.MakeTuple(iter, PythonTuple.MakeTuple(PythonList.FromArrayNoCopy(_dict.GetItems().Skip(_pos + 1).Select(x => (object)PythonTuple.MakeTuple(x.Key, x.Value)).ToArray())));
+            return PythonTuple.MakeTuple(
+                iter,
+                PythonTuple.MakeTuple(
+                    PythonList.FromArrayNoCopy(
+                        _keys.Skip(_pos + 1)
+                            .Select(key => {
+                                _dict.TryGetValue(key, out object value);
+                                return (object)PythonTuple.MakeTuple(key, value);
+                            })
+                            .ToArray())));
         }
 
         #endregion
+    }
+
+    [PythonType("dict_reverseiterator")]
+    public sealed class DictionaryReverseEnumerator
+        : IEnumerator<object>, IEnumerable<object> {
+        private readonly DictionaryStorage _dict;
+        private readonly List<object> _items;
+        private readonly List<object> _keys;
+        private readonly int _structuralVersion;
+        private int _pos = -1;
+
+        internal DictionaryReverseEnumerator(
+            DictionaryStorage dict,
+            IReadOnlyList<object> items,
+            IReadOnlyList<object> keys) {
+            Debug.Assert(items.Count == keys.Count);
+            _dict = dict;
+            _items = new List<object>(items);
+            _keys = new List<object>(keys);
+            _structuralVersion = dict.StructuralVersion;
+        }
+
+        public object Current => _items[_pos];
+
+        object IEnumerator.Current => Current;
+
+        public bool MoveNext() {
+            if (_structuralVersion != _dict.StructuralVersion) {
+                if (_keys.Count == 1 && _dict.Count == 1) {
+                    _pos = _items.Count;
+                    return false;
+                }
+                for (int i = _pos + 1; i < _keys.Count; i++) {
+                    if (_dict.Contains(_keys[i])) {
+                        _pos = _items.Count;
+                        throw PythonOps.RuntimeError(
+                            "dictionary keys changed during iteration");
+                    }
+                }
+                _pos = _items.Count;
+                return false;
+            }
+            if (_pos + 1 >= _items.Count) {
+                return false;
+            }
+            _pos++;
+            return true;
+        }
+
+        public void Reset() => _pos = -1;
+
+        public void Dispose() { }
+
+        public object __iter__() => this;
+
+        public object __reduce__(CodeContext context) {
+            context.TryLookupBuiltin("iter", out object iter);
+            return PythonTuple.MakeTuple(
+                iter,
+                PythonTuple.MakeTuple(
+                    PythonList.FromArrayNoCopy(
+                        _items.Skip(_pos + 1).ToArray())));
+        }
+
+        public IEnumerator<object> GetEnumerator() => this;
+
+        IEnumerator IEnumerable.GetEnumerator() => this;
     }
 
     [PythonType("dict_values")]
@@ -1134,10 +1241,16 @@ namespace IronPython.Runtime {
             _dict = dict;
         }
 
+        public object mapping => new Types.MappingProxy(_dict);
+
         public IEnumerator __reversed__() {
-            object[] values = _dict._storage.GetItems().Select(x => x.Value).ToArray();
-            Array.Reverse(values);
-            return ((IEnumerable)values).GetEnumerator();
+            var pairs = _dict._storage.GetItems();
+            var values = pairs.Select(x => x.Value).Reverse().ToArray();
+            var keys = pairs.Select(x => x.Key).Reverse().ToArray();
+            return new DictionaryReverseEnumerator(
+                _dict._storage,
+                values,
+                keys);
         }
 
         IEnumerator<object> IEnumerable<object>.GetEnumerator() => new DictionaryValueEnumerator(_dict._storage);
@@ -1268,10 +1381,17 @@ namespace IronPython.Runtime {
             _dict = dict;
         }
 
+        public object mapping => new Types.MappingProxy(_dict);
+
         public IEnumerator __reversed__() {
-            object[] keys = _dict._storage.GetKeys().ToArray();
-            Array.Reverse(keys);
-            return ((IEnumerable)keys).GetEnumerator();
+            object[] keys = _dict._storage
+                .GetKeys()
+                .Reverse()
+                .ToArray();
+            return new DictionaryReverseEnumerator(
+                _dict._storage,
+                keys,
+                keys);
         }
 
         [PythonHidden]
@@ -1644,12 +1764,23 @@ namespace IronPython.Runtime {
             _dict = dict;
         }
 
+        public object mapping => new Types.MappingProxy(_dict);
+
         public IEnumerator __reversed__() {
-            object[] items = _dict._storage.GetItems()
-                .Select(x => PythonTuple.MakeTuple(x.Key, x.Value))
+            var pairs = _dict._storage.GetItems();
+            object[] items = pairs
+                .AsEnumerable()
+                .Reverse()
+                .Select(x => (object)PythonTuple.MakeTuple(x.Key, x.Value))
                 .ToArray();
-            Array.Reverse(items);
-            return ((IEnumerable)items).GetEnumerator();
+            object[] keys = pairs
+                .Select(x => x.Key)
+                .Reverse()
+                .ToArray();
+            return new DictionaryReverseEnumerator(
+                _dict._storage,
+                items,
+                keys);
         }
 
         [PythonHidden]
