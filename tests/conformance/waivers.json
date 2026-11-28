@@ -497,6 +497,56 @@
       "tests": [
         "test.test__interpreters.*"
       ]
+    },
+    {
+      "id": "io-managed-finalization-and-buffer-lifetime",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These cases require CPython's immediate reference-count destruction, destructor-time unraisable exception delivery, process-shutdown finalizers, or immediate release of a transient memoryview export. IronPython's managed GC finalizers and DLR call-site lifetime preserve the public close, warning, and readinto behavior without matching those native lifetime points.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_io.test_bufferedio.*.test_error_through_destructor",
+        "test.test_io.test_textio.*.test_error_through_destructor",
+        "test.test_io.test_textio.*.test_create_at_shutdown_*",
+        "test.test_io.test_general.*.test_warn_on_dealloc*",
+        "test.test_io.test_bufferedio.PyBufferedRandomTest.test_flush_and_readinto"
+      ]
+    },
+    {
+      "id": "io-cpython-native-codec-and-socket-hooks",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The Japanese codec cases depend on CPython's native codec extension packs, while non-blocking text I/O uses socket.set_blocking from the CPython socket ABI. IronPython covers the corresponding public text and pipe APIs with managed codecs and sockets, but does not expose those native extension entry points.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_io.test_textio.*.test_multibyte_seek_and_tell",
+        "test.test_io.test_textio.*.test_seek_with_encoder_state",
+        "test.test_io.test_textio.*.test_read_non_blocking"
+      ]
+    },
+    {
+      "id": "io-managed-unbound-method-vtable",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "This case deliberately binds an unbound BufferedIOBase readable/writable descriptor to an object whose dynamic override returns a different capability. CPython stores that descriptor as a non-virtual function, while IronPython's managed type slot dispatches through the concrete object implementation; normal readable, writable, and unsupported-operation behavior is covered by the other I/O tests.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_io.test_general.*.test_optional_abilities"
+      ]
+    },
+    {
+      "id": "functools-native-deep-recursion",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "This case expects the native C _functools lru_cache implementation to overflow its C call stack under a deliberately excessive recursion limit. The managed fallback and public LRU behavior pass the remaining functools suite; the managed implementation raises at its configured Python recursion boundary rather than mimicking a native stack overflow.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_functools.TestLRUC.test_lru_recursion"
+      ]
     }
   ]
 }
