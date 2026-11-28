@@ -111,7 +111,7 @@ namespace IronPython.Runtime.Operations {
             if (state[0] is true) {
                 SetName(context, name, state[1]!);
             } else {
-                RemoveName(context, name);
+                context.TryRemoveVariable(name);
             }
         }
 
