@@ -497,7 +497,7 @@ namespace IronPython.Compiler {
             }
 
             if (token.Value is string) {
-                Expression value = FinishJoinedString(token);
+                Expression value = FinishJoinedString(token, start);
                 if (PeekToken() is FormattedStringToken
                     || value is not ConstantExpression) {
                     ReportSyntaxError(start, GetEnd(), "f-strings are not supported in patterns");

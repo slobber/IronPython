@@ -1823,7 +1823,8 @@ namespace IronPython.Compiler {
             // expression
             if (allowAnnotations && MaybeEat(TokenKind.Colon)) {
                 parameter.Annotation = ParseAnnotationExpression();
-                if (parameter.Annotation is StarredExpression) {
+                if (parameter.Annotation is StarredExpression
+                    && parameterKind != ParameterKind.List) {
                     ReportSyntaxError(
                         parameter.Annotation.StartIndex,
                         parameter.Annotation.EndIndex,
@@ -2698,8 +2699,42 @@ namespace IronPython.Compiler {
 
         // factor: ('+'|'-'|'~') factor | power
         private Expression ParseFactor() {
-            var start = _lookahead.Span.Start;
-            if (PeekToken(TokenKind.KeywordNot)) {
+            var operators = new List<PythonOperator>();
+            var starts = new List<int>();
+            while (true) {
+                int start = _lookahead.Span.Start;
+                PythonOperator unaryOperator;
+                switch (PeekToken().Kind) {
+                    case TokenKind.Add:
+                        unaryOperator = PythonOperator.Pos;
+                        break;
+                    case TokenKind.Subtract:
+                        unaryOperator = PythonOperator.Negate;
+                        break;
+                    case TokenKind.Twiddle:
+                        unaryOperator = PythonOperator.Invert;
+                        break;
+                    default:
+                        unaryOperator = PythonOperator.None;
+                        break;
+                }
+
+                if (unaryOperator == PythonOperator.None) break;
+
+                if (operators.Count >= Math.Min(
+                        GlobalParent.PyContext.RecursionLimit,
+                        1000)) {
+                    throw PythonOps.RecursionError(
+                        "maximum recursion depth exceeded while parsing an expression");
+                }
+                NextToken();
+                operators.Add(unaryOperator);
+                starts.Add(start);
+            }
+
+            if (operators.Count == 0
+                && PeekToken(TokenKind.KeywordNot)) {
+                int start = _lookahead.Span.Start;
                 ReportSyntaxError(
                     "'not' after an operator must be parenthesized");
                 int end = _lookahead.Span.End;
@@ -2708,43 +2743,25 @@ namespace IronPython.Compiler {
                 error.SetLoc(_globalParent, start, end);
                 return error;
             }
-            Expression ret;
-            switch (PeekToken().Kind) {
-                case TokenKind.Add:
-                    NextToken();
-                    ret = new UnaryExpression(PythonOperator.Pos, ParseFactor());
-                    break;
-                case TokenKind.Subtract:
-                    NextToken();
-                    ret = FinishUnaryNegate();
-                    break;
-                case TokenKind.Twiddle:
-                    NextToken();
-                    ret = new UnaryExpression(PythonOperator.Invert, ParseFactor());
-                    break;
-                default:
-                    return ParsePower();
+
+            if (operators.Count == 1
+                && operators[0] == PythonOperator.Negate
+                && PeekToken().Kind == TokenKind.Constant
+                && PeekToken().Value is BigInteger value
+                && value.AsUInt32(out uint intValue)
+                && intValue == 0x80000000) {
+                NextToken();
+                var minimum = new ConstantExpression(int.MinValue);
+                minimum.SetLoc(_globalParent, starts[0], GetEnd());
+                return minimum;
             }
-            ret.SetLoc(_globalParent, start, GetEnd());
+
+            Expression ret = ParsePower();
+            for (int i = operators.Count - 1; i >= 0; i--) {
+                ret = new UnaryExpression(operators[i], ret);
+                ret.SetLoc(_globalParent, starts[i], ret.EndIndex);
+            }
             return ret;
-        }
-
-        private Expression FinishUnaryNegate() {
-            // Special case to ensure that System.Int32.MinValue is an int and not a BigInteger
-            if (PeekToken().Kind == TokenKind.Constant) {
-                Token t = PeekToken();
-
-                if (t.Value is BigInteger bi) {
-                    if (bi.AsUInt32(out uint iVal) && iVal == 0x80000000) {
-                        string tokenString = _tokenizer.GetTokenString();
-                        Debug.Assert(tokenString.Length > 0);
-                        NextToken();
-                        return new ConstantExpression(int.MinValue);
-                    }
-                }
-            }
-
-            return new UnaryExpression(PythonOperator.Negate, ParseFactor());
         }
 
         // power: atom_expr ['**' factor]
@@ -2823,7 +2840,7 @@ namespace IronPython.Compiler {
                     var start = GetStart();
                     object cv = t.Value;
                     if (cv is string) {
-                        ret = FinishJoinedString(t);
+                        ret = FinishJoinedString(t, start);
                     } else if (cv is Bytes bytes) {
                         ret = new ConstantExpression(FinishBytesPlus(bytes));
                     } else {
@@ -2906,13 +2923,14 @@ namespace IronPython.Compiler {
             return string.Empty;
         }
 
-        private Expression FinishJoinedString(Token t) {
+        private Expression FinishJoinedString(Token t, int start) {
             if (t is FormattedStringToken { IsTemplate: true } templateToken) {
                 RequireFeatureVersion(14, "template strings");
                 TemplateStringExpression template =
                     this.DoParseTemplateString(
                         templateToken.Image.AsSpan(),
-                        templateToken.isRaw);
+                        templateToken.isRaw,
+                        baseOffset: 0);
                 List<string> strings = new(template.Strings);
                 List<TemplateInterpolation> interpolations =
                     new(template.Interpolations);
@@ -2926,7 +2944,8 @@ namespace IronPython.Compiler {
                     TemplateStringExpression nextTemplate =
                         this.DoParseTemplateString(
                             nextTemplateToken.Image.AsSpan(),
-                            nextTemplateToken.isRaw);
+                            nextTemplateToken.isRaw,
+                            baseOffset: 0);
                     strings[^1] += nextTemplate.Strings[0];
                     strings.AddRange(nextTemplate.Strings.Skip(1));
                     interpolations.AddRange(nextTemplate.Interpolations);
@@ -2944,8 +2963,8 @@ namespace IronPython.Compiler {
                 }
                 template.SetLoc(
                     _globalParent,
-                    _token.Span.Start,
-                    _token.Span.End);
+                    start,
+                    GetEnd());
                 return template;
             }
 
@@ -4577,6 +4596,39 @@ namespace IronPython.Compiler {
                 isEmptyStmt = false;
                 parsingMultiLineCmpdStmt = false;
 
+                for (int lineStart = 0;
+                    lineStart < _sourceCode.Length;) {
+                    int lineEnd = _sourceCode.IndexOfAny(
+                        new[] { '\r', '\n' },
+                        lineStart);
+                    if (lineEnd < 0) lineEnd = _sourceCode.Length;
+                    int content = lineStart;
+                    while (content < lineEnd
+                        && _sourceCode[content] is ' ' or '\t') {
+                        content++;
+                    }
+                    if (content < lineEnd) {
+                        if (content > lineStart) {
+                            ReportSyntaxError(
+                                content,
+                                content + 1,
+                                "unexpected indent",
+                                ErrorCodes.IndentationError);
+                            return ErrorStmt();
+                        }
+                        break;
+                    }
+                    lineStart = lineEnd;
+                    if (lineStart < _sourceCode.Length
+                        && _sourceCode[lineStart] == '\r') {
+                        lineStart++;
+                    }
+                    if (lineStart < _sourceCode.Length
+                        && _sourceCode[lineStart] == '\n') {
+                        lineStart++;
+                    }
+                }
+
                 while (MaybeEatNewLine()) {
                 }
                 if (PeekToken().Kind == TokenKind.EndOfFile) {
@@ -4589,7 +4641,29 @@ namespace IronPython.Compiler {
                     return null;
                 }
 
+                SourceLocation firstToken = _tokenizer.IndexToLocation(
+                    GetStart());
+                if (firstToken.Column > 1) {
+                    ReportSyntaxError(
+                        GetStart(),
+                        GetEnd(),
+                        "unexpected indent",
+                        ErrorCodes.IndentationError);
+                    NextToken();
+                    return ErrorStmt();
+                }
+
                 switch (PeekToken().Kind) {
+                    case TokenKind.Indent:
+                        ReportSyntaxError(
+                            GetStart(),
+                            GetEnd(),
+                            "unexpected indent",
+                            ErrorCodes.IndentationError);
+                        NextToken();
+                        s = ErrorStmt();
+                        break;
+
                     case TokenKind.NewLine:
                         MaybeEatNewLine();
                         Eat(TokenKind.EndOfFile);

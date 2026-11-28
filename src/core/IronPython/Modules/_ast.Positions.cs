@@ -843,28 +843,35 @@ namespace IronPython.Modules {
                 int braceEnd =
                     contentStart + interpolation.EndIndex;
                 value.SetSourceSpan(braceStart, braceEnd);
-                var valueLocation = _conversionGlobalParent!
-                    .IndexToLocation(
-                        contentStart + interpolation.StartIndex + 1);
-                ShiftLocations(
+                int expressionStart = braceStart + 1;
+                while (expressionStart < braceEnd
+                    && char.IsWhiteSpace(_conversionSource![expressionStart])) {
+                    expressionStart++;
+                }
+                int expressionEnd = FindTemplateExpressionEnd(
+                    expressionStart,
+                    braceEnd);
+                while (expressionEnd > expressionStart
+                    && char.IsWhiteSpace(_conversionSource![expressionEnd - 1])) {
+                    expressionEnd--;
+                }
+                value.value.SetSourceSpan(expressionStart, expressionEnd);
+                int nameSearch = expressionStart;
+                RepositionNames(
                     value.value,
-                    valueLocation.Line - 1,
-                    valueLocation.Column - 3);
+                    expressionEnd,
+                    ref nameSearch);
 
                 if (interpolation.FormatStartIndex >= 0
                     && value.format_spec is JoinedStr formatSpec) {
-                    int formatStart =
-                        contentStart + interpolation.FormatStartIndex - 1;
-                    int formatEnd =
-                        contentStart + interpolation.FormatEndIndex;
-                    var formatLocation = _conversionGlobalParent!
-                        .IndexToLocation(
-                            contentStart
-                                + interpolation.FormatStartIndex);
-                    ShiftLocations(
-                        formatSpec,
-                        formatLocation.Line - 1,
-                        formatLocation.Column - 3);
+                    int formatStart = FindTopLevelDelimiter(
+                        expressionStart,
+                        braceEnd,
+                        ':');
+                    if (formatStart < 0) {
+                        formatStart = expressionEnd;
+                    }
+                    int formatEnd = braceEnd - 1;
                     formatSpec.SetSourceSpan(formatStart, formatEnd);
                     if (formatSpec.values.Count > 0
                         && formatSpec.values[0] is Constant formatText) {
@@ -883,6 +890,90 @@ namespace IronPython.Modules {
                     finalStart,
                     finalStart + expression.Strings[^1].Length);
             }
+        }
+
+        private static int FindTemplateExpressionEnd(
+            int expressionStart,
+            int braceEnd) {
+            int depth = 0;
+            bool inString = false;
+            bool tripleString = false;
+            char quote = default;
+            for (int i = expressionStart; i < braceEnd - 1; i++) {
+                char ch = _conversionSource![i];
+                if (inString) {
+                    if (ch == '\\') {
+                        i++;
+                    } else if (ch == quote) {
+                        if (tripleString
+                            && i + 2 < braceEnd - 1
+                            && _conversionSource[i + 1] == quote
+                            && _conversionSource[i + 2] == quote) {
+                            i += 2;
+                            inString = false;
+                            tripleString = false;
+                        } else if (!tripleString) {
+                            inString = false;
+                        }
+                    }
+                    continue;
+                }
+
+                if (ch is '\'' or '"') {
+                    inString = true;
+                    quote = ch;
+                    tripleString =
+                        i + 2 < braceEnd - 1
+                        && _conversionSource[i + 1] == quote
+                        && _conversionSource[i + 2] == quote;
+                    if (tripleString) i += 2;
+                    continue;
+                }
+
+                if (ch is '(' or '[' or '{') {
+                    depth++;
+                } else if (ch is ')' or ']' or '}') {
+                    if (ch == '}' && depth == 0) {
+                        return i;
+                    }
+                    if (depth > 0) depth--;
+                } else if (depth == 0
+                    && (ch == ':'
+                        || ch == '!'
+                            && (i + 1 >= braceEnd - 1
+                                || _conversionSource[i + 1] != '='))) {
+                    return i;
+                }
+            }
+            return braceEnd - 1;
+        }
+
+        private static int FindTopLevelDelimiter(
+            int start,
+            int end,
+            char delimiter) {
+            int depth = 0;
+            bool inString = false;
+            char quote = default;
+            for (int i = start; i < end - 1; i++) {
+                char ch = _conversionSource![i];
+                if (inString) {
+                    if (ch == '\\') i++;
+                    else if (ch == quote) inString = false;
+                    continue;
+                }
+                if (ch is '\'' or '"') {
+                    inString = true;
+                    quote = ch;
+                } else if (ch is '(' or '[' or '{') {
+                    depth++;
+                } else if (ch is ')' or ']' or '}') {
+                    if (depth > 0) depth--;
+                } else if (depth == 0 && ch == delimiter) {
+                    return i;
+                }
+            }
+            return -1;
         }
 
         private static int FindStringContentStart(

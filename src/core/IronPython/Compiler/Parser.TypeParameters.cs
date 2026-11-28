@@ -270,9 +270,10 @@ namespace IronPython.Compiler {
         }
 
         private Expression DeferAnnotation(Expression expression) {
-            return (_languageFeatures & ModuleOptions.FutureAnnotations) != 0
-                ? StringizeAnnotation(expression)
-                : DeferClassAnnotation(expression);
+            // Annotation functions retain both the source expression and a
+            // deferred evaluator. Materializing the expression as a string here
+            // destroys the evaluator needed by VALUE and FORWARDREF formats.
+            return expression;
         }
 
         private Expression StringizeAnnotation(Expression expression) {

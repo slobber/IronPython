@@ -20,13 +20,14 @@ namespace IronPython.Runtime {
         internal static TemplateStringExpression DoParseTemplateString(
             this Parser parser,
             System.ReadOnlySpan<char> data,
-            bool isRaw) {
+            bool isRaw,
+            int baseOffset) {
             if (TryParseTemplateString(
                 parser,
                 data,
                 isRaw,
                 depth: 0,
-                baseOffset: 0,
+                baseOffset,
                 out int consumed,
                 out TemplateStringExpression? template,
                 out string? error)) {
