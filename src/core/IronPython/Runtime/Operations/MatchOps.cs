@@ -70,6 +70,9 @@ namespace IronPython.Runtime.Operations {
                 if (positionalCount == 0) {
                     return System.Array.Empty<string>();
                 }
+                if (positionalCount == 1) {
+                    return new string[] { null! };
+                }
                 throw PythonOps.TypeError(
                     "{0}() accepts 0 positional sub-patterns ({1} given)",
                     PythonOps.GetPythonTypeName(cls),
@@ -81,6 +84,9 @@ namespace IronPython.Runtime.Operations {
                     "{0}.__match_args__ must be a tuple (got {1})",
                     PythonOps.GetPythonTypeName(cls),
                     PythonOps.GetPythonTypeName(value));
+            }
+            if (matchArgs.Count == 0 && positionalCount == 1) {
+                return new string[] { null! };
             }
             if (matchArgs.Count < positionalCount) {
                 throw PythonOps.TypeError(
@@ -107,6 +113,9 @@ namespace IronPython.Runtime.Operations {
             object subject,
             string[] matchArgs,
             int index) {
+            if (matchArgs[index] is null) {
+                return subject;
+            }
             return PythonOps.GetBoundAttr(context, subject, matchArgs[index]);
         }
 

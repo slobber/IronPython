@@ -21,7 +21,9 @@ namespace IronPython.Compiler.Ast {
         internal override MSAst.Expression ReduceTest(
             MSAst.Expression subject,
             PatternContext context) {
-            return Ast.ReferenceEqual(subject, Ast.Constant(Value));
+            return Ast.ReferenceEqual(
+                subject,
+                Ast.Constant(Value, typeof(object)));
         }
 
         internal override void CollectCaptures(IList<NameExpression> captures) {
