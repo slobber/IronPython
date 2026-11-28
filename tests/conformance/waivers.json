@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "waivers": [
     {
+      "id": "cpython-audit-event-surface",
+      "category": "product-boundary",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.14",
+      "reason": "sys.audit and sys.addaudithook are implemented as public APIs, but the CPython audit suite requires runtime-wide events from import, sockets, ctypes, thread, GC, registry, and other native runtime paths. IronPython executes those operations through DLR, managed BCL, and managed module substitutes without a common CPython C-runtime instrumentation seam.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_audit.*"
+      ]
+    },
+    {
       "id": "async-taskgroup-cpython-internal-gc",
       "category": "cpython-internal",
       "owner": "slobber",
