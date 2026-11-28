@@ -221,6 +221,12 @@ namespace IronPython.Compiler {
             Eat(TokenKind.RightParenthesis);
 
             if (!trailingComma && patterns.Count == 1) {
+                if (patterns[0] is MatchStar) {
+                    ReportSyntaxError(
+                        patterns[0].StartIndex,
+                        patterns[0].EndIndex,
+                        "invalid syntax");
+                }
                 patterns[0].SetLoc(_globalParent, start, GetEnd());
                 return patterns[0];
             }
@@ -292,7 +298,7 @@ namespace IronPython.Compiler {
                 string? keywordName = null;
                 if (_lookahead.Token is NameToken
                     && PeekLookahead(1).Token.Kind == TokenKind.Assign) {
-                    keywordName = ReadPatternName(allowWildcard: false);
+                    keywordName = ReadPatternAttributeName();
                     Eat(TokenKind.Assign);
                     sawKeyword = true;
                 } else if (sawKeyword) {
@@ -520,6 +526,14 @@ namespace IronPython.Compiler {
                 return left;
             }
 
+            if (!IsRealPatternNumber(left)) {
+                ReportSyntaxError(
+                    start,
+                    PeekLookahead(1).Span.End,
+                    "real number required in complex literal");
+                return left;
+            }
+
             bool add = PeekToken(TokenKind.Add);
             NextToken();
             int rightStart = _lookahead.Span.Start;
@@ -567,6 +581,25 @@ namespace IronPython.Compiler {
                     "cannot use '_' here");
             }
             return FixName(nameToken.Name);
+        }
+
+        private string? ReadPatternAttributeName() {
+            if (_lookahead.Token is not NameToken nameToken) {
+                ReportSyntaxError("expected an attribute name");
+                return null;
+            }
+
+            NextToken();
+            return nameToken.Name;
+        }
+
+        private static bool IsRealPatternNumber(Expression value) {
+            if (value is UnaryExpression unary) {
+                value = unary.Expression;
+            }
+            return value is ConstantExpression {
+                Value: int or long or double or BigInteger or decimal
+            };
         }
 
         private static bool IsNumericValue(object value) {

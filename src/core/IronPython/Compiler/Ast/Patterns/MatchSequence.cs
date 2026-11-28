@@ -31,12 +31,33 @@ namespace IronPython.Compiler.Ast {
 
             int starIndex = Array.FindIndex(_patterns, pattern => pattern is MatchStar);
             if (starIndex >= 0) {
+                if (_patterns.Length == 1) {
+                    if (_patterns[0] is MatchStar { Capture: not null } captureStar) {
+                        return PatternExpressions.And(
+                            isSequence,
+                            Ast.Block(
+                                context.Capture(
+                                    Ast.Call(
+                                        AstMethods.MatchGetSequenceRest,
+                                        context.GlobalParent.LocalContext,
+                                        subject),
+                                    captureStar.Capture.Name),
+                                Ast.Constant(true)));
+                    }
+                    return isSequence;
+                }
                 return PatternExpressions.And(
                     isSequence,
                     ReduceSequenceWithStar(subject, context, starIndex));
             }
             if (_patterns.Length == 0) {
-                return isSequence;
+                return PatternExpressions.And(
+                    isSequence,
+                    Ast.Equal(
+                        Ast.Call(
+                            AstMethods.Length,
+                            PatternExpressions.Object(subject)),
+                        Ast.Constant(0)));
             }
             return PatternExpressions.And(
                 isSequence,

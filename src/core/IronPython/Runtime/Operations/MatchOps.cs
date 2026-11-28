@@ -16,6 +16,27 @@ namespace IronPython.Runtime.Operations {
     /// Runtime protocol helpers used by structural pattern matching.
     /// </summary>
     internal static class MatchOps {
+        private enum MatchProtocol {
+            None,
+            Mapping,
+            Sequence
+        }
+
+        public static bool IsMapping(
+            CodeContext context,
+            object? subject) {
+            return GetMatchProtocol(context, subject) == MatchProtocol.Mapping;
+        }
+
+        public static bool IsSingleton(object? subject, object? value) {
+            if (ReferenceEquals(subject, value)) {
+                return true;
+            }
+            return subject is bool subjectBool
+                && value is bool valueBool
+                && subjectBool == valueBool;
+        }
+
         public static bool IsSequence(CodeContext context, object? subject) {
             if (subject is null
                 or string
@@ -24,31 +45,118 @@ namespace IronPython.Runtime.Operations {
                 return false;
             }
 
-            if (subject is PythonList
-                or PythonTuple
-                or PythonRange
-                or Array) {
-                return true;
-            }
+            return GetMatchProtocol(context, subject) == MatchProtocol.Sequence;
+        }
 
-            if (PythonOps.IsMappingType(context, subject)) {
-                return false;
+        private static MatchProtocol GetMatchProtocol(
+            CodeContext context,
+            object? subject) {
+            if (subject is null
+                or string
+                or Bytes
+                or ByteArray) {
+                return MatchProtocol.None;
             }
 
             PythonType type = DynamicHelpers.GetPythonType(subject);
             foreach (PythonType baseType in type.ResolutionOrder) {
-                if (baseType.Name is "Sequence" or "MutableSequence") {
-                    return true;
+                Type systemType = baseType.UnderlyingSystemType;
+                if (systemType == typeof(PythonDictionary)
+                    || systemType == typeof(FrozenPythonDictionary)
+                    || systemType == typeof(MappingProxy)
+                    || baseType.Name is "Mapping" or "MutableMapping") {
+                    return MatchProtocol.Mapping;
+                }
+                if (systemType == typeof(PythonList)
+                    || systemType == typeof(PythonTuple)
+                    || systemType == typeof(PythonRange)
+                    || systemType == typeof(Array)
+                    || systemType == typeof(MemoryView)
+                    || baseType.Name is "Sequence" or "MutableSequence") {
+                    return MatchProtocol.Sequence;
                 }
             }
-            return false;
+
+            if (subject is IDictionary) {
+                return MatchProtocol.Mapping;
+            }
+            if (IsAbcInstance(context, subject, "Mapping")) {
+                return MatchProtocol.Mapping;
+            }
+            if (IsAbcInstance(context, subject, "Sequence")
+                || IsAbcInstance(context, subject, "MutableSequence")) {
+                return MatchProtocol.Sequence;
+            }
+            return MatchProtocol.None;
+        }
+
+        private static bool IsAbcInstance(
+            CodeContext context,
+            object? subject,
+            string name) {
+            object collections = Importer.ImportModule(
+                context,
+                null,
+                "collections",
+                false,
+                0);
+            object abc = PythonOps.GetBoundAttr(context, collections, "abc");
+            object type = PythonOps.GetBoundAttr(context, abc, name);
+            try {
+                if (PythonOps.IsInstance(context, subject, type)) {
+                    return true;
+                }
+                object builtins = Importer.ImportModule(
+                    context,
+                    null,
+                    "builtins",
+                    false,
+                    0);
+                object isinstance = PythonOps.GetBoundAttr(
+                    context,
+                    builtins,
+                    "isinstance");
+                return PythonCalls.Call(context, isinstance, subject, type) is true;
+            } catch (TypeErrorException) {
+                return false;
+            }
         }
 
         public static bool IsInstance(
             CodeContext context,
             object? subject,
             object type) {
-            return PythonOps.IsInstance(context, subject, type);
+            try {
+                if (PythonOps.IsInstance(context, subject, type)) {
+                    return true;
+                }
+                object builtins = Importer.ImportModule(
+                    context,
+                    null,
+                    "builtins",
+                    false,
+                    0);
+                object isinstance = PythonOps.GetBoundAttr(
+                    context,
+                    builtins,
+                    "isinstance");
+                return PythonCalls.Call(context, isinstance, subject, type) is true;
+            } catch (TypeErrorException e) when (
+                e.Message.Contains(
+                    "Protocols with non-method members",
+                    StringComparison.Ordinal)) {
+                object members = PythonOps.GetBoundAttr(
+                    context,
+                    type,
+                    "__non_callable_proto_members__");
+                foreach (object member in (IEnumerable)members) {
+                    if (member is string name
+                        && !PythonOps.HasAttr(context, subject, name)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
         }
 
         public static string[] GetClassArgs(
@@ -60,8 +168,11 @@ namespace IronPython.Runtime.Operations {
                 cls,
                 "__match_args__",
                 out object? value);
-            if ((!found || value is not PythonTuple)
-                && cls is PythonType pythonType) {
+            if (!found && cls is PythonType pythonType) {
+                if (positionalCount == 1
+                    && AcceptsSinglePositionalSelf(pythonType)) {
+                    return new string[] { null! };
+                }
                 value = IronPython.Modules._ast.GetMatchArgs(
                     pythonType);
                 found = value is not null;
@@ -69,9 +180,6 @@ namespace IronPython.Runtime.Operations {
             if (!found) {
                 if (positionalCount == 0) {
                     return System.Array.Empty<string>();
-                }
-                if (positionalCount == 1) {
-                    return new string[] { null! };
                 }
                 throw PythonOps.TypeError(
                     "{0}() accepts 0 positional sub-patterns ({1} given)",
@@ -84,9 +192,6 @@ namespace IronPython.Runtime.Operations {
                     "{0}.__match_args__ must be a tuple (got {1})",
                     PythonOps.GetPythonTypeName(cls),
                     PythonOps.GetPythonTypeName(value));
-            }
-            if (matchArgs.Count == 0 && positionalCount == 1) {
-                return new string[] { null! };
             }
             if (matchArgs.Count < positionalCount) {
                 throw PythonOps.TypeError(
@@ -108,6 +213,23 @@ namespace IronPython.Runtime.Operations {
             return result;
         }
 
+        private static bool AcceptsSinglePositionalSelf(
+            PythonType type) {
+            return type.IsSystemType
+                && type.Name is "bool"
+                    or "bytearray"
+                    or "bytes"
+                    or "dict"
+                    or "float"
+                    or "frozendict"
+                    or "frozenset"
+                    or "int"
+                    or "list"
+                    or "set"
+                    or "str"
+                    or "tuple";
+        }
+
         public static object GetClassAttribute(
             CodeContext context,
             object subject,
@@ -122,13 +244,16 @@ namespace IronPython.Runtime.Operations {
         public static bool ValidateClassPattern(
             string[] matchArgs,
             string[] keywordNames) {
-            if (keywordNames.Length == 0) {
-                return true;
+            HashSet<string> positionalNames = new(StringComparer.Ordinal);
+            foreach (string name in matchArgs) {
+                if (!positionalNames.Add(name)) {
+                    throw PythonOps.TypeError(
+                        "attribute name repeated in class pattern: {0}",
+                        name);
+                }
             }
-
-            HashSet<string> positionalNames = new(matchArgs, StringComparer.Ordinal);
             foreach (string name in keywordNames) {
-                if (positionalNames.Contains(name)) {
+                if (!positionalNames.Add(name)) {
                     throw PythonOps.TypeError(
                         "attribute name repeated in class pattern: {0}",
                         name);
@@ -166,6 +291,17 @@ namespace IronPython.Runtime.Operations {
                 PythonOps.MakeSlice(start, stop, null!));
             PythonList result = new();
             IEnumerator enumerator = PythonOps.GetEnumerator(context, part);
+            while (enumerator.MoveNext()) {
+                result.AddNoLock(enumerator.Current);
+            }
+            return result;
+        }
+
+        public static object GetSequenceRest(
+            CodeContext context,
+            object subject) {
+            PythonList result = new();
+            IEnumerator enumerator = PythonOps.GetEnumerator(context, subject);
             while (enumerator.MoveNext()) {
                 result.AddNoLock(enumerator.Current);
             }

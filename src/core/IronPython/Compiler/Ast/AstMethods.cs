@@ -20,10 +20,12 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo EqualRetBool = GetMethod((Func<object, object, bool>)PythonOps.EqualRetBool);
         public static readonly MethodInfo GetIndex = GetMethod((Func<CodeContext, object, object, object>)PythonOps.GetIndex);
         public static readonly MethodInfo GetBoundAttr = GetMethod((Func<CodeContext, object, string, object>)PythonOps.GetBoundAttr);
-        public static readonly MethodInfo IsMappingType = GetMethod((Func<CodeContext, object, bool>)PythonOps.IsMappingType);
+        public static readonly MethodInfo IsMappingType = GetMethod((Func<CodeContext, object, bool>)MatchOps.IsMapping);
         public static readonly MethodInfo Length = GetMethod((Func<object, int>)PythonOps.Length);
         public static readonly MethodInfo MatchIsSequence = GetMethod((Func<CodeContext, object, bool>)MatchOps.IsSequence);
+        public static readonly MethodInfo MatchIsSingleton = GetMethod((Func<object, object, bool>)MatchOps.IsSingleton);
         public static readonly MethodInfo MatchIsInstance = GetMethod((Func<CodeContext, object, object, bool>)MatchOps.IsInstance);
+        public static readonly MethodInfo MatchGetSequenceRest = GetMethod((Func<CodeContext, object, object>)MatchOps.GetSequenceRest);
         public static readonly MethodInfo MatchGetClassArgs = GetMethod((Func<CodeContext, object, int, string[]>)MatchOps.GetClassArgs);
         public static readonly MethodInfo MatchGetClassAttribute = GetMethod((Func<CodeContext, object, string[], int, object>)MatchOps.GetClassAttribute);
         public static readonly MethodInfo MatchValidateClassPattern = GetMethod((Func<string[], string[], bool>)MatchOps.ValidateClassPattern);

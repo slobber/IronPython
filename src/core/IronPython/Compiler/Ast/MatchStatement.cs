@@ -54,8 +54,11 @@ namespace IronPython.Compiler.Ast {
                 if (matchCase.Guard is not null) {
                     condition = Ast.AndAlso(
                         condition,
-                        TransformAndDynamicConvert(matchCase.Guard, typeof(bool)));
+                        TransformAndDynamicConvert(
+                            matchCase.Guard,
+                            typeof(bool)));
                 }
+                condition = new MatchDebugInfoStripper().Visit(condition);
 
                 MSAst.Expression caseExpression = Ast.Condition(
                     condition,
@@ -64,15 +67,39 @@ namespace IronPython.Compiler.Ast {
                 if (context.Variables.Count > 0) {
                     caseExpression = Ast.Block(context.Variables, caseExpression);
                 }
-                result = caseExpression;
+                result = GlobalParent.AddDebugInfoAndVoid(
+                    caseExpression,
+                    new SourceSpan(
+                        matchCase.Span.Start,
+                        GlobalParent.IndexToLocation(
+                            matchCase.HeaderIndex)));
             }
 
             return GlobalParent.AddDebugInfoAndVoid(
                 Ast.Block(
                     new[] { subject },
-                    Ast.Assign(subject, AstUtils.Convert(Subject, typeof(object))),
+                    Ast.Assign(
+                        subject,
+                        AstUtils.Convert(Subject, typeof(object))),
                     result),
                 Span);
+        }
+
+        private sealed class MatchDebugInfoStripper : MSAst.ExpressionVisitor {
+            public override MSAst.Expression Visit(MSAst.Expression? node) {
+                if (node is null) {
+                    return null!;
+                }
+                if (node.CanReduce) {
+                    return Visit(node.Reduce());
+                }
+                return base.Visit(node);
+            }
+
+            protected override MSAst.Expression VisitDebugInfo(
+                MSAst.DebugInfoExpression node) {
+                return AstUtils.Empty();
+            }
         }
 
         public override void Walk(PythonWalker walker) {
