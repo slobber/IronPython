@@ -93,47 +93,55 @@ An optional starting value can be specified.  The returned checksum is an intege
 
 Optional arg level is the compression level, in 1-9.")]
         public static Bytes compress(CodeContext context, [NotNone] IBufferProtocol data,
-            int level = Z_DEFAULT_COMPRESSION) {
-            using var buffer = data.GetBuffer();
-            byte[] input = buffer.AsUnsafeArray() ?? buffer.ToArray();
-            byte[] output = new byte[input.Length + input.Length / 1000 + 12 + 1];
-
-            ZStream zst = new ZStream();
-            zst.next_in = input;
-            zst.avail_in = input.Length;
-            zst.next_out = output;
-            zst.avail_out = output.Length;
-
-            int err = zst.DeflateInit(level);
-            switch (err) {
-                case (Z_OK):
-                    break;
-
-                case (Z_STREAM_ERROR):
-                    throw MakeError(context, "Bad compression level");
-
-                default:
-                    zst.deflateEnd();
-                    throw zlib_error(context, zst, err, "while compressing data");
+            int level = Z_DEFAULT_COMPRESSION,
+            int wbits = MAX_WBITS) {
+            if (wbits == 16 + MAX_WBITS) {
+                var gzipCompressor = new Compress(
+                    context,
+                    level,
+                    DEFLATED,
+                    -MAX_WBITS,
+                    DEF_MEM_LEVEL,
+                    Z_DEFAULT_STRATEGY);
+                using var inputBuffer = data.GetBuffer();
+                Bytes body = gzipCompressor.compress(data) + gzipCompressor.flush();
+                uint crc = Converter.ConvertToUInt32(crc32(data));
+                uint size = unchecked((uint)inputBuffer.NumBytes());
+                byte[] result = new byte[10 + body.Count + 8];
+                byte[] header = {
+                    0x1F, 0x8B, 0x08, 0x00,
+                    0x00, 0x00, 0x00, 0x00,
+                    level == Z_BEST_SPEED ? (byte)4
+                        : level == Z_BEST_COMPRESSION ? (byte)2
+                        : (byte)0,
+                    0xFF
+                };
+                Array.Copy(header, result, header.Length);
+                Array.Copy(body.UnsafeByteArray, 0, result, 10, body.Count);
+                int offset = 10 + body.Count;
+                result[offset++] = (byte)crc;
+                result[offset++] = (byte)(crc >> 8);
+                result[offset++] = (byte)(crc >> 16);
+                result[offset++] = (byte)(crc >> 24);
+                result[offset++] = (byte)size;
+                result[offset++] = (byte)(size >> 8);
+                result[offset++] = (byte)(size >> 16);
+                result[offset] = (byte)(size >> 24);
+                return Bytes.Make(result);
             }
-
-            err = zst.deflate(FlushStrategy.Z_FINISH);
-
-            if (err != Z_STREAM_END) {
-                zst.deflateEnd();
-                throw zlib_error(context, zst, err, "while compressing data");
-            }
-
-            err = zst.deflateEnd();
-
-            if (err == Z_OK) {
-                var res = new byte[(int)zst.total_out];
-                Array.Copy(output, res, res.Length);
-                return Bytes.Make(res);
-            }
-
-            throw zlib_error(context, zst, err, "while finishing compression");
+            var compressor = new Compress(
+                context,
+                level,
+                DEFLATED,
+                wbits,
+                DEF_MEM_LEVEL,
+                Z_DEFAULT_STRATEGY);
+            return compressor.compress(data) + compressor.flush();
         }
+
+        public static PythonType _ZlibDecompressor
+            => DynamicHelpers.GetPythonTypeFromType(
+                typeof(IronPython.Zlib._ZlibDecompressor));
 
         [Documentation(@"compressobj([level]) -- Return a compressor object.
 

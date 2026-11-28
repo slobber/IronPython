@@ -1079,11 +1079,21 @@ namespace IronPython.Modules {
 #nullable enable
 
             private Bytes? CallRawRead(CodeContext/*!*/ context, int length) {
-                byte[] destination = new byte[length];
-                object? result = _rawIO is _RawIOBase rawIO
-                    && DynamicHelpers.GetPythonType(_rawIO).IsSystemType
-                        ? rawIO.readinto(context, destination)
-                        : PythonOps.Invoke(context, _raw, "readinto", destination);
+                byte[]? destination = null;
+                ByteArray? pythonDestination = null;
+                object? result;
+                if (_rawIO is _RawIOBase rawIO
+                    && DynamicHelpers.GetPythonType(_rawIO).IsSystemType) {
+                    destination = new byte[length];
+                    result = rawIO.readinto(context, destination);
+                } else {
+                    pythonDestination = new ByteArray(new byte[length]);
+                    result = PythonOps.Invoke(
+                        context,
+                        _raw,
+                        "readinto",
+                        pythonDestination);
+                }
                 if (result is null) {
                     return null;
                 }
@@ -1106,9 +1116,13 @@ namespace IronPython.Modules {
                     throw new OSException("raw readinto() returned an invalid length");
                 }
 
-                Bytes bytes = count == length
-                    ? Bytes.Make(destination)
-                    : Bytes.Make(destination.AsSpan(0, count).ToArray());
+                Bytes bytes = Bytes.Make(
+                    destination is not null
+                        ? destination.AsSpan(0, count).ToArray()
+                        : pythonDestination!.UnsafeByteList
+                            .AsByteSpan()
+                            .Slice(0, count)
+                            .ToArray());
                 if (_absPos != -1) {
                     _absPos += bytes.Count;
                 }

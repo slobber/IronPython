@@ -60,10 +60,29 @@ If the max_length parameter is specified then the return value will be
 no longer than max_length.  Unconsumed input data will be stored in
 the unconsumed_tail attribute.")]
         public Bytes decompress([NotNone] IBufferProtocol data, int max_length = 0) {
+            if (eof) {
+                throw PythonOps.EofError(
+                    "Already at end of stream");
+            }
             if (max_length < 0) throw new ArgumentException("max_length must be greater than zero");
 
             using var buffer = data.GetBuffer();
             byte[] input = buffer.AsUnsafeArray() ?? buffer.ToArray();
+            if (unconsumed_tail.Count > 0) {
+                byte[] combined = new byte[unconsumed_tail.Count + input.Length];
+                Array.Copy(
+                    unconsumed_tail.UnsafeByteArray,
+                    combined,
+                    unconsumed_tail.Count);
+                Array.Copy(
+                    input,
+                    0,
+                    combined,
+                    unconsumed_tail.Count,
+                    input.Length);
+                input = combined;
+                unconsumed_tail = Bytes.Empty;
+            }
             byte[] output = new byte[max_length > 0 && ZlibModule.DEFAULTALLOC > max_length ? max_length : ZlibModule.DEFAULTALLOC];
 
             long start_total_out = zst.total_out;
@@ -106,6 +125,7 @@ the unconsumed_tail attribute.")]
         }
 
         public bool eof { get; set; }
+        public bool needs_input => zst.avail_in == 0;
 
         [Documentation(@"flush( [length] ) -- Return a bytes object  containing any remaining
 decompressed data. length, if given, is the initial size of the
