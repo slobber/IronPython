@@ -13,6 +13,39 @@
       ]
     },
     {
+      "id": "cpython-embedding-abi",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The embedding suite builds and launches CPython through its C initialization API and static interpreter configuration. IronPython provides a managed hosting API instead and cannot satisfy CPython embedding ABI assertions.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_embed.*"
+      ]
+    },
+    {
+      "id": "cpython-peg-generator",
+      "category": "product-boundary",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.1",
+      "reason": "These tests compile and validate CPython's PEG grammar. IronPython intentionally removed PEG and ASDL parser generation in favor of the handwritten Pyright-aligned parser, so the generator itself is outside the supported parser architecture.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_peg_generator.*"
+      ]
+    },
+    {
+      "id": "cpython-sampling-profiler-private-abi",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#17.4",
+      "reason": "The sampling-profiler suites require CPython's private remote-debugging module, native sampling runtime, collector wire format, and terminal UI internals. IronPython exposes the public profiling surface but does not implement that CPython C-runtime ABI.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_profiling.test_sampling_profiler.*"
+      ]
+    },
+    {
       "id": "async-taskgroup-cpython-internal-gc",
       "category": "cpython-internal",
       "owner": "slobber",
