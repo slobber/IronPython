@@ -505,19 +505,22 @@ namespace IronPython.Compiler.Ast {
                 _typeParameters.Length + 1);
             MSAst.ParameterExpression[] savedNames =
                 new MSAst.ParameterExpression[_typeParameters.Length];
+            bool saveDynamicNames = Parent.IsGlobal || Parent is ClassDefinition;
             for (int i = 0; i < _typeParameters.Length; i++) {
                 TypeParameterExpression typeParameter = _typeParameters[i];
                 MSAst.ParameterExpression savedName =
                     Ast.Variable(typeof(PythonTuple), $"$savedTypeParam{i}");
                 savedNames[i] = savedName;
                 blockVariables.Add(savedName);
-                expressions.Add(
-                    Ast.Assign(
-                        savedName,
-                        Ast.Call(
-                            AstMethods.SaveName,
-                            Parent.LocalContext,
-                            Ast.Constant(typeParameter.Name))));
+                if (saveDynamicNames) {
+                    expressions.Add(
+                        Ast.Assign(
+                            savedName,
+                            Ast.Call(
+                                AstMethods.SaveName,
+                                Parent.LocalContext,
+                                Ast.Constant(typeParameter.Name))));
+                }
                 expressions.Add(
                     AssignValue(
                         Parent.GetVariableExpression(typeParameter.PythonVariable!),
@@ -571,12 +574,14 @@ namespace IronPython.Compiler.Ast {
                                 typeof(string))))));
 
             for (int i = _typeParameters.Length - 1; i >= 0; i--) {
-                expressions.Add(
-                    Ast.Call(
-                        AstMethods.RestoreName,
-                        Parent.LocalContext,
-                        Ast.Constant(_typeParameters[i].Name),
-                        savedNames[i]));
+                if (saveDynamicNames) {
+                    expressions.Add(
+                        Ast.Call(
+                            AstMethods.RestoreName,
+                            Parent.LocalContext,
+                            Ast.Constant(_typeParameters[i].Name),
+                            savedNames[i]));
+                }
             }
             expressions.Add(AddDecorators(functionVariable, Decorators));
 
