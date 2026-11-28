@@ -587,5 +587,31 @@ namespace IronPython.Tests {
                     Is.True);
             });
         }
+
+        [Test]
+        public void ArrayUnicodeDeprecationWarningUsesCurrentRuntime() {
+            PythonTestEngine.Create();
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import array, warnings\n" +
+                "with warnings.catch_warnings(record=True) as caught:\n" +
+                "    warnings.simplefilter('always')\n" +
+                "    array.array('u')\n" +
+                "warning_count = len(caught)\n" +
+                "warning_category = (\n" +
+                "    caught[0].category.__name__ if caught else None\n" +
+                ")\n",
+                scope);
+
+            Assert.Multiple(() => {
+                Assert.That(
+                    scope.GetVariable<int>("warning_count"),
+                    Is.EqualTo(1));
+                Assert.That(
+                    scope.GetVariable<string>("warning_category"),
+                    Is.EqualTo("DeprecationWarning"));
+            });
+        }
     }
 }

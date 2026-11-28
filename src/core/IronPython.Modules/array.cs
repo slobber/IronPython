@@ -59,7 +59,7 @@ namespace IronPython.Modules {
 
             array res;
             if (cls == arrayType) {
-                res = new array(actualTypeCode);
+                res = new array(context, actualTypeCode);
             } else if (cls.CreateInstance(context, actualTypeCode) is array arr) {
                 res = arr;
             } else {
@@ -165,7 +165,11 @@ namespace IronPython.Modules {
             private readonly string _declaredTypeCode;
             private WeakRefTracker? _tracker;
 
-            public array([NotNone] string type) {
+            public array(CodeContext context, [NotNone] string type) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
+            }
+
+            private array([NotNone] string type) {
                 if (type is null) {
                     throw PythonOps.TypeErrorForBadInstance("expected character, got {0}", type);
                 }
@@ -185,25 +189,22 @@ namespace IronPython.Modules {
                     _complexElementCode = '\0';
                 }
                 _data = CreateData(_typeCode, _complexElementCode);
-                if (_typeCode == 'u') {
-                    PythonOps.Warn(
-                        DefaultContext.Default,
-                        PythonExceptions.DeprecationWarning,
-                        "The 'u' type code is deprecated and will be removed in Python 3.16");
-                }
             }
 
             public void __init__([NotNone] params object[] args) { }
 
-            public array([NotNone] string type, [NotNone] Bytes initializer) : this(type) {
+            public array(CodeContext context, [NotNone] string type, [NotNone] Bytes initializer) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
                 frombytes(initializer);
             }
 
-            public array([NotNone] string type, [NotNone] ByteArray initializer) : this(type) {
+            public array(CodeContext context, [NotNone] string type, [NotNone] ByteArray initializer) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
                 frombytes(initializer);
             }
 
-            public array([NotNone] string type, [NotNone] array initializer) : this(type) {
+            public array(CodeContext context, [NotNone] string type, [NotNone] array initializer) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
                 if (_typeCode is not ('u' or 'w') && initializer._typeCode is 'u' or 'w') {
                     throw PythonOps.TypeError("cannot use a unicode array to initialize an array with typecode '{0}'", _typeCode);
                 }
@@ -211,7 +212,16 @@ namespace IronPython.Modules {
                 ExtendIter(initializer);
             }
 
-            public array([NotNone] string type, object? initializer) : this(type) {
+            public array(CodeContext context, [NotNone] string type, object? initializer) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
+                Initialize(initializer);
+            }
+
+            private array([NotNone] string type, object? initializer) : this(type) {
+                Initialize(initializer);
+            }
+
+            private void Initialize(object? initializer) {
                 if (_typeCode is not ('u' or 'w')) {
                     if (initializer is string || initializer is Extensible<string>)
                         throw PythonOps.TypeError("cannot use a str to initialize an array with typecode '{0}'", _typeCode);
@@ -220,6 +230,15 @@ namespace IronPython.Modules {
                 }
 
                 ExtendIter(initializer);
+            }
+
+            private static void WarnIfDeprecated(CodeContext context, char typeCode) {
+                if (typeCode == 'u') {
+                    PythonOps.Warn(
+                        context,
+                        PythonExceptions.DeprecationWarning,
+                        "The 'u' type code is deprecated and will be removed in Python 3.16");
+                }
             }
 
             private array(char typeCode, ArrayData data, char complexElementCode = '\0') {
