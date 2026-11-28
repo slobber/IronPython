@@ -150,7 +150,7 @@ namespace IronPython.Runtime {
         }
 
         public int Write(IPythonBuffer buffer) {
-            if (AppendMode) {
+            if (AppendMode && _writeStream.CanSeek) {
                 _writeStream.Seek(0, SeekOrigin.End);
             }
             int count;

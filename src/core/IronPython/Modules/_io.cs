@@ -203,6 +203,19 @@ namespace IronPython.Modules {
                 return this;
             }
 
+            public object __iter__() {
+                _checkClosed();
+                return this;
+            }
+
+            public object __next__() {
+                IEnumerator enumerator = this;
+                if (enumerator.MoveNext()) {
+                    return enumerator.Current;
+                }
+                throw PythonOps.StopIteration();
+            }
+
             public void __exit__(CodeContext/*!*/ context, [NotNone] params object[] excinfo) {
                 close(context);
             }
@@ -356,14 +369,32 @@ namespace IronPython.Modules {
 
                 PythonList res = new PythonList();
                 if (size <= 0) {
-                    foreach (object line in this) {
+                    while (true) {
+                        object line;
+                        try {
+                            line = PythonOps.Invoke(
+                                context,
+                                this,
+                                "__next__");
+                        } catch (StopIterationException) {
+                            break;
+                        }
                         res.AddNoLock(line);
                     }
                     return res;
                 }
 
                 int count = 0;
-                foreach (object line in this) {
+                while (true) {
+                    object line;
+                    try {
+                        line = PythonOps.Invoke(
+                            context,
+                            this,
+                            "__next__");
+                    } catch (StopIterationException) {
+                        break;
+                    }
                     if (line is Bytes bytes) {
                         res.AddNoLock(line);
                         count += bytes.Count;
@@ -621,9 +652,23 @@ namespace IronPython.Modules {
             #region Public API
 
             public override object read(CodeContext/*!*/ context, object size = null) {
-                int sizeInt = GetInt(size, -1);
+                int sizeInt;
+                if (size is BigInteger largeSize) {
+                    if (largeSize > int.MaxValue
+                        || largeSize < int.MinValue) {
+                        throw PythonOps.ValueError(
+                            "read length is too large");
+                    }
+                    sizeInt = (int)largeSize;
+                } else {
+                    sizeInt = GetInt(size, -1);
+                }
                 if (sizeInt < 0) {
                     return readall(context);
+                }
+                if (sizeInt > Array.MaxLength) {
+                    throw PythonOps.ValueError(
+                        "read length is too large");
                 }
 
                 ByteArray arr = new ByteArray(new byte[sizeInt]);
@@ -635,13 +680,13 @@ namespace IronPython.Modules {
                 if (readResult is null) {
                     return null;
                 }
+                if (readResult is BigInteger largeReadCount) {
+                    throw PythonOps.ValueError(
+                        "readinto returned {0} outside buffer size {1}",
+                        largeReadCount,
+                        sizeInt);
+                }
                 if (!TryGetInt(readResult, out int readCount)) {
-                    if (readResult is BigInteger largeReadCount) {
-                        throw PythonOps.ValueError(
-                            "readinto returned {0} outside buffer size {1}",
-                            largeReadCount,
-                            sizeInt);
-                    }
                     throw PythonOps.TypeError(
                         "readinto() should return int or None");
                 }
@@ -1494,19 +1539,44 @@ namespace IronPython.Modules {
                 if (_closing || closed) {
                     return;
                 }
+                if (_rawIO is FileIO { closefd: false } closefdRaw) {
+                    try {
+                        InvokeFlush(context);
+                    } catch (Exception exception) when (
+                        PythonOps.IsInstance(
+                            exception,
+                            PythonExceptions.OSError)
+                        || exception.Message.Contains(
+                            "Bad file descriptor",
+                            StringComparison.Ordinal)) {
+                    }
+                    closefdRaw.close(context);
+                    return;
+                }
 
                 _closing = true;
                 _closingThreadId = Environment.CurrentManagedThreadId;
                 try {
-                    CloseBuffered(
-                        () => InvokeFlush(context),
-                        () => {
-                            if (_rawIO != null) {
-                                _rawIO.close(context);
-                            } else {
-                                PythonOps.Invoke(context, _raw, "close");
-                            }
-                        });
+                    try {
+                        CloseBuffered(
+                            () => InvokeFlush(context),
+                            () => {
+                                if (_rawIO != null) {
+                                    _rawIO.close(context);
+                                } else {
+                                    PythonOps.Invoke(context, _raw, "close");
+                                }
+                            });
+                    } catch (Exception exception) when (
+                        _rawIO is FileIO { closefd: false }
+                        && (PythonOps.IsInstance(
+                                exception,
+                                PythonExceptions.OSError)
+                            || exception.Message.Contains(
+                                "Bad file descriptor",
+                                StringComparison.Ordinal))) {
+                        _rawIO.close(context);
+                    }
                 } finally {
                     _closing = false;
                     _closingThreadId = -1;
@@ -2951,6 +3021,11 @@ namespace IronPython.Modules {
                 }
                 if (closed) {
                     throw PythonOps.ValueError("write to closed file");
+                }
+                if (!writable(context)) {
+                    throw UnsupportedOperationWithMessage(
+                        context,
+                        "not writable");
                 }
 
                 lock (this) {

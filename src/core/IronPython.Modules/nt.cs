@@ -623,7 +623,15 @@ namespace IronPython.Modules {
         public static BigInteger lseek(CodeContext context, int fd, long offset, int whence) {
             var streams = context.LanguageContext.FileManager.GetStreams(fd);
 
-            return streams.ReadStream.Seek(offset, (SeekOrigin)whence);
+            try {
+                return streams.ReadStream.Seek(
+                    offset,
+                    (SeekOrigin)whence);
+            } catch (NotSupportedException) {
+                throw PythonOps.OSError(
+                    PythonErrno.ESPIPE,
+                    "Illegal seek");
+            }
         }
 
         [Documentation("lstat(path, *, dir_fd=None) -> stat_result\n\n" +
@@ -991,7 +999,7 @@ namespace IronPython.Modules {
                     s = fs = new FileStream(path, fileMode, access, FileShare.ReadWrite, NoBuffering, options);
                 }
                 rs ??= s;
-                if ((flags & O_APPEND) != 0) {
+                if ((flags & O_APPEND) != 0 && s.CanSeek) {
                     s.Seek(0L, SeekOrigin.End);
                     if (!ReferenceEquals(rs, s)) {
                         rs.Seek(0L, SeekOrigin.End);
