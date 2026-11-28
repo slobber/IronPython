@@ -900,10 +900,13 @@ namespace IronPython.Runtime {
 
             if (((PythonContext)sourceUnit.LanguageContext).IsInitialized) {
                 string source = sourceUnit.GetCode();
-                string warningModule = sourceUnit.Path is { } path
-                    && System.IO.File.Exists(path)
-                        ? null
-                        : sourceUnit.Path ?? "<unknown>";
+                string warningModule = pythonOptions.ModuleName;
+                if (warningModule is null) {
+                    warningModule = sourceUnit.Path is { } path
+                        && System.IO.File.Exists(path)
+                            ? null
+                            : sourceUnit.Path ?? "<unknown>";
+                }
                 IronPython.Modules._ast.WarnSyntaxWarnings(
                     sourceUnit,
                     source,
