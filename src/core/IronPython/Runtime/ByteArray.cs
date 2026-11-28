@@ -143,6 +143,16 @@ namespace IronPython.Runtime {
             get => _bytes;
         }
 
+        public void resize(CodeContext context, int size) {
+            if (size < 0) {
+                throw PythonOps.ValueError("negative size value");
+            }
+            lock (this) {
+                _bytes.CheckBuffer();
+                _bytes.ResizeNoLock(size);
+            }
+        }
+
         #region Public Mutable Sequence API
 
         public void append(int item) {

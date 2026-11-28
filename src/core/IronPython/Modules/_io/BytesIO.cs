@@ -156,7 +156,7 @@ namespace IronPython.Modules {
             [Documentation("readinto(array_or_bytearray) -> int.  Read up to len(b) bytes into b.\n\n"
                 + "Returns number of bytes read (0 for EOF)."
                 )]
-            public BigInteger readinto([NotNone] IBufferProtocol buffer) {
+            private BigInteger ReadIntoBuffer([NotNone] IBufferProtocol buffer) {
                 using var pythonBuffer = buffer.GetBufferNoThrow(BufferFlags.Writable)
                     ?? throw PythonOps.TypeError("readinto() argument must be read-write bytes-like object, not {0}", PythonOps.GetPythonTypeName(buffer));
 
@@ -173,7 +173,7 @@ namespace IronPython.Modules {
 
             public override BigInteger readinto(CodeContext/*!*/ context, object buf) {
                 var bufferProtocol = Converter.Convert<IBufferProtocol>(buf);
-                return readinto(bufferProtocol);
+                return ReadIntoBuffer(bufferProtocol);
             }
 
             [Documentation("readline([size]) -> next line from the file, as bytes.\n\n"

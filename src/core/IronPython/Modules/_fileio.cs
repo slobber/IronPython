@@ -527,7 +527,7 @@ namespace IronPython.Modules {
 
 
             [Documentation("readinto() -> Same as RawIOBase.readinto().")]
-            public BigInteger readinto([NotNone] IBufferProtocol buffer) {
+            private BigInteger ReadIntoBuffer([NotNone] IBufferProtocol buffer) {
                 EnsureReadable();
 
                 using var pythonBuffer = buffer.GetBufferNoThrow(BufferFlags.Writable)
@@ -541,7 +541,7 @@ namespace IronPython.Modules {
 
             public override BigInteger readinto(CodeContext/*!*/ context, [NotNone] object buf) {
                 var bufferProtocol = Converter.Convert<IBufferProtocol>(buf);
-                return readinto(bufferProtocol);
+                return ReadIntoBuffer(bufferProtocol);
             }
 
 

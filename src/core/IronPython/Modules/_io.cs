@@ -18,6 +18,7 @@ using System.Text;
 
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
+using Microsoft.Scripting;
 
 using IronPython.Runtime;
 using IronPython.Runtime.Binding;
@@ -71,6 +72,41 @@ namespace IronPython.Modules {
             return PythonOps.TypeError(
                 "cannot pickle '{0}' object",
                 PythonOps.GetPythonTypeName(value));
+        }
+
+        public static object _reconstruct_buffered(
+            CodeContext context,
+            string moduleName,
+            string typeName,
+            object state) {
+            object module = Importer.ImportModule(
+                context,
+                new PythonDictionary(),
+                moduleName,
+                false,
+                0);
+            if (!PythonOps.TryGetBoundAttr(
+                context,
+                module,
+                typeName,
+                out object typeObject)) {
+                foreach (object candidate in context.LanguageContext.SystemStateModules.Values) {
+                    if (candidate is PythonModule
+                        && PythonOps.TryGetBoundAttr(
+                            context,
+                            candidate,
+                            typeName,
+                            out typeObject)) {
+                        break;
+                    }
+                }
+            }
+            var type = (PythonType)typeObject;
+            object value = type.CreateInstance(context);
+            if (state is not null) {
+                PythonOps.Invoke(context, value, "__setstate__", state);
+            }
+            return value;
         }
 
 
@@ -542,6 +578,39 @@ namespace IronPython.Modules {
                 }
             }
 
+            protected object ReduceForPickling(
+                CodeContext context,
+                int protocol) {
+                if (!DynamicHelpers.GetPythonType(this).IsSystemType) {
+                    PythonType type = DynamicHelpers.GetPythonType(this);
+                    object state = null;
+                    if (PythonTypeOps.TryInvokeUnaryOperator(
+                        context,
+                        this,
+                        "__getstate__",
+                        out object value)) {
+                        state = value;
+                    }
+
+                    object ioModule = context.LanguageContext.GetModuleByName("_io");
+                    object newObject = PythonOps.GetBoundAttr(
+                        context,
+                        ioModule,
+                        "_reconstruct_buffered");
+                    object moduleName = PythonOps.GetBoundAttr(
+                        context,
+                        type,
+                        "__module__");
+                    return PythonTuple.MakeTuple(
+                        newObject,
+                        PythonTuple.MakeTuple(moduleName, type.Name, state),
+                        null,
+                        null,
+                        null);
+                }
+                throw CannotPickle(this);
+            }
+
             #endregion
         }
 
@@ -594,12 +663,15 @@ namespace IronPython.Modules {
                 return Bytes.Make(buf.AsReadOnlySpan().Slice(0, sizeInt).ToArray());
             }
 
-            public Bytes readall(CodeContext/*!*/ context) {
+            public object readall(CodeContext/*!*/ context) {
                 List<Bytes> res = new List<Bytes>();
                 int count = 0;
                 for (; ; ) {
                     object cur = read(context, DEFAULT_BUFFER_SIZE);
                     if (cur == null) {
+                        if (count == 0) {
+                            return null;
+                        }
                         break;
                     }
 
@@ -752,6 +824,14 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class BufferedReader : _BufferedIOBase, IDynamicMetaObjectProvider {
+            [StaticExtensionMethod]
+            public static object __new__(
+                CodeContext context,
+                PythonType cls,
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                [NotNone] params object[] args)
+                => cls.CreateInstance(context);
+
             private _IOBase _rawIO;
             private object _raw;
 
@@ -846,10 +926,12 @@ namespace IronPython.Modules {
             }
 
             public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
-                => throw CannotPickle(this);
+                => ReduceForPickling(context, protocol);
 
             public object __reduce__(CodeContext/*!*/ context)
-                => throw CannotPickle(this);
+                => DynamicHelpers.GetPythonType(this).IsSystemType
+                    ? throw CannotPickle(this)
+                    : ObjectOps.__reduce__(context, this);
 
             public override bool seekable(CodeContext/*!*/ context) {
                 if (_rawIO != null) {
@@ -925,16 +1007,41 @@ namespace IronPython.Modules {
 
 #nullable enable
 
-            private Bytes? CallRawRead(CodeContext/*!*/ context, object length) {
-                object? obj = _rawIO != null ? _rawIO.read(context, length) : PythonOps.Invoke(context, _raw, "read", length);
-                if (obj is null) return null;
-                if (obj is Bytes bytes) {
-                    if (_absPos != -1) {
-                        _absPos += bytes.Count;
-                    }
-                    return bytes;
+            private Bytes? CallRawRead(CodeContext/*!*/ context, int length) {
+                byte[] destination = new byte[length];
+                object? result = _rawIO is _RawIOBase rawIO
+                    && DynamicHelpers.GetPythonType(_rawIO).IsSystemType
+                        ? rawIO.readinto(context, destination)
+                        : PythonOps.Invoke(context, _raw, "readinto", destination);
+                if (result is null) {
+                    return null;
                 }
-                throw PythonOps.TypeError("'read()' should have returned bytes");
+
+                int count;
+                try {
+                    count = GetInt(result);
+                } catch (TypeErrorException e) {
+                    var osError = new OSException(
+                        "raw readinto() returned an invalid type",
+                        e);
+                    PythonOps.SetAttr(
+                        context,
+                        PythonExceptions.ToPython(osError),
+                        "__cause__",
+                        PythonExceptions.ToPython(e));
+                    throw osError;
+                }
+                if (count < 0 || count > length) {
+                    throw new OSException("raw readinto() returned an invalid length");
+                }
+
+                Bytes bytes = count == length
+                    ? Bytes.Make(destination)
+                    : Bytes.Make(destination.AsSpan(0, count).ToArray());
+                if (_absPos != -1) {
+                    _absPos += bytes.Count;
+                }
+                return bytes;
             }
 
             private Bytes? CallRawReadAll(CodeContext/*!*/ context) {
@@ -1066,7 +1173,11 @@ namespace IronPython.Modules {
                 return _readBuf;
             }
 
-            public override Bytes read1(CodeContext/*!*/ context, int length = 0) {
+            public override Bytes read1(CodeContext/*!*/ context, int length = -1) {
+                return Read1(context, length);
+            }
+
+            private Bytes Read1(CodeContext/*!*/ context, int length) {
                 _checkClosed();
                 if (length == 0) {
                     return Bytes.Empty;
@@ -1078,6 +1189,13 @@ namespace IronPython.Modules {
                     int bufLen = _readBuf.Count - _readBufPos;
                     return ReadNoLock(context, bufLen > 0 ? Math.Min(length, bufLen) : length, read1: true);
                 }
+            }
+
+            public Bytes read1(CodeContext/*!*/ context, BigInteger length) {
+                if (!length.AsInt32(out int size)) {
+                    throw PythonOps.MemoryError();
+                }
+                return Read1(context, size);
             }
 
             public override BigInteger readinto1(CodeContext/*!*/ context, object buf) {
@@ -1164,18 +1282,17 @@ namespace IronPython.Modules {
             }
 
             public override BigInteger tell(CodeContext/*!*/ context) {
-                var res = _rawIO != null ?
-                    _rawIO.tell(context) :
-                    GetBigInt(
-                        PythonOps.Invoke(context, _raw, "tell"),
-                        "tell() should return integer"
-                    );
+                var res = GetBigInt(
+                    PythonOps.Invoke(context, _raw, "tell"),
+                    "tell() should return integer");
                 if (res < 0) {
                     throw InvalidPosition(res);
                 }
 
                 _absPos = checked((long)res);
-                return res - _readBuf.Count + _readBufPos;
+                return BigInteger.Max(
+                    BigInteger.Zero,
+                    res - _readBuf.Count + _readBufPos);
             }
 
             public BigInteger seek(double offset, [Optional] object whence) {
@@ -1199,13 +1316,17 @@ namespace IronPython.Modules {
                             var readBufPos = pos - _absPos + _readBuf.Count;
                             if (0 <= readBufPos && readBufPos < _readBuf.Count) {
                                 _readBufPos = unchecked((int)readBufPos);
-                                return _absPos - _readBuf.Count + _readBufPos;
+                                return BigInteger.Max(
+                                    BigInteger.Zero,
+                                    _absPos - _readBuf.Count + _readBufPos);
                             }
                         } else if (whenceInt == 1) {
                             var readBufPos = _readBufPos + pos;
                             if (0 <= readBufPos && readBufPos < _readBuf.Count) {
                                 _readBufPos = unchecked((int)readBufPos);
-                                return _absPos - _readBuf.Count + _readBufPos;
+                                return BigInteger.Max(
+                                    BigInteger.Zero,
+                                    _absPos - _readBuf.Count + _readBufPos);
                             }
                         }
                     }
@@ -1214,12 +1335,7 @@ namespace IronPython.Modules {
                         pos -= _readBuf.Count - _readBufPos;
                     }
 
-                    object posObj;
-                    if (_rawIO != null) {
-                        posObj = _rawIO.seek(context, pos, whenceInt);
-                    } else {
-                        posObj = PythonOps.Invoke(context, _raw, "seek", whenceInt);
-                    }
+                    object posObj = PythonOps.Invoke(context, _raw, "seek", pos, whenceInt);
 
                     pos = GetBigInt(posObj, "seek() should return integer");
                     _absPos = checked((long)pos);
@@ -1273,12 +1389,21 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class BufferedWriter : _BufferedIOBase, IDynamicMetaObjectProvider {
+            [StaticExtensionMethod]
+            public static object __new__(
+                CodeContext context,
+                PythonType cls,
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                [NotNone] params object[] args)
+                => cls.CreateInstance(context);
+
             private _IOBase _rawIO;
             private object _raw;
 
             private int _bufSize;
             private List<byte> _writeBuf;
             private bool _initialized;
+            private bool _closing;
 
             internal static BufferedWriter Create(CodeContext/*!*/ context,
                 object raw,
@@ -1343,16 +1468,23 @@ namespace IronPython.Modules {
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (!closed) {
+                if (_closing || closed) {
+                    return;
+                }
+
+                _closing = true;
+                try {
                     CloseBuffered(
                         () => InvokeFlush(context),
                         () => {
-                        if (_rawIO != null) {
-                            _rawIO.close(context);
-                        } else {
-                            PythonOps.Invoke(context, _raw, "close");
-                        }
+                            if (_rawIO != null) {
+                                _rawIO.close(context);
+                            } else {
+                                PythonOps.Invoke(context, _raw, "close");
+                            }
                         });
+                } finally {
+                    _closing = false;
                 }
             }
 
@@ -1368,10 +1500,12 @@ namespace IronPython.Modules {
             }
 
             public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
-                => throw CannotPickle(this);
+                => ReduceForPickling(context, protocol);
 
             public object __reduce__(CodeContext/*!*/ context)
-                => throw CannotPickle(this);
+                => DynamicHelpers.GetPythonType(this).IsSystemType
+                    ? throw CannotPickle(this)
+                    : ObjectOps.__reduce__(context, this);
 
             public override Bytes read1(CodeContext/*!*/ context, int length = 0) {
                 _checkClosed();
@@ -1395,6 +1529,9 @@ namespace IronPython.Modules {
                 get {
                     if (!_initialized) {
                         throw PythonOps.ValueError("I/O operation on uninitialized object");
+                    }
+                    if (_closing) {
+                        return true;
                     }
                     if (_rawIO != null) {
                         return _rawIO.closed;
@@ -1440,6 +1577,9 @@ namespace IronPython.Modules {
 
             public override BigInteger write(CodeContext/*!*/ context, object buf) {
                 _checkClosed("write to closed file");
+                if (_closing) {
+                    throw PythonOps.ValueError("write to closed file");
+                }
 
                 using var buffer = Converter.Convert<IBufferProtocol>(buf).GetBuffer();
                 var bytes = buffer.AsReadOnlySpan();
@@ -1462,7 +1602,11 @@ namespace IronPython.Modules {
                                 count -= extra;
                                 _writeBuf.RemoveRange(_bufSize, extra);
                             }
-                            throw;
+                            throw PythonExceptions.CreateThrowable(
+                                PythonExceptions.BlockingIOError,
+                                PythonExceptions._OSError.Errno.EAGAIN,
+                                "write could not complete",
+                                count);
                         }
                     }
 
@@ -1503,7 +1647,9 @@ namespace IronPython.Modules {
             }
 
             private void FlushNoLock(CodeContext/*!*/ context) {
-                _checkClosed("flush of closed file");
+                if (!_closing) {
+                    _checkClosed("flush of closed file");
+                }
 
                 if (_writeBuf == null) return; // finalizer can call flush without this being initialized
 
@@ -1512,10 +1658,13 @@ namespace IronPython.Modules {
                     while (_writeBuf.Count > 0) {
                         object writtenObj;
                         var bytes = Bytes.Make(_writeBuf.ToArray());
-                        if (_rawIO != null) {
-                            writtenObj = _rawIO.write(context, bytes);
-                        } else {
-                            writtenObj = PythonOps.Invoke(context, _raw, "write", bytes);
+                        writtenObj = PythonOps.Invoke(context, _raw, "write", bytes);
+                        if (writtenObj is null) {
+                            throw PythonExceptions.CreateThrowable(
+                                PythonExceptions.BlockingIOError,
+                                PythonExceptions._OSError.Errno.EAGAIN,
+                                "write could not complete",
+                                count);
                         }
 
                         int written = GetInt(writtenObj, "write() should return integer");
@@ -1539,12 +1688,9 @@ namespace IronPython.Modules {
             }
 
             public override BigInteger tell(CodeContext/*!*/ context) {
-                BigInteger res = _rawIO != null ?
-                    _rawIO.tell(context) :
-                    GetBigInt(
-                        PythonOps.Invoke(context, _raw, "tell"),
-                        "tell() should return integer"
-                    );
+                BigInteger res = GetBigInt(
+                    PythonOps.Invoke(context, _raw, "tell"),
+                    "tell() should return integer");
                 if (res < 0) {
                     throw InvalidPosition(res);
                 }
@@ -1566,12 +1712,9 @@ namespace IronPython.Modules {
                 lock (this) {
                     FlushNoLock(context);
 
-                    BigInteger res = _rawIO != null ?
-                        _rawIO.seek(context, pos, whenceInt) :
-                        res = GetBigInt(
-                            PythonOps.Invoke(context, _raw, "seek", pos, whenceInt),
-                            "seek() should return integer"
-                        );
+                    BigInteger res = GetBigInt(
+                        PythonOps.Invoke(context, _raw, "seek", pos, whenceInt),
+                        "seek() should return integer");
                     if (res < 0) {
                         throw InvalidPosition(pos);
                     }
@@ -1597,6 +1740,14 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class BufferedRandom : _BufferedIOBase, IDynamicMetaObjectProvider {
+            [StaticExtensionMethod]
+            public static object __new__(
+                CodeContext context,
+                PythonType cls,
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                [NotNone] params object[] args)
+                => cls.CreateInstance(context);
+
             private _IOBase _inner;
 
             private int _bufSize;
@@ -1660,7 +1811,8 @@ namespace IronPython.Modules {
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (_closed || _closing) {
+                if (_closed || _closing || _inner.closed) {
+                    _closed = true;
                     return;
                 }
 
@@ -1691,10 +1843,12 @@ namespace IronPython.Modules {
             }
 
             public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
-                => throw CannotPickle(this);
+                => ReduceForPickling(context, protocol);
 
             public object __reduce__(CodeContext/*!*/ context)
-                => throw CannotPickle(this);
+                => DynamicHelpers.GetPythonType(this).IsSystemType
+                    ? throw CannotPickle(this)
+                    : ObjectOps.__reduce__(context, this);
 
             public override bool seekable(CodeContext/*!*/ context) {
                 var res = _inner.seekable(context);
@@ -1719,7 +1873,7 @@ namespace IronPython.Modules {
                     if (!_initialized) {
                         throw PythonOps.ValueError("I/O operation on uninitialized object");
                     }
-                    return _closed || _inner.closed;
+                    return _closing || _closed || _inner.closed;
                 }
             }
 
@@ -1862,7 +2016,7 @@ namespace IronPython.Modules {
                 return _readBuf;
             }
 
-            public override Bytes read1(CodeContext/*!*/ context, int length = 0) {
+            public override Bytes read1(CodeContext/*!*/ context, int length = -1) {
                 _checkClosed();
                 flush(context);
                 if (length == 0) {
@@ -1872,7 +2026,9 @@ namespace IronPython.Modules {
                 }
 
                 lock (this) {
-                    PeekNoLock(context, 1);
+                    if (_readBuf.Count == _readBufPos) {
+                        PeekNoLock(context, length);
+                    }
                     return ReadNoLock(context, Math.Min(length, _readBuf.Count - _readBufPos));
                 }
             }
@@ -1918,6 +2074,9 @@ namespace IronPython.Modules {
 
             public override BigInteger write(CodeContext/*!*/ context, object buf) {
                 _checkClosed("write to closed file");
+                if (_closing) {
+                    throw PythonOps.ValueError("write to closed file");
+                }
 
                 // undo any read-ahead
                 if (_readBuf.Count > 0) {
@@ -1948,7 +2107,11 @@ namespace IronPython.Modules {
                                 count -= extra;
                                 _writeBuf.RemoveRange(_bufSize, extra);
                             }
-                            throw;
+                            throw PythonExceptions.CreateThrowable(
+                                PythonExceptions.BlockingIOError,
+                                PythonExceptions._OSError.Errno.EAGAIN,
+                                "write could not complete",
+                                count);
                         }
                     }
 
@@ -1963,13 +2126,23 @@ namespace IronPython.Modules {
             }
 
             private void FlushNoLock(CodeContext/*!*/ context) {
-                _checkClosed("flush of closed file");
+                if (!_closing) {
+                    _checkClosed("flush of closed file");
+                }
 
                 int count = 0;
                 try {
                     while (_writeBuf.Count > 0) {
                         var bytes = Bytes.Make(_writeBuf.ToArray());
-                        int written = (int)_inner.write(context, bytes);
+                        object writtenObj = PythonOps.Invoke(context, _inner, "write", bytes);
+                        if (writtenObj is null) {
+                            throw PythonExceptions.CreateThrowable(
+                                PythonExceptions.BlockingIOError,
+                                PythonExceptions._OSError.Errno.EAGAIN,
+                                "write could not complete",
+                                count);
+                        }
+                        int written = GetInt(writtenObj, "write() should return integer");
                         if (written > _writeBuf.Count || written < 0) {
                             throw PythonOps.OSError("write() returned incorrect number of bytes");
                         }
@@ -2064,6 +2237,14 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class BufferedRWPair : _BufferedIOBase, IDynamicMetaObjectProvider {
+            [StaticExtensionMethod]
+            public static object __new__(
+                CodeContext context,
+                PythonType cls,
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                [NotNone] params object[] args)
+                => cls.CreateInstance(context);
+
             private BufferedReader _reader;
             private BufferedWriter _writer;
             private bool _initialized;
@@ -2098,10 +2279,12 @@ namespace IronPython.Modules {
             #region Public API
 
             public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
-                => throw CannotPickle(this);
+                => ReduceForPickling(context, protocol);
 
             public object __reduce__(CodeContext/*!*/ context)
-                => throw CannotPickle(this);
+                => DynamicHelpers.GetPythonType(this).IsSystemType
+                    ? throw CannotPickle(this)
+                    : ObjectOps.__reduce__(context, this);
 
             public object reader {
                 get { return _reader; }
@@ -2167,7 +2350,7 @@ namespace IronPython.Modules {
                 return res;
             }
 
-            public override Bytes read1(CodeContext/*!*/ context, int length = 0) {
+            public override Bytes read1(CodeContext/*!*/ context, int length = -1) {
                 var res = _reader.read1(context, length);
                 GC.KeepAlive(this);
                 return res;
@@ -2231,6 +2414,14 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class TextIOWrapper : _TextIOBase, IEnumerator<object>, IEnumerable<object>, ICodeFormattable, IDynamicMetaObjectProvider {
+            [StaticExtensionMethod]
+            public static object __new__(
+                CodeContext context,
+                PythonType cls,
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                [NotNone] params object[] args)
+                => cls.CreateInstance(context);
+
             public int _CHUNK_SIZE = 128;
 
             internal _BufferedIOBase _bufferTyped;
@@ -2359,10 +2550,12 @@ namespace IronPython.Modules {
             public object buffer => _buffer;
 
             public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
-                => throw CannotPickle(this);
+                => ReduceForPickling(context, protocol);
 
             public object __reduce__(CodeContext/*!*/ context)
-                => throw CannotPickle(this);
+                => DynamicHelpers.GetPythonType(this).IsSystemType
+                    ? throw CannotPickle(this)
+                    : ObjectOps.__reduce__(context, this);
 
             public override string encoding => _encoding;
 
