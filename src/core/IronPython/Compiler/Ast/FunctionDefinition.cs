@@ -142,6 +142,8 @@ namespace IronPython.Compiler.Ast {
 
         public override string Name => _name;
 
+        public string QualName { get; set; } = string.Empty;
+
         public IList<Expression> Decorators { get; internal set; }
 
         public Expression ReturnAnnotation { get; internal set; }
@@ -452,6 +454,22 @@ namespace IronPython.Compiler.Ast {
                 );
             }
 
+            string functionQualName = string.IsNullOrEmpty(QualName)
+                ? _name
+                : QualName;
+            ret = Ast.Call(
+                typeof(PythonOps).GetMethod(
+                    nameof(PythonOps.SetFunctionQualName))!,
+                AstUtils.Convert(ret, typeof(PythonFunction)),
+                Ast.Constant(functionQualName, typeof(string)));
+            ret = Ast.Call(
+                typeof(PythonOps).GetMethod(
+                    nameof(PythonOps.SetFunctionAnnotationQualName))!,
+                AstUtils.Convert(ret, typeof(PythonFunction)),
+                Ast.Constant(
+                    functionQualName + ".__annotate__",
+                    typeof(string)));
+
             if (_typeParameters.Length == 0) {
                 return AddDecorators(ret, Decorators);
             }
@@ -709,7 +727,21 @@ namespace IronPython.Compiler.Ast {
 
                 CodeContext context = (CodeContext)frame.Pop();
 
-                frame.Push(PythonOps.MakeFunction(context, _def.FunctionCode, modName, defaults, kwdefaults, annotations));
+                var function = (PythonFunction)PythonOps.MakeFunction(
+                    context,
+                    _def.FunctionCode,
+                    modName,
+                    defaults,
+                    kwdefaults,
+                    annotations);
+                string qualName = string.IsNullOrEmpty(_def.QualName)
+                    ? _def.Name
+                    : _def.QualName;
+                PythonOps.SetFunctionQualName(function, qualName);
+                PythonOps.SetFunctionAnnotationQualName(
+                    function,
+                    qualName + ".__annotate__");
+                frame.Push(function);
 
                 return +1;
             }

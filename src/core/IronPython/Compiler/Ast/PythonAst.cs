@@ -469,7 +469,11 @@ namespace IronPython.Compiler.Ast {
                 block.Add(AssignValue(GetVariableExpression(FileVariable), Ast.Constant(ModuleFileName)));
                 block.Add(AssignValue(GetVariableExpression(NameVariable), Ast.Constant(ModuleName)));
                 block.Add(AssignValue(GetVariableExpression(PackageVariable), Ast.Constant(null)));
-                block.Add(AssignValue(GetVariableExpression(SpecVariable), Ast.Constant(null)));
+                block.Add(AssignValue(
+                    GetVariableExpression(SpecVariable),
+                    Ast.Call(
+                        typeof(PythonOps).GetMethod(nameof(PythonOps.GetModuleSpec))!,
+                        LocalContext)));
             }
 
             if (_languageFeatures != ModuleOptions.None || IsModule) {

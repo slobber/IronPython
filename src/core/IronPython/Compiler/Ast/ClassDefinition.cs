@@ -57,6 +57,8 @@ namespace IronPython.Compiler.Ast {
 
         public override string Name => _name;
 
+        public string QualName { get; set; } = string.Empty;
+
         public IReadOnlyList<Expression> Bases => _bases;
 
         public IReadOnlyList<Keyword> Keywords => _keywords;
@@ -326,7 +328,11 @@ namespace IronPython.Compiler.Ast {
             // __module__ = __name__
             MSAst.Expression modStmt = SetLocalName("__module__", AstUtils.Convert(GetVariableExpression(ModuleNameVariable!), typeof(object)));
 
-            // TODO: set __qualname__
+            MSAst.Expression qualNameStmt = SetLocalName(
+                "__qualname__",
+                Ast.Constant(
+                    string.IsNullOrEmpty(QualName) ? _name : QualName,
+                    typeof(string)));
 
             // __doc__ = """..."""
             MSAst.Expression? docStmt = null;
@@ -367,7 +373,7 @@ namespace IronPython.Compiler.Ast {
                 Ast.Block(
                     Ast.Block(init),
                     modStmt,
-                    // __qualname__
+                    qualNameStmt,
                     docStmt is not null ? docStmt : AstUtils.Empty(),
                     bodyStmt,
                     assignClassCellStmt is not null ? assignClassCellStmt : AstUtils.Empty(),
