@@ -4988,7 +4988,7 @@ namespace IronPython.Runtime.Operations {
             if (warn == null) {
                 PythonOps.PrintWithDest(context, pc.SystemStandardError, $"warning: {category.Name}: {message}");
             } else {
-                PythonCalls.Call(context, warn, message, category);
+                PythonCalls.Call(context, warn, message, category, 2);
             }
         }
 

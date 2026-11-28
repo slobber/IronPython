@@ -59,10 +59,11 @@ namespace IronPython.Runtime {
                 case 'B': // unsigned byte
                     return 1;
                 case 'u': // unicode char
-                case 'w': // wide unicode char
                 case 'h': // signed short
                 case 'H': // unsigned short
                     return 2;
+                case 'w': // wide unicode char
+                    return 4;
                 case 'i': // signed int
                 case 'I': // unsigned int
                 case 'f': // float
