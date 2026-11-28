@@ -4329,6 +4329,9 @@ namespace IronPython.Runtime.Operations {
             // The native Task/coroutine/ValueTask fast paths above mean a plain `await Task` never reaches here.
             if (TryGetBoundAttr(value, "__await__", out object? awaitMethod)) {
                 object? iterator = PythonCalls.Call(DefaultContext.Default, awaitMethod);
+                if (!TryGetBoundAttr(DefaultContext.Default, iterator, "__next__", out _)) {
+                    throw TypeError("__await__() returned non-iterator");
+                }
                 task = DriveAwaitIterator(
                     iterator,
                     coordinator: Microsoft.Scripting.Runtime.AsyncHelpers.CurrentCoordinator);

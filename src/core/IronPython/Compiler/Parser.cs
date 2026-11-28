@@ -59,12 +59,15 @@ namespace IronPython.Compiler {
         private readonly Queue<TokenWithSpan> _bufferedLookahead = new();
         private Stack<FunctionDefinition> _functions;
         private Stack<ClassDefinition> _classes;
+        private Stack<QualifiedScope> _qualifiedScopes;
         private bool _fromFutureAllowed;
         private string _privatePrefix;
         private bool _parsingStarted, _allowIncomplete;
         internal bool AllowTopLevelAwait { get; set; }
         private bool _inLoop, _inFinally, _inFinallyLoop;
         private bool _hasNamedExpressions, _hasStarExpressions;
+        private int _generatorExpressionDepth;
+        private bool _generatorExpressionIsAsync;
         private SourceCodeReader _sourceReader;
         private int _errorCode;
         private readonly CompilerContext _context;
@@ -339,6 +342,8 @@ namespace IronPython.Compiler {
             _bufferedLookahead.Clear();
             _fromFutureAllowed = true;
             _functions = null;
+            _classes = null;
+            _qualifiedScopes = null;
             _privatePrefix = null;
 
             _parsingStarted = false;
@@ -1136,6 +1141,8 @@ namespace IronPython.Compiler {
                 bases,
                 keywords,
                 typeParameters: typeParameters);
+            ret.QualName = GetQualifiedName(name);
+            PushQualifiedScope(ret.QualName, isFunction: false);
             PushClass(ret);
 
             // Parse the class body
@@ -1143,6 +1150,7 @@ namespace IronPython.Compiler {
 
             ClassDefinition ret2 = PopClass();
             Debug.Assert(ret == ret2);
+            PopQualifiedScope();
 
             // Restore the private prefix
             _privatePrefix = savedPrefix;
@@ -1250,11 +1258,14 @@ namespace IronPython.Compiler {
                 parameters,
                 isAsync,
                 typeParameters);
+            ret.QualName = GetQualifiedName(name);
+            PushQualifiedScope(ret.QualName, isFunction: true);
             PushFunction(ret);
 
             Statement body = ParseClassOrFuncBody();
             FunctionDefinition ret2 = PopFunction();
             Debug.Assert(ret == ret2);
+            PopQualifiedScope();
 
             ret.Body = body;
             ret.HeaderIndex = rEnd;
@@ -1457,10 +1468,12 @@ namespace IronPython.Compiler {
             var mid = GetEnd();
 
             FunctionDefinition func = new FunctionDefinition(name, parameters ?? Array.Empty<Parameter>()); // new Parameter[0] for error handling of incomplete lambda
+            func.QualName = GetQualifiedName(func.Name);
             func.HeaderIndex = mid;
             func.StartIndex = start;
 
             // Push the lambda function on the stack so that it's available for any yield expressions to mark it as a generator.
+            PushQualifiedScope(func.QualName, isFunction: true);
             PushFunction(func);
 
             return func;
@@ -1481,6 +1494,7 @@ namespace IronPython.Compiler {
 
             FunctionDefinition func2 = PopFunction();
             System.Diagnostics.Debug.Assert(func == func2);
+            PopQualifiedScope();
 
             func.Body = body;
             func.EndIndex = GetEnd();
@@ -2187,8 +2201,12 @@ namespace IronPython.Compiler {
             if (isAsync) {
                 FunctionDefinition current = CurrentFunction;
                 if (!AllowTopLevelAwait
+                    && _generatorExpressionDepth == 0
                     && (current is null || !current.IsAsync)) {
                     ReportSyntaxError("'await' outside async function");
+                }
+                if (_generatorExpressionDepth > 0) {
+                    _generatorExpressionIsAsync = true;
                 }
 #if !FEATURE_NET_ASYNC
                 // Under the generator-based async path, `await` desugars to `yield from`,
@@ -2931,6 +2949,9 @@ namespace IronPython.Compiler {
         //
         //  "for" has NOT been eaten before entering this method
         private Expression ParseGeneratorExpression(Expression expr) {
+            int previousDepth = _generatorExpressionDepth++;
+            bool previousAsync = _generatorExpressionIsAsync;
+            _generatorExpressionIsAsync = false;
             Statement root = ParseGenExprFor();
             Statement current = root;
 
@@ -2957,7 +2978,12 @@ namespace IronPython.Compiler {
             // say that this one piece is computed at definition time rather than iteration time
             const string fname = "<genexpr>";
             Parameter parameter = new Parameter("__gen_$_parm__", 0);
-            FunctionDefinition func = new FunctionDefinition(fname, new Parameter[] { parameter }, root);
+            FunctionDefinition func = new FunctionDefinition(
+                fname,
+                new Parameter[] { parameter },
+                root,
+                isAsync: _generatorExpressionIsAsync);
+            func.QualName = GetQualifiedName(fname);
             func.IsGenerator = true;
             func.IsGeneratorExpression = true;
             func.GeneratorStop = GeneratorStop;
@@ -2984,6 +3010,8 @@ namespace IronPython.Compiler {
 
             GeneratorExpression ret = new GeneratorExpression(func, outermost);
             ret.SetLoc(_globalParent, expr.StartIndex, GetEnd());
+            _generatorExpressionDepth = previousDepth;
+            _generatorExpressionIsAsync = previousAsync;
             return ret;
         }
 
@@ -3004,11 +3032,7 @@ namespace IronPython.Compiler {
             bool isAsync = PeekToken(TokenKind.KeywordAsync);
             int asyncStart = start;
             if (isAsync) {
-                FunctionDefinition current = CurrentFunction;
-                if (current == null || !current.IsAsync) {
-                    ReportSyntaxError(
-                        "'async for' outside async function");
-                }
+                _generatorExpressionIsAsync = true;
                 Eat(TokenKind.KeywordAsync);
             }
             Eat(TokenKind.KeywordFor);
@@ -3450,6 +3474,37 @@ namespace IronPython.Compiler {
                 _functions = new Stack<FunctionDefinition>();
             }
             _functions.Push(function);
+        }
+
+        private string GetQualifiedName(string name) {
+            if (_qualifiedScopes is null || _qualifiedScopes.Count == 0) {
+                return name;
+            }
+
+            QualifiedScope parent = _qualifiedScopes.Peek();
+            return parent.IsFunction
+                ? parent.QualName + ".<locals>." + name
+                : parent.QualName + "." + name;
+        }
+
+        private void PushQualifiedScope(string qualName, bool isFunction) {
+            _qualifiedScopes ??= new Stack<QualifiedScope>();
+            _qualifiedScopes.Push(new QualifiedScope(qualName, isFunction));
+        }
+
+        private void PopQualifiedScope() {
+            Debug.Assert(_qualifiedScopes is { Count: > 0 });
+            _qualifiedScopes?.Pop();
+        }
+
+        private readonly struct QualifiedScope {
+            public QualifiedScope(string qualName, bool isFunction) {
+                QualName = qualName;
+                IsFunction = isFunction;
+            }
+
+            public string QualName { get; }
+            public bool IsFunction { get; }
         }
 
         private CallExpression FinishCallExpr(Expression target, IEnumerable<Node> args) {

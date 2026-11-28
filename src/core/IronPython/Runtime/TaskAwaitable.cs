@@ -29,6 +29,11 @@ namespace IronPython.Runtime {
 
         public TaskAwaitable __iter__() => this;
 
+        public void close() { }
+
+        [LightThrowing]
+        public object send(object? value) => __next__();
+
         [LightThrowing]
         public object __next__() {
             var task = _task;
@@ -54,6 +59,11 @@ namespace IronPython.Runtime {
         public TaskAwaitable<T> __await__() => this;
 
         public TaskAwaitable<T> __iter__() => this;
+
+        public void close() { }
+
+        [LightThrowing]
+        public object send(object? value) => __next__();
 
         [LightThrowing]
         public object __next__() {
@@ -83,6 +93,11 @@ namespace IronPython.Runtime {
 
         public ValueTaskAwaitable __iter__() => this;
 
+        public void close() { }
+
+        [LightThrowing]
+        public object send(object? value) => __next__();
+
         [LightThrowing]
         public object __next__() {
             var task = _asTask ??= _task.AsTask();
@@ -109,6 +124,11 @@ namespace IronPython.Runtime {
         public ValueTaskAwaitable<T> __await__() => this;
 
         public ValueTaskAwaitable<T> __iter__() => this;
+
+        public void close() { }
+
+        [LightThrowing]
+        public object send(object? value) => __next__();
 
         [LightThrowing]
         public object __next__() {

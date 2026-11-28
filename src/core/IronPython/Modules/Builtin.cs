@@ -12,6 +12,7 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.Tasks;
 
 using IronPython.Compiler;
 using IronPython.Compiler.Ast;
@@ -1129,6 +1130,52 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             } catch (StopIterationException) {
                 return defaultVal;
             }
+        }
+
+        public static object aiter(CodeContext/*!*/ context, object? asyncIterable) {
+            if (!PythonTypeOps.TryInvokeUnaryOperator(
+                    context,
+                    asyncIterable,
+                    "__aiter__",
+                    out object? iterator)
+                || !PythonOps.TryGetBoundAttr(context, iterator, "__anext__", out _)) {
+                throw PythonOps.TypeError(
+                    "'{0}' object is not an async iterable",
+                    PythonOps.GetPythonTypeName(asyncIterable));
+            }
+
+            return iterator;
+        }
+
+        public static object anext(CodeContext/*!*/ context, object? asyncIterator) {
+            if (!PythonTypeOps.TryInvokeUnaryOperator(
+                    context,
+                    asyncIterator,
+                    "__anext__",
+                    out object? awaitable)) {
+                throw PythonOps.TypeError(
+                    "'{0}' object is not an async iterator",
+                    PythonOps.GetPythonTypeName(asyncIterator));
+            }
+
+            return new AsyncNextAwaitable(awaitable, null, false);
+        }
+
+        public static object anext(
+            CodeContext/*!*/ context,
+            object? asyncIterator,
+            object? defaultValue) {
+            if (!PythonTypeOps.TryInvokeUnaryOperator(
+                    context,
+                    asyncIterator,
+                    "__anext__",
+                    out object? awaitable)) {
+                throw PythonOps.TypeError(
+                    "'{0}' object is not an async iterator",
+                    PythonOps.GetPythonTypeName(asyncIterator));
+            }
+
+            return new AsyncNextAwaitable(awaitable, defaultValue, true);
         }
 
         public static PythonType @object => TypeCache.Object;
