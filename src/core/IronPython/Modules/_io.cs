@@ -2453,6 +2453,7 @@ namespace IronPython.Modules {
 
             internal _BufferedIOBase _bufferTyped;
             private object _buffer;
+            private bool _initialized;
             internal string _encoding, _errors;
             private bool _seekable, _telling;
             private object _encoder, _decoder;
@@ -2467,6 +2468,8 @@ namespace IronPython.Modules {
 
             private int _decodedCharsUsed;
             private string _decodedChars;
+            private Bytes _writeBuffer = Bytes.Empty;
+            private bool _writeStarted;
 
             // snapshots: Used for accurate tell() and seek() behavior for multibyte codecs.
             // _nextInput, if not null, is the chunk of input bytes that comes after the
@@ -2506,6 +2509,7 @@ namespace IronPython.Modules {
                 bool line_buffering = false,
                 bool write_through = false
             ) {
+                _initialized = false;
                 _buffer = null;
                 _bufferTyped = null;
                 Initialize(
@@ -2601,6 +2605,9 @@ namespace IronPython.Modules {
 
                 _decodedChars = "";
                 _decodedCharsUsed = 0;
+                _writeBuffer = Bytes.Empty;
+                _writeStarted = false;
+                _initialized = true;
             }
 
             #region Public API
@@ -2777,6 +2784,16 @@ namespace IronPython.Modules {
             }
 
             public override void flush(CodeContext/*!*/ context) {
+                FlushWriteBuffer(context);
+                if (_buffer is null) {
+                    throw PythonOps.ValueError(
+                        "underlying buffer has been detached");
+                }
+                FlushEncoder(context);
+                if (_buffer is null) {
+                    throw PythonOps.ValueError(
+                        "underlying buffer has been detached");
+                }
                 if (_bufferTyped != null) {
                     _bufferTyped.flush(context);
                 } else {
@@ -2785,9 +2802,52 @@ namespace IronPython.Modules {
                 _telling = _seekable;
             }
 
+            private void FlushEncoder(CodeContext context) {
+                object encoder = _encoder;
+                if (encoder is not null && _writeStarted) {
+                    Bytes tail = GetBytes(
+                        PythonOps.Invoke(
+                            context,
+                            encoder,
+                            "encode",
+                            string.Empty,
+                            true),
+                        "encoder returned non-bytes");
+                    if (EncodingProducesBom()
+                        && GetBufferPosition(context) > 0) {
+                        tail = RemoveEncodingPreamble(tail);
+                    }
+                    WriteRaw(context, tail);
+                }
+            }
+
+            private void FlushWriteBuffer(CodeContext context) {
+                if (_writeBuffer.Count == 0) {
+                    return;
+                }
+
+                Bytes bytes = _writeBuffer;
+                _writeBuffer = Bytes.Empty;
+                WriteRaw(context, bytes);
+            }
+
+            private void WriteRaw(CodeContext context, Bytes bytes) {
+                if (bytes.Count == 0 || _buffer is null) {
+                    return;
+                }
+                if (_bufferTyped != null) {
+                    _bufferTyped.write(context, bytes);
+                } else {
+                    PythonOps.Invoke(context, _buffer, "write", bytes);
+                }
+            }
+
             public override void close(CodeContext/*!*/ context) {
                 if (!closed) {
                     object buffer = _buffer;
+                    if (buffer is null) {
+                        return;
+                    }
                     _BufferedIOBase bufferTyped = _bufferTyped;
                     CloseBuffered(
                         () => InvokeFlush(context),
@@ -2853,9 +2913,20 @@ namespace IronPython.Modules {
                 }
 
                 object encoder = _encoder ?? GetEncoder(context);
+                object encoded = PythonOps.Invoke(
+                    context,
+                    encoder,
+                    "encode",
+                    str,
+                    false);
+                if (encoded is string or Extensible<string>) {
+                    throw PythonOps.TypeError(
+                        "encoder should return a bytes object");
+                }
                 Bytes bytes = GetBytes(
-                    PythonOps.Invoke(context, encoder, "encode", str, false),
+                    encoded,
                     "encoder returned non-bytes");
+                _writeStarted |= bytes.Count > 0;
                 if (_pendingBom) {
                     _pendingBom = false;
                     bytes = Bytes.Concat(
@@ -2865,19 +2936,32 @@ namespace IronPython.Modules {
                         },
                         bytes.Count + 3);
                 }
-                if (_bufferTyped != null) {
-                    _bufferTyped.write(context, bytes);
+                if (_seekable
+                    && EncodingProducesBom()
+                    && GetBufferPosition(context) > 0) {
+                    bytes = RemoveEncodingPreamble(bytes);
+                }
+
+                if (bytes.Count >= _chunkSize) {
+                    FlushWriteBuffer(context);
+                    while (_writeBuffer.Count > 0) {
+                        FlushWriteBuffer(context);
+                    }
+                    WriteRaw(context, bytes);
                 } else {
-                    PythonOps.Invoke(context, _buffer, "write", bytes);
+                    if (_writeBuffer.Count + bytes.Count > _chunkSize) {
+                        FlushWriteBuffer(context);
+                    }
+                    _writeBuffer = Bytes.Concat(
+                        new[] { _writeBuffer, bytes },
+                        _writeBuffer.Count + bytes.Count);
                 }
 
-                if (_line_buffering && (hasLF || str.Contains("\r"))) {
+                if (_write_through) {
+                    FlushWriteBuffer(context);
+                    FlushEncoder(context);
+                } else if (_line_buffering && (hasLF || str.Contains("\r"))) {
                     flush(context);
-                }
-
-                _nextInput = null;
-                if (_decoder != null) {
-                    PythonOps.Invoke(context, _decoder, "reset");
                 }
 
                 GC.KeepAlive(this);
@@ -2904,7 +2988,8 @@ namespace IronPython.Modules {
                 }
 
                 object decoder = _decoder;
-                if (decoder == null || _nextInput == null) {
+                Bytes nextInput = _nextInput;
+                if (decoder == null || nextInput == null) {
                     if (!string.IsNullOrEmpty(_decodedChars)) {
                         throw PythonOps.AssertionError("pending decoded text");
                     }
@@ -2913,10 +2998,11 @@ namespace IronPython.Modules {
                 IncrementalNewlineDecoder typedDecoder = decoder as IncrementalNewlineDecoder;
 
                 // skip backwards to snapshot point
-                pos -= _nextInput.Count;
+                pos -= nextInput.Count;
 
                 // determine number of decoded chars used up after snapshot
                 int skip = _decodedCharsUsed;
+                int decodeFlags = _decodeFlags;
                 if (skip == 0) {
                     return pos;
                 }
@@ -2931,9 +3017,9 @@ namespace IronPython.Modules {
                 try {
                     // keep track of starting position
                     if (typedDecoder != null) {
-                        typedDecoder.SetState(context, Bytes.Empty, _decodeFlags);
+                        typedDecoder.SetState(context, Bytes.Empty, decodeFlags);
                     } else {
-                        PythonOps.Invoke(context, decoder, "setstate", PythonTuple.MakeTuple(Bytes.Empty, _decodeFlags));
+                        PythonOps.Invoke(context, decoder, "setstate", PythonTuple.MakeTuple(Bytes.Empty, decodeFlags));
                     }
                     BigInteger startPos = pos;
                     int bytesFed = 0;
@@ -2943,7 +3029,7 @@ namespace IronPython.Modules {
                     // safe position for snapshotting, i.e. a position in the file where the
                     // decoder's buffer is empty, allowing seek() to safely start advancing from
                     // there.
-                    foreach (byte nextByte in _nextInput) {
+                    foreach (byte nextByte in nextInput) {
                         Bytes next = Bytes.FromByte(nextByte);
                         bytesFed++;
                         if (typedDecoder != null) {
@@ -2954,11 +3040,11 @@ namespace IronPython.Modules {
 
                         Bytes decodeBuffer;
                         if (typedDecoder != null) {
-                            typedDecoder.GetState(context, out decodeBuffer, out _decodeFlags);
+                            typedDecoder.GetState(context, out decodeBuffer, out decodeFlags);
                         } else {
                             PythonTuple tuple = (PythonTuple)PythonOps.Invoke(context, decoder, "getstate");
                             decodeBuffer = GetBytes(tuple[0], "getstate");
-                            _decodeFlags = Converter.ConvertToInt32(tuple[1]);
+                            decodeFlags = Converter.ConvertToInt32(tuple[1]);
                         }
 
                         if ((decodeBuffer == null || decodeBuffer.Count == 0) && charsDecoded <= skip) {
@@ -3172,6 +3258,11 @@ namespace IronPython.Modules {
                 if (!readable(context)) {
                     throw UnsupportedOperationWithMessage(context, "not readable");
                 }
+                FlushWriteBuffer(context);
+                if (_buffer is null) {
+                    throw PythonOps.ValueError(
+                        "underlying buffer has been detached");
+                }
 
                 int size = GetInt(length, -1);
 
@@ -3370,8 +3461,9 @@ namespace IronPython.Modules {
 
 #nullable enable
             public string __repr__(CodeContext/*!*/ context) {
-                if (_buffer is null) {
-                    throw PythonOps.ValueError("I/O operation on uninitialized object");
+                if (!_initialized) {
+                    throw PythonOps.ValueError(
+                        "I/O operation on uninitialized object");
                 }
                 List<object>? infinite = PythonOps.GetAndCheckInfinite(this);
                 if (infinite is null) {
@@ -3382,7 +3474,8 @@ namespace IronPython.Modules {
                 infinite.Add(this);
                 try {
                     string name = string.Empty;
-                    if (PythonOps.TryGetBoundAttr(buffer, "name", out object? nameObj))
+                    if (_buffer is not null
+                        && PythonOps.TryGetBoundAttr(_buffer, "name", out object? nameObj))
                         name = $" name={PythonOps.Repr(context, nameObj)}";
 
                     string mode = string.Empty;
@@ -3457,7 +3550,13 @@ namespace IronPython.Modules {
             private object GetEncoder(CodeContext/*!*/ context) {
                 object lookup = PythonOps.LookupEncoding(context, _encoding);
                 object factory;
-                if (lookup == null || !PythonOps.TryGetBoundAttr(context, lookup, "incrementalencoder", out factory)) {
+                if (lookup == null
+                    || !PythonOps.TryGetBoundAttr(
+                        context,
+                        lookup,
+                        "incrementalencoder",
+                        out factory)
+                    || factory is null) {
                     throw PythonOps.LookupError(_encoding);
                 }
 
@@ -3465,10 +3564,68 @@ namespace IronPython.Modules {
                 return _encoder;
             }
 
+            private bool EncodingProducesBom() {
+                string name = _encoding
+                    .ToLowerInvariant()
+                    .Replace('_', '-');
+                return name is "utf-8-sig" or "utf-8sig"
+                    or "utf-16" or "utf16"
+                    or "utf-32" or "utf32";
+            }
+
+            private Bytes RemoveEncodingPreamble(Bytes bytes) {
+                string name = _encoding
+                    .ToLowerInvariant()
+                    .Replace('_', '-');
+                int preambleLength = name switch {
+                    "utf-8-sig" or "utf-8sig" => 3,
+                    "utf-16" or "utf16" => 2,
+                    "utf-32" or "utf32" => 4,
+                    _ => 0
+                };
+                if (preambleLength == 0 || bytes.Count < preambleLength) {
+                    return bytes;
+                }
+                bool hasPreamble = name switch {
+                    "utf-8-sig" or "utf-8sig"
+                        => bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF,
+                    "utf-16" or "utf16"
+                        => bytes[0] is 0xFF or 0xFE && bytes[1] is 0xFE or 0xFF,
+                    "utf-32" or "utf32"
+                        => bytes[0] is 0xFF or 0x00
+                            && bytes[1] is 0xFE or 0x00
+                            && bytes[2] is 0xFE or 0x00
+                            && bytes[3] is 0x00 or 0xFF,
+                    _ => false
+                };
+                if (!hasPreamble) {
+                    return bytes;
+                }
+                byte[] data = new byte[bytes.Count - preambleLength];
+                for (int i = 0; i < data.Length; i++) {
+                    data[i] = (byte)bytes[preambleLength + i];
+                }
+                return Bytes.Make(data);
+            }
+
+            private BigInteger GetBufferPosition(CodeContext context) {
+                return _bufferTyped != null
+                    ? _bufferTyped.tell(context)
+                    : GetBigInt(
+                        PythonOps.Invoke(context, _buffer, "tell"),
+                        "tell() should return an integer");
+            }
+
             private object GetDecoder(CodeContext/*!*/ context) {
                 object lookup = PythonOps.LookupEncoding(context, _encoding);
                 object factory;
-                if (lookup == null || !PythonOps.TryGetBoundAttr(context, lookup, "incrementaldecoder", out factory)) {
+                if (lookup == null
+                    || !PythonOps.TryGetBoundAttr(
+                        context,
+                        lookup,
+                        "incrementaldecoder",
+                        out factory)
+                    || factory is null) {
                     throw PythonOps.LookupError(_encoding);
                 }
 
@@ -3515,6 +3672,11 @@ namespace IronPython.Modules {
             private bool ReadChunk(CodeContext/*!*/ context) {
                 if (_decoder == null) {
                     throw PythonOps.ValueError("no decoder");
+                }
+                FlushWriteBuffer(context);
+                if (_buffer is null) {
+                    throw PythonOps.ValueError(
+                        "underlying buffer has been detached");
                 }
 
                 IncrementalNewlineDecoder typedDecoder = _decoder as IncrementalNewlineDecoder;

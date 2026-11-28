@@ -53,6 +53,7 @@ namespace IronPython.Modules {
 
             private readonly StreamBox _streams;
             private bool _closed, _closefd;
+            private bool _append;
             private bool _isFinalizing;
             private WeakRefTracker? _tracker;
             private readonly PythonContext _context;
@@ -153,6 +154,7 @@ namespace IronPython.Modules {
 
                 _context = context.LanguageContext;
                 this.mode = NormalizeMode(mode, out int flags);
+                _append = mode.Contains('a');
 
                 if (opener is null) {
                     if (Directory.Exists(name)) {
@@ -182,7 +184,7 @@ namespace IronPython.Modules {
                                 _streams = new(OpenFile(context, pal, name, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite));
                                 break;
                             case "ab":
-                                _streams = new(OpenFile(context, pal, name, FileMode.Append, FileAccess.Write, FileShare.ReadWrite));
+                                _streams = new(OpenFile(context, pal, name, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite));
                                 _streams.WriteStream.Seek(0L, SeekOrigin.End);
                                 break;
                             case "rb+":
@@ -196,7 +198,7 @@ namespace IronPython.Modules {
                                 break;
                             case "ab+":
                                 // Opening writeStream before readStream will create the file if it does not exist
-                                var writeStream = OpenFile(context, pal, name, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                                var writeStream = OpenFile(context, pal, name, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
                                 var readStream = OpenFile(context, pal, name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                                 readStream.Seek(0L, SeekOrigin.End);
                                 writeStream.Seek(0L, SeekOrigin.End);
@@ -649,6 +651,9 @@ namespace IronPython.Modules {
                 using var buffer = bufferProtocol.GetBuffer();
 
                 EnsureWritable();
+                if (_append || mode[0] == 'a') {
+                    _streams.WriteStream.Seek(0L, SeekOrigin.End);
+                }
                 return _streams.Write(buffer);
             }
 
