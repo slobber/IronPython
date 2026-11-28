@@ -221,16 +221,15 @@ namespace ComponentAce.Compression.Libs.ZLib
 				windowBits = - windowBits;
 				nowrap = 1;
             }
+            else if ((windowBits & 32) != 0)
+            {
+                detectHeader = true;
+                windowBits &= 15;
+            }
             else if ((windowBits & 16) != 0)
             {
                 gzipHeaderRemover = GzipHeader.CreateRemover(z);
-                windowBits &= ~16;
-
-            }
-            else if ((windowBits & 32) != 0) 
-            {
-                detectHeader = true;
-                windowBits &= ~32;
+                windowBits &= 15;
             }
 
 			// set Window size
@@ -486,15 +485,21 @@ namespace ComponentAce.Compression.Libs.ZLib
 		{
 			int index = 0;
 			int length = dictLength;
-			if (z?.istate?.mode != InflateMode.DICT0)
+			bool rawInitialDictionary = z?.istate != null
+				&& nowrap != 0
+				&& z.istate.mode == InflateMode.BLOCKS
+				&& z.total_in == 0;
+			if (z?.istate?.mode != InflateMode.DICT0 && !rawInitialDictionary)
 				return (int)ZLibResultCode.Z_STREAM_ERROR;
 			
-			if (Adler32.GetAdler32Checksum(1L, dictionary, 0, dictLength) != z.adler)
+			if (!rawInitialDictionary
+				&& Adler32.GetAdler32Checksum(1L, dictionary, 0, dictLength) != z.adler)
 			{
 				return (int)ZLibResultCode.Z_DATA_ERROR;
 			}
 			
-			z.adler = Adler32.GetAdler32Checksum(0, null, 0, 0);
+			if (!rawInitialDictionary)
+				z.adler = Adler32.GetAdler32Checksum(0, null, 0, 0);
 			
 			if (length >= (1 << z.istate.wbits))
 			{

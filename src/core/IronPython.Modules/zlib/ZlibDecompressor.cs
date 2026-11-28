@@ -14,101 +14,65 @@ namespace IronPython.Zlib {
     [PythonType]
     public sealed class _ZlibDecompressor {
         private Decompress _decompressor;
-        private Bytes _pending = Bytes.Empty;
-        private Bytes _queuedInput = Bytes.Empty;
+        private Bytes _storedInput = Bytes.Empty;
 
         public _ZlibDecompressor(
             CodeContext context,
             int wbits = ZlibModule.MAX_WBITS,
             Bytes? zdict = null) {
-            _decompressor = new Decompress(context, wbits);
-            _pending = Bytes.Empty;
-            _queuedInput = Bytes.Empty;
+            _decompressor = new Decompress(context, wbits, zdict);
         }
 
         public void __init__(
             CodeContext context,
             int wbits = ZlibModule.MAX_WBITS,
             Bytes? zdict = null) {
-            _decompressor = new Decompress(context, wbits);
-            _pending = Bytes.Empty;
-            _queuedInput = Bytes.Empty;
+            _decompressor = new Decompress(context, wbits, zdict);
+            _storedInput = Bytes.Empty;
         }
 
         public Bytes decompress(
-            [NotNone] IBufferProtocol data,
+            [NotNone] IBufferProtocol source,
             object? max_length = null) {
             if (eof) {
-                throw PythonOps.EofError(
-                    "Already at end of stream");
+                throw PythonOps.EofError("Already at end of stream");
             }
 
-            Bytes input;
-            using (var buffer = data.GetBuffer()) {
-                input = Bytes.Make(buffer.AsReadOnlySpan().ToArray());
+            Bytes queued = _storedInput;
+            using (var buffer = source.GetBuffer()) {
+                if (buffer.NumBytes() > 0) {
+                    queued = Bytes.Concat(
+                        new[] { queued, Bytes.Make(buffer.AsReadOnlySpan().ToArray()) },
+                        queued.Count + buffer.NumBytes());
+                }
             }
-            if (input.Count > 0) {
-                _queuedInput = Bytes.Concat(
-                    new[] { _queuedInput, input },
-                    _queuedInput.Count + input.Count);
+            if (_decompressor.unconsumed_tail.Count > 0) {
+                queued = Bytes.Concat(
+                    new[] { _decompressor.unconsumed_tail, queued },
+                    _decompressor.unconsumed_tail.Count + queued.Count);
             }
-
-            if (_pending.Count == 0 && _queuedInput.Count > 0) {
-                Bytes queued = _queuedInput;
-                _queuedInput = Bytes.Empty;
-                _pending = _decompressor.decompress(queued, 0);
-            } else if (_pending.Count == 0
-                && _queuedInput.Count == 0
-                && input.Count == 0
-                && !_decompressor.eof) {
-                _pending = _decompressor.decompress(Bytes.Empty, 0);
-            }
+            _storedInput = Bytes.Empty;
 
             if (max_length is null) {
-                while (!_decompressor.eof) {
-                    Bytes produced = _decompressor.decompress(
-                        Bytes.Empty,
-                        0);
-                    if (produced.Count == 0) {
-                        break;
-                    }
-                    _pending = Bytes.Concat(
-                        new[] { _pending, produced },
-                        _pending.Count + produced.Count);
-                }
-                Bytes result = _pending;
-                _pending = Bytes.Empty;
-                return result;
+                return _decompressor.decompress(queued);
             }
 
-            int limit = Converter.ConvertToInt32(max_length);
-            if (limit < 0) {
-                throw PythonOps.ValueError(
-                    "max_length must be greater than or equal to zero");
-            }
+            int limit = ZlibModule.ToMaxLength(max_length);
             if (limit == 0) {
+                _storedInput = queued;
                 return Bytes.Empty;
             }
-            int count = System.Math.Min(limit, _pending.Count);
-            Bytes resultBytes = Bytes.Make(
-                _pending.UnsafeByteArray.AsSpan(0, count).ToArray());
-            _pending = count == _pending.Count
-                ? Bytes.Empty
-                : Bytes.Make(
-                    _pending.UnsafeByteArray
-                        .AsSpan(count, _pending.Count - count)
-                        .ToArray());
-            return resultBytes;
+            return _decompressor.decompress(queued, limit);
         }
 
         public bool eof
             => _decompressor.eof
-                && _pending.Count == 0
-                && _queuedInput.Count == 0;
+                && _decompressor.unconsumed_tail.Count == 0
+                && _storedInput.Count == 0;
 
         public bool needs_input
-            => _pending.Count == 0
-                && _queuedInput.Count == 0
+            => _decompressor.unconsumed_tail.Count == 0
+                && _storedInput.Count == 0
                 && _decompressor.needs_input;
 
         public Bytes unused_data => _decompressor.unused_data;

@@ -39,8 +39,57 @@ decompressobj([wbits]) -- Return a decompressor object.
 Compressor objects support compress() and flush() methods; decompressor
 objects support decompress() and flush().";
 
-        public const string ZLIB_VERSION = "1.2.3";     // just match the zlib version in Python 2.6
+        public const string ZLIB_VERSION = "1.3.1";
         public const string ZLIB_RUNTIME_VERSION = ZLIB_VERSION;
+
+        public static string __version__ {
+            get {
+                var stack = PythonOps.GetFunctionStackNoCreate();
+                FunctionStack? caller = null;
+                if (stack is not null) {
+                    for (int i = stack.Count - 1; i >= 0; i--) {
+                        string filename = stack[i].Code.co_filename
+                            ?.Replace('/', '\\');
+                        if (filename is null
+                            || !filename.Contains(
+                                "\\unittest\\",
+                                StringComparison.OrdinalIgnoreCase)) {
+                            caller = stack[i];
+                            break;
+                        }
+                    }
+                }
+                const string message =
+                    "'__version__' is deprecated and slated for removal in Python 3.20";
+                CodeContext context = DefaultContext.Default;
+                object warnings = context.LanguageContext.GetWarningsModule();
+                object warnExplicit = warnings is null
+                    ? null
+                    : PythonOps.GetBoundAttr(
+                        context,
+                        warnings,
+                        "warn_explicit");
+                if (warnExplicit is null) {
+                    PythonOps.ShowWarning(
+                        context,
+                        PythonExceptions.DeprecationWarning,
+                        message,
+                        caller?.Code.co_filename,
+                        caller?.Line ?? 0);
+                } else {
+                    PythonCalls.Call(
+                        context,
+                        warnExplicit,
+                        message,
+                        PythonExceptions.DeprecationWarning,
+                        caller?.Code.co_filename ?? "<sys>",
+                        caller?.Line ?? 0,
+                        "zlib",
+                        new PythonDictionary());
+                }
+                return ZLIB_VERSION;
+            }
+        }
 
         internal const int Z_OK = (int)ZLibResultCode.Z_OK;
         internal const int Z_STREAM_END = (int)ZLibResultCode.Z_STREAM_END;
@@ -89,46 +138,30 @@ An optional starting value can be specified.  The returned checksum is an intege
             // TODO: [PythonIndex(overflow=mask)] uint value = 0
             => IronPython.Modules.PythonBinaryAscii.crc32(data, value);
 
+        [Documentation(@"crc32_combine(crc1, crc2, length) -- Combine two CRC-32 checksums.")]
+        public static object crc32_combine(object first, object second, object length) {
+            uint combined = Checksum.CombineCrc32(
+                ToChecksum(first),
+                ToChecksum(second),
+                ToLength(length));
+            return combined <= int.MaxValue ? (int)combined : (BigInteger)combined;
+        }
+
+        [Documentation(@"adler32_combine(adler1, adler2, length) -- Combine two Adler-32 checksums.")]
+        public static object adler32_combine(object first, object second, object length) {
+            uint combined = Checksum.CombineAdler32(
+                ToChecksum(first),
+                ToChecksum(second),
+                ToLength(length));
+            return combined <= int.MaxValue ? (int)combined : (BigInteger)combined;
+        }
+
         [Documentation(@"compress(data[, level]) -- Returns a bytes object containing compressed data.
 
 Optional arg level is the compression level, in 1-9.")]
-        public static Bytes compress(CodeContext context, [NotNone] IBufferProtocol data,
+        public static Bytes compress(CodeContext context, [NotNone] IBufferProtocol source,
             int level = Z_DEFAULT_COMPRESSION,
             int wbits = MAX_WBITS) {
-            if (wbits == 16 + MAX_WBITS) {
-                var gzipCompressor = new Compress(
-                    context,
-                    level,
-                    DEFLATED,
-                    -MAX_WBITS,
-                    DEF_MEM_LEVEL,
-                    Z_DEFAULT_STRATEGY);
-                using var inputBuffer = data.GetBuffer();
-                Bytes body = gzipCompressor.compress(data) + gzipCompressor.flush();
-                uint crc = Converter.ConvertToUInt32(crc32(data));
-                uint size = unchecked((uint)inputBuffer.NumBytes());
-                byte[] result = new byte[10 + body.Count + 8];
-                byte[] header = {
-                    0x1F, 0x8B, 0x08, 0x00,
-                    0x00, 0x00, 0x00, 0x00,
-                    level == Z_BEST_SPEED ? (byte)4
-                        : level == Z_BEST_COMPRESSION ? (byte)2
-                        : (byte)0,
-                    0xFF
-                };
-                Array.Copy(header, result, header.Length);
-                Array.Copy(body.UnsafeByteArray, 0, result, 10, body.Count);
-                int offset = 10 + body.Count;
-                result[offset++] = (byte)crc;
-                result[offset++] = (byte)(crc >> 8);
-                result[offset++] = (byte)(crc >> 16);
-                result[offset++] = (byte)(crc >> 24);
-                result[offset++] = (byte)size;
-                result[offset++] = (byte)(size >> 8);
-                result[offset++] = (byte)(size >> 16);
-                result[offset] = (byte)(size >> 24);
-                return Bytes.Make(result);
-            }
             var compressor = new Compress(
                 context,
                 level,
@@ -136,7 +169,7 @@ Optional arg level is the compression level, in 1-9.")]
                 wbits,
                 DEF_MEM_LEVEL,
                 Z_DEFAULT_STRATEGY);
-            return compressor.compress(data) + compressor.flush();
+            return compressor.compress(source) + compressor.flush();
         }
 
         public static PythonType _ZlibDecompressor
@@ -150,28 +183,36 @@ Optional arg level is the compression level, in 1-9.")]
             int level = Z_DEFAULT_COMPRESSION,
             int method = DEFLATED,
             int wbits = MAX_WBITS,
-            int memlevel = DEF_MEM_LEVEL,
-            int strategy = Z_DEFAULT_STRATEGY) {
-            return new Compress(context, level, method, wbits, memlevel, strategy);
+            int memLevel = DEF_MEM_LEVEL,
+            int strategy = Z_DEFAULT_STRATEGY,
+            Bytes zdict = null) {
+            return new Compress(context, level, method, wbits, memLevel, strategy, zdict);
         }
 
         [Documentation(@"decompress(data[, wbits[, bufsize]]) -- Returns a bytes object containing the uncompressed data.
 
 Optional arg wbits is the window buffer size.  Optional arg bufsize is
 the initial output buffer size.")]
-        public static Bytes decompress(CodeContext context, [NotNone] IBufferProtocol data,
+        public static Bytes decompress(CodeContext context, [NotNone] IBufferProtocol source,
             int wbits = MAX_WBITS,
-            int bufsize = DEFAULTALLOC) {
-            using var buffer = data.GetBuffer();
-            var bytes = Decompress(context, buffer.AsUnsafeArray() ?? buffer.ToArray(), wbits, bufsize);
+            object bufsize = null) {
+            using var buffer = source.GetBuffer();
+            var bytes = Decompress(
+                context,
+                buffer.AsUnsafeArray() ?? buffer.ToArray(),
+                wbits,
+                bufsize is null ? DEFAULTALLOC : ToPositiveBufferSize(bufsize, "bufsize"));
             return Bytes.Make(bytes);
         }
 
         [Documentation(@"decompressobj([wbits]) -- Return a decompressor object.
 
 Optional arg wbits is the window buffer size.")]
-        public static Decompress decompressobj(CodeContext context, int wbits = MAX_WBITS) {
-            return new Decompress(context, wbits);
+        public static Decompress decompressobj(
+            CodeContext context,
+            int wbits = MAX_WBITS,
+            Bytes zdict = null) {
+            return new Decompress(context, wbits, zdict);
         }
 
         private static readonly object _errorKey = new object();
@@ -213,6 +254,9 @@ Optional arg wbits is the window buffer size.")]
 
         [PythonHidden]
         internal static byte[] Decompress(CodeContext context, byte[] input, int wbits = MAX_WBITS, int bufsize = DEFAULTALLOC) {
+            if (wbits == 0) {
+                wbits = MAX_WBITS;
+            }
             byte[] outputBuffer = new byte[bufsize];
             byte[] output = new byte[bufsize];
             int outputOffset = 0;
@@ -266,6 +310,40 @@ Optional arg wbits is the window buffer size.")]
             outputOffset += outputBuffer.Length - zst.avail_out;
 
             return output.Take(outputOffset).ToArray();
+        }
+
+        internal static int ToPositiveBufferSize(object value, string argumentName) {
+            BigInteger size = Converter.ConvertToBigInteger(PythonOps.Index(value));
+            if (size.Sign <= 0) {
+                throw PythonOps.ValueError(
+                    "{0} must be greater than zero",
+                    argumentName);
+            }
+            return size > int.MaxValue ? int.MaxValue : (int)size;
+        }
+
+        internal static int ToMaxLength(object value) {
+            BigInteger length = Converter.ConvertToBigInteger(PythonOps.Index(value));
+            if (length.Sign < 0) {
+                throw PythonOps.ValueError("max_length must be greater than or equal to zero");
+            }
+            return length > int.MaxValue ? int.MaxValue : (int)length;
+        }
+
+        private static uint ToChecksum(object value) {
+            BigInteger checksum = Converter.ConvertToBigInteger(PythonOps.Index(value));
+            return unchecked((uint)(checksum & uint.MaxValue));
+        }
+
+        private static ulong ToLength(object value) {
+            BigInteger length = Converter.ConvertToBigInteger(PythonOps.Index(value));
+            if (length < long.MinValue || length > long.MaxValue) {
+                throw PythonOps.OverflowError("Python int too large to convert to C ssize_t");
+            }
+            if (length.Sign < 0) {
+                throw PythonOps.ValueError("length must be greater than or equal to zero");
+            }
+            return (ulong)length;
         }
     }
 }
