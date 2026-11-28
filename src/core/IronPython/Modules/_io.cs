@@ -74,6 +74,21 @@ namespace IronPython.Modules {
                 PythonOps.GetPythonTypeName(value));
         }
 
+        private static bool IsBadFileDescriptor(Exception exception) {
+            if (exception.Message.Contains(
+                    "Bad file descriptor",
+                    StringComparison.Ordinal)) {
+                return true;
+            }
+            return PythonOps.TryGetBoundAttr(
+                    DefaultContext.Default,
+                    exception,
+                    "errno",
+                    out object errno)
+                && Converter.TryConvertToInt32(errno, out int value)
+                && value == PythonExceptions._OSError.Errno.EBADF;
+        }
+
         public static object _reconstruct_buffered(
             CodeContext context,
             string moduleName,
@@ -1541,16 +1556,12 @@ namespace IronPython.Modules {
                 }
                 if (_rawIO is FileIO { closefd: false } closefdRaw) {
                     try {
-                        InvokeFlush(context);
+                        CloseBuffered(
+                            () => InvokeFlush(context),
+                            () => closefdRaw.close(context));
                     } catch (Exception exception) when (
-                        PythonOps.IsInstance(
-                            exception,
-                            PythonExceptions.OSError)
-                        || exception.Message.Contains(
-                            "Bad file descriptor",
-                            StringComparison.Ordinal)) {
+                        IsBadFileDescriptor(exception)) {
                     }
-                    closefdRaw.close(context);
                     return;
                 }
 
@@ -3093,6 +3104,8 @@ namespace IronPython.Modules {
             }
 
             public override BigInteger tell(CodeContext/*!*/ context) {
+                _checkBufferAttached();
+                _checkClosed();
                 if (!_seekable) {
                     throw UnsupportedOperation(context, "tell");
                 }

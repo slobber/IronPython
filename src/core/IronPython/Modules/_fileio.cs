@@ -371,21 +371,11 @@ namespace IronPython.Modules {
                 if (_closed) {
                     return;
                 }
-                if (!_closefd) {
-                    _closed = true;
-                    return;
-                }
                 try {
                     EnsureDescriptorOpen();
                 } catch (Exception exception) {
                     _closed = true;
-                    if (!_closefd
-                        && (PythonOps.IsInstance(
-                                exception,
-                                PythonExceptions.OSError)
-                            || exception.Message.Contains(
-                                "Bad file descriptor",
-                                StringComparison.Ordinal))) {
+                    if (!_closefd) {
                         return;
                     }
                     throw;
