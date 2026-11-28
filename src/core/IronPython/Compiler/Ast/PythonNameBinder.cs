@@ -532,6 +532,9 @@ namespace IronPython.Compiler.Ast {
         // FormattedValueExpression
         public override bool Walk(FormattedValueExpression node) {
             node.Parent = _currentScope;
+            if (node.Value is StarredExpression starred) {
+                starred.InFormattedValue = true;
+            }
             return base.Walk(node);
         }
         // GeneratorExpression

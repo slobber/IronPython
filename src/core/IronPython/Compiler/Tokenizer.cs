@@ -363,9 +363,10 @@ namespace IronPython.Compiler {
                             BufferBack();
                             MarkTokenEnd();
                             string message =
-                                "unexpected character after line continuation";
+                                "unexpected character after line continuation character";
+                            int offset = _tokenEndIndex;
                             ReportSyntaxError(
-                                BufferTokenSpan,
+                                new IndexSpan(offset, 0),
                                 message,
                                 ErrorCodes.SyntaxError);
                             return new ErrorToken(message);
@@ -457,8 +458,15 @@ namespace IronPython.Compiler {
                         }
 
                         _state.LastNewLine = false;
+                        if (ch is ')' or ']' or '}'
+                            && !ValidateClosingGrouping((char)ch)) {
+                            return new ErrorToken(
+                                GetUnmatchedGroupingMessage((char)ch));
+                        }
+
                         Token res = NextOperator(ch);
                         if (res != null) {
+                            UpdateGroupingStack(ch);
                             MarkTokenEnd();
                             return res;
                         }
@@ -485,6 +493,48 @@ namespace IronPython.Compiler {
             DiscardToken();
             SeekRelative(+1);
             return ch;
+        }
+
+        private bool ValidateClosingGrouping(char close) {
+            if (_state.GroupingStack.Count == 0) {
+                MarkTokenEnd();
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    GetUnmatchedGroupingMessage(close),
+                    ErrorCodes.SyntaxError);
+                return false;
+            }
+
+            char open = _state.GroupingStack.Peek();
+            if (GetMatchingClose(open) != close) {
+                MarkTokenEnd();
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    $"closing parenthesis '{close}' does not match opening parenthesis '{open}'",
+                    ErrorCodes.SyntaxError);
+                return false;
+            }
+            return true;
+        }
+
+        private void UpdateGroupingStack(int ch) {
+            if (ch is '(' or '[' or '{') {
+                _state.GroupingStack.Push((char)ch);
+            } else if (ch is ')' or ']' or '}') {
+                _state.GroupingStack.Pop();
+            }
+        }
+
+        private static char GetMatchingClose(char open) {
+            return open switch {
+                '(' => ')',
+                '[' => ']',
+                _ => '}',
+            };
+        }
+
+        private static string GetUnmatchedGroupingMessage(char close) {
+            return $"unmatched '{close}'";
         }
 
         private int SkipSingleLineComment() {
@@ -568,6 +618,14 @@ namespace IronPython.Compiler {
         private Token ReadEof() {
             MarkTokenEnd();
 
+            if (_endContinues
+                && _sourceUnit.Kind != SourceCodeKind.InteractiveCode) {
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    "unexpected EOF while parsing",
+                    ErrorCodes.SyntaxError);
+            }
+
             // don't imply dedents inside an unclosed grouping or after a line continuation, the statement is incomplete
             if (!_dontImplyDedent && _state.IndentLevel > 0 && GroupingLevel == 0 && !_endContinues) {
                 // before we imply dedents we need to make sure the last thing we returned was a new line
@@ -587,13 +645,23 @@ namespace IronPython.Compiler {
 
         private ErrorToken BadChar(int ch) {
             char value = (char)ch;
-            if (ch > 0x7f
+            if (char.IsControl(value)
+                || ch > 0x7f
                 && (char.IsControl(value)
                     || char.IsSeparator(value)
                     || char.GetUnicodeCategory(value)
                         == System.Globalization.UnicodeCategory.Format)) {
                 string message =
                     $"invalid non-printable character U+{ch:X4}";
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    message,
+                    ErrorCodes.SyntaxError);
+                return new ErrorToken(message);
+            }
+            if (ch > 0x7f) {
+                string message =
+                    $"invalid character '{value}' (U+{ch:X4})";
                 ReportSyntaxError(
                     BufferTokenSpan,
                     message,
@@ -1060,10 +1128,30 @@ namespace IronPython.Compiler {
         }
 
         private void UnexpectedEndOfString(bool isTriple, bool isIncomplete) {
-            string message = isTriple ? Resources.EofInTripleQuotedString : Resources.EolInSingleQuotedString;
+            int line = IndexToLocation(_tokenStartIndex).Line;
+            string message = isTriple
+                ? $"unterminated triple-quoted string literal (detected at line {line})"
+                : $"unterminated string literal (detected at line {line})";
+            if (!isTriple && IsEscapedEndQuote()) {
+                message += "; perhaps you escaped the end quote";
+            }
             int error = isIncomplete ? ErrorCodes.SyntaxError | ErrorCodes.IncompleteToken : ErrorCodes.SyntaxError;
 
             ReportSyntaxError(BufferTokenSpan, message, error);
+        }
+
+        private bool IsEscapedEndQuote() {
+            if (_tokenEnd - _start < 2
+                || _buffer[_tokenEnd - 1] is not ('\'' or '"')) {
+                return false;
+            }
+            int backslashes = 0;
+            for (int i = _tokenEnd - 2;
+                i >= _start && _buffer[i] == '\\';
+                i--) {
+                backslashes++;
+            }
+            return backslashes % 2 == 1;
         }
 
         private Token ReadNumber(int start) {
@@ -1664,7 +1752,8 @@ namespace IronPython.Compiler {
                 if (prefix.Length > 1
                     && IsStringPrefix(prefix)
                     && !IsValidStringPrefix(prefix)) {
-                    string message = "prefixes are incompatible";
+                    string message =
+                        GetPrefixIncompatibilityMessage(prefix);
                     ReportSyntaxError(
                         BufferTokenSpan,
                         message,
@@ -1692,6 +1781,33 @@ namespace IronPython.Compiler {
                 or "br" or "rb"
                 or "fr" or "rf"
                 or "tr" or "rt";
+        }
+
+        private static string GetPrefixIncompatibilityMessage(string prefix) {
+            string value = prefix.ToLowerInvariant();
+            char first = 'u';
+            char second = value.Contains('b')
+                ? 'b'
+                : value.Contains('r')
+                    ? 'r'
+                    : value.Contains('f')
+                        ? 'f'
+                        : 't';
+            if (!value.Contains('u')) {
+                if (value.Contains('b')
+                    && value.Contains('f')) {
+                    first = 'b';
+                    second = 'f';
+                } else if (value.Contains('f')
+                    && value.Contains('t')) {
+                    first = 'f';
+                    second = 't';
+                } else {
+                    first = 'b';
+                    second = value.Contains('f') ? 'f' : 't';
+                }
+            }
+            return $"'{first}' and '{second}' prefixes are incompatible";
         }
 
         private static bool HasEmptyReplacementBeforeColon(
@@ -1819,6 +1935,14 @@ namespace IronPython.Compiler {
             }
         }
 
+        internal char? UnclosedGrouping {
+            get {
+                return _state.GroupingStack.Count == 0
+                    ? null
+                    : _state.GroupingStack.Peek();
+            }
+        }
+
         /// <summary>
         /// True if the last characters in the buffer are a backslash followed by a new line indicating
         /// that their is an incompletement statement which needs further input to complete.
@@ -1837,6 +1961,7 @@ namespace IronPython.Compiler {
         private bool ReadNewline() {
             // Keep track of the indentation format for the current line - may want to optimize in the future
             StringBuilder? sb = null;
+            bool preserveIndentAfterContinuation = false;
 
             int ch;
             int spaces = 0;
@@ -1847,15 +1972,21 @@ namespace IronPython.Compiler {
             while (true) {
                 switch (ch) {
                     case ' ':
-                        sb?.Append(' ');
-                        spaces += 1;
+                        if (!preserveIndentAfterContinuation) {
+                            sb?.Append(' ');
+                            spaces += 1;
+                        }
                         break;
                     case '\t':
-                        if (sb is null) {
-                            sb = new StringBuilder(80).Append(' ', spaces);
+                        if (!preserveIndentAfterContinuation) {
+                            if (sb is null) {
+                                sb = new StringBuilder(80).Append(
+                                    ' ',
+                                    spaces);
+                            }
+                            sb.Append('\t');
+                            spaces += 8 - (spaces % 8);
                         }
-                        sb.Append('\t');
-                        spaces += 8 - (spaces % 8);
                         break;
                     case '\f':
                         sb?.Clear();
@@ -1873,8 +2004,22 @@ namespace IronPython.Compiler {
                         }
 
                     default:
+                        int continuationSize = ch == '\\'
+                            ? ReadEolnOpt(Peek())
+                            : 0;
+                        if (continuationSize > 0) {
+                            for (int i = 0; i < continuationSize; i++) {
+                                NextChar();
+                            }
+                            _newLineLocations.Add(CurrentIndex);
+                            preserveIndentAfterContinuation = true;
+                            ch = NextChar();
+                            continue;
+                        }
+
                         if (ReadEolnOpt(ch) > 0) {
                             _newLineLocations.Add(CurrentIndex);
+                            preserveIndentAfterContinuation = false;
                             spaces = 0;
                             sb?.Clear();
                             break;
@@ -2217,6 +2362,7 @@ namespace IronPython.Compiler {
             public bool LastNewLine;        // true if the last token we emitted was a new line.
             public IncompleteString? IncompleteString;
             public StringBuilder?[] IndentFormat;
+            public Stack<char> GroupingStack;
 
             // grouping state
             public int ParenLevel, BraceLevel, BracketLevel;
@@ -2231,6 +2377,11 @@ namespace IronPython.Compiler {
                 IndentLevel = state.IndentLevel;
                 IndentFormat = (StringBuilder[])state.IndentFormat.Clone();
                 IncompleteString = state.IncompleteString;
+                char[] grouping = state.GroupingStack.ToArray();
+                GroupingStack = new Stack<char>(grouping.Length);
+                for (int i = grouping.Length - 1; i >= 0; i--) {
+                    GroupingStack.Push(grouping[i]);
+                }
             }
 
             public State(object dummy) {
@@ -2239,6 +2390,7 @@ namespace IronPython.Compiler {
                 BracketLevel = ParenLevel = BraceLevel = PendingDedents = IndentLevel = 0;
                 IndentFormat = new StringBuilder[MaxIndent];
                 IncompleteString = null;
+                GroupingStack = new Stack<char>();
             }
 
             public override bool Equals(object? obj) {

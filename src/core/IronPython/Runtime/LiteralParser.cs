@@ -1241,7 +1241,7 @@ namespace IronPython.Runtime {
                             continue;
                         default:
                             if (isAscii && ch >= 0x80) {
-                                throw PythonOps.SyntaxError("bytes can only contain ASCII literal characters.");
+                                throw PythonOps.SyntaxError("bytes can only contain ASCII literal characters");
                             }
                             buf.Add((byte)'\\');
                             buf.Add((byte)ch);
@@ -1254,7 +1254,7 @@ namespace IronPython.Runtime {
                     }
                     buf.Add((byte)'\n');
                 } else if (isAscii && ch >= 0x80) {
-                    throw PythonOps.SyntaxError("bytes can only contain ASCII literal characters.");
+                    throw PythonOps.SyntaxError("bytes can only contain ASCII literal characters");
                 } else {
                     buf.Add((byte)ch);
                 }

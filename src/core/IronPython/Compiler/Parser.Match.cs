@@ -37,8 +37,14 @@ namespace IronPython.Compiler {
                     }
 
                     if (kind is TokenKind.NewLine
-                        or TokenKind.EndOfFile
-                        or TokenKind.Assign
+                        or TokenKind.EndOfFile) {
+                        return PeekLookahead(1).Token.Kind
+                            is TokenKind.Name
+                                or TokenKind.Constant
+                                or TokenKind.LeftBracket
+                                or TokenKind.LeftBrace;
+                    }
+                    if (kind is TokenKind.Assign
                         or TokenKind.Semicolon) {
                         return false;
                     }
@@ -58,6 +64,20 @@ namespace IronPython.Compiler {
             return false;
         }
 
+        private bool IsLooseMatchStatementStart() {
+            if (_lookahead.Token is not NameToken { Name: "match" }) {
+                return false;
+            }
+            TokenKind next = PeekLookahead(1).Token.Kind;
+            return next is not (TokenKind.LeftParenthesis
+                or TokenKind.Dot
+                or TokenKind.Assign
+                or TokenKind.Colon
+                or TokenKind.Comma
+                or TokenKind.NewLine
+                or TokenKind.EndOfFile);
+        }
+
         private bool IsMatchSuiteColon(int offset) {
             while (offset < MatchLookaheadLimit) {
                 TokenKind kind = PeekLookahead(offset).Token.Kind;
@@ -69,7 +89,11 @@ namespace IronPython.Compiler {
                 return kind is TokenKind.NewLine or TokenKind.EndOfFile;
             }
 
-            return false;
+            return PeekLookahead(1).Token.Kind
+                is TokenKind.Name
+                    or TokenKind.Constant
+                    or TokenKind.LeftBracket
+                    or TokenKind.LeftBrace;
         }
 
         private Statement ParseMatchStmt() {
@@ -114,11 +138,20 @@ namespace IronPython.Compiler {
         }
 
         private MatchStatement ParseMatchSuite(int matchStart, Expression subject) {
-            if (!EatNoEof(TokenKind.Colon)) {
+            int headerLine = _tokenizer.IndexToLocation(
+                _lookahead.Span.Start).Line;
+            if (!PeekToken(TokenKind.Colon)) {
+                ReportSyntaxError(
+                    PeekToken().Kind is TokenKind.NewLine
+                        or TokenKind.EndOfFile
+                        or TokenKind.Dedent
+                        ? "expected ':'"
+                        : "invalid syntax");
                 MatchStatement invalid = new(subject, Array.Empty<MatchCase>());
                 invalid.SetLoc(_globalParent, matchStart, GetEnd());
                 return invalid;
             }
+            NextToken();
 
             if (!MaybeEatNewLine()) {
                 ReportSyntaxError("expected a newline after ':'");
@@ -133,7 +166,7 @@ namespace IronPython.Compiler {
                 ReportSyntaxError(
                     _lookahead.Span.Start,
                     _lookahead.Span.End,
-                    Resources.ExpectedIndentation,
+                    BuildExpectedIndentationMessage(headerLine),
                     ErrorCodes.IndentationError);
                 MatchStatement invalid = new(subject, Array.Empty<MatchCase>());
                 invalid.SetLoc(_globalParent, matchStart, GetEnd());
@@ -145,7 +178,7 @@ namespace IronPython.Compiler {
                 if (PeekToken() is NameToken { Name: "case" }) {
                     cases.Add(ParseMatchCase());
                 } else {
-                    ReportSyntaxError("expected 'case' block");
+                    ReportSyntaxError("invalid syntax");
                     ParseStmt();
                 }
 

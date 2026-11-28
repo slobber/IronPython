@@ -57,7 +57,11 @@ namespace IronPython.Compiler.Ast {
             }
         }
 
-        internal override string CheckAssign() => null;
+        internal override string CheckAssign() {
+            return Name == "__debug__"
+                ? "cannot assign to __debug__"
+                : null;
+        }
 
         internal override string CheckDelete() => null;
 

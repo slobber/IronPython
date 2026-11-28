@@ -29,6 +29,7 @@ namespace IronPython.Compiler {
 
             int nameStart = _lookahead.Span.Start;
             string name = ReadName();
+            CheckReservedBinding(name);
             int nameEnd = GetEnd();
             IReadOnlyList<TypeParameterExpression> typeParameters =
                 PeekToken(TokenKind.LeftBracket)
@@ -36,7 +37,16 @@ namespace IronPython.Compiler {
                     : System.Array.Empty<TypeParameterExpression>();
 
             Eat(TokenKind.Assign);
-            Expression value = ParseInAnnotationScope(ParseTest);
+            Expression value;
+            _inTypeParameterExpression++;
+            try {
+                value = ParseInAnnotationScope(ParseTest);
+            } finally {
+                _inTypeParameterExpression--;
+            }
+            ValidateTypeParameterExpression(
+                value,
+                "type alias");
 
             TypeAliasStatement result = new(
                 name ?? string.Empty,
@@ -75,7 +85,7 @@ namespace IronPython.Compiler {
             }
 
             if (result.Count == 0) {
-                ReportSyntaxError("type parameter list cannot be empty");
+                ReportSyntaxError("Type parameter list cannot be empty");
             }
             Eat(TokenKind.RightBracket);
             return result;
@@ -92,12 +102,19 @@ namespace IronPython.Compiler {
             }
 
             string name = ReadName() ?? string.Empty;
+            CheckReservedBinding(name);
 
             Expression? bound = null;
             IReadOnlyList<Expression>? constraints = null;
             string? constraintsSource = null;
             if (MaybeEat(TokenKind.Colon)) {
-                Expression boundOrConstraints = ParseTest();
+                Expression boundOrConstraints;
+                _inTypeParameterExpression++;
+                try {
+                    boundOrConstraints = ParseTest();
+                } finally {
+                    _inTypeParameterExpression--;
+                }
                 Expression unwrapped = boundOrConstraints is ParenthesisExpression parenthesis
                     ? parenthesis.Expression
                     : boundOrConstraints;
@@ -110,6 +127,12 @@ namespace IronPython.Compiler {
                 if (kind != "TypeVar") {
                     ReportSyntaxError(
                         "only type variables may have bounds");
+                } else {
+                    ValidateTypeParameterExpression(
+                        boundOrConstraints,
+                        constraints is null
+                            ? "TypeVar bound"
+                            : "TypeVar constraint");
                 }
             }
 
@@ -118,10 +141,24 @@ namespace IronPython.Compiler {
                 RequireFeatureVersion(
                     13,
                     "type parameter defaults");
-                defaultValue = kind == "TypeVarTuple"
-                    && PeekToken(TokenKind.Multiply)
-                        ? new StarredExpression(ParseTestAfterStar())
-                        : ParseTest();
+                _inTypeParameterExpression++;
+                try {
+                    defaultValue = kind == "TypeVarTuple"
+                        && PeekToken(TokenKind.Multiply)
+                            ? new StarredExpression(ParseTestAfterStar())
+                            : ParseTest();
+                } finally {
+                    _inTypeParameterExpression--;
+                }
+                ValidateTypeParameterExpression(
+                    defaultValue,
+                    kind switch {
+                        "TypeVarTuple"
+                            => "TypeVarTuple default",
+                        "ParamSpec"
+                            => "ParamSpec default",
+                        _ => "TypeVar default",
+                    });
             }
 
             TypeParameterExpression result = new(
@@ -138,6 +175,71 @@ namespace IronPython.Compiler {
         private Expression ParseTestAfterStar() {
             Eat(TokenKind.Multiply);
             return ParseTest();
+        }
+
+        private void ValidateTypeParameterExpression(
+            Expression expression,
+            string context) {
+            var finder = new InvalidTypeParameterExpressionFinder();
+            expression.Walk(finder);
+            if (finder.HasNamedExpression) {
+                ReportSyntaxError(
+                    $"named expression cannot be used within a {context}");
+            } else if (finder.HasYieldExpression) {
+                ReportSyntaxError(
+                    $"yield expression cannot be used within a {context}");
+            } else if (finder.HasAwaitExpression) {
+                ReportSyntaxError(
+                    $"await expression cannot be used within a {context}");
+            }
+        }
+
+        private void ValidateGenericDefinitionBases(
+            IEnumerable<Expression> bases) {
+            foreach (Expression expression in bases) {
+                var finder = new InvalidTypeParameterExpressionFinder();
+                expression.Walk(finder);
+                if (finder.HasNamedExpression) {
+                    ReportSyntaxError(
+                        "named expression cannot be used within the definition of a generic");
+                } else if (finder.HasYieldExpression) {
+                    ReportSyntaxError(
+                        "yield expression cannot be used within the definition of a generic");
+                } else if (finder.HasAwaitExpression) {
+                    ReportSyntaxError(
+                        "await expression cannot be used within the definition of a generic");
+                } else {
+                    continue;
+                }
+                return;
+            }
+        }
+
+        private sealed class InvalidTypeParameterExpressionFinder
+            : PythonWalker {
+            public bool HasNamedExpression { get; private set; }
+            public bool HasYieldExpression { get; private set; }
+            public bool HasAwaitExpression { get; private set; }
+
+            public override bool Walk(NamedExpression node) {
+                HasNamedExpression = true;
+                return false;
+            }
+
+            public override bool Walk(YieldExpression node) {
+                HasYieldExpression = true;
+                return false;
+            }
+
+            public override bool Walk(YieldFromExpression node) {
+                HasYieldExpression = true;
+                return false;
+            }
+
+            public override bool Walk(AwaitExpression node) {
+                HasAwaitExpression = true;
+                return false;
+            }
         }
 
         private Expression DeferClassAnnotation(Expression expression) {

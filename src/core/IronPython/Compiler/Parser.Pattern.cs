@@ -60,10 +60,35 @@ namespace IronPython.Compiler {
 
             if (MaybeEat(TokenKind.KeywordAs)) {
                 int captureStart = _lookahead.Span.Start;
-                string? name = ReadPatternName(allowWildcard: false);
+                Expression target = ParseTest();
+                NameExpression? capture = null;
+                if (target is NameExpression { Name: "_" }) {
+                    ReportSyntaxError(
+                        target.StartIndex,
+                        target.EndIndex,
+                        "cannot use '_' as a target");
+                } else if (target is NameExpression targetName) {
+                    capture = CreatePatternCapture(
+                        targetName.Name,
+                        captureStart);
+                } else {
+                    string message = target switch {
+                        MemberExpression
+                            => "cannot use attribute as pattern target",
+                        TupleExpression
+                            => "cannot use tuple as pattern target",
+                        CallExpression
+                            => "cannot use function call as pattern target",
+                        _ => "cannot use expression as pattern target",
+                    };
+                    ReportSyntaxError(
+                        target.StartIndex,
+                        target.EndIndex,
+                        message);
+                }
                 MatchAs asPattern = new(
                     pattern,
-                    name is null ? null : CreatePatternCapture(name, captureStart));
+                    capture);
                 asPattern.SetLoc(_globalParent, start, GetEnd());
                 pattern = asPattern;
             }
@@ -105,7 +130,7 @@ namespace IronPython.Compiler {
 
                 default:
                     int start = _lookahead.Span.Start;
-                    ReportSyntaxError("expected pattern");
+                    ReportSyntaxError("invalid syntax");
                     MatchAs error = new(null, null);
                     error.SetLoc(_globalParent, start, _lookahead.Span.End);
                     NextToken();
@@ -218,13 +243,24 @@ namespace IronPython.Compiler {
                         ReportSyntaxError("invalid syntax: multiple mapping rest patterns");
                     }
                     int restStart = _lookahead.Span.Start;
+                    if (_lookahead.Token is NameToken {
+                            Name: "_"
+                        }) {
+                        NextToken();
+                        ReportSyntaxError(
+                            restStart,
+                            GetEnd(),
+                            "invalid syntax");
+                        break;
+                    }
                     string? restName = ReadPatternName(allowWildcard: false);
                     if (restName is not null) {
                         rest = CreatePatternCapture(restName, restStart);
                     }
                     if (MaybeEat(TokenKind.Comma)
                         && !PeekToken(TokenKind.RightBrace)) {
-                        ReportSyntaxError("invalid syntax: mapping rest pattern must be last");
+                        ReportSyntaxError(
+                            "double star pattern must be the last (right-most) subpattern in the mapping pattern");
                     }
                     break;
                 }
@@ -260,13 +296,30 @@ namespace IronPython.Compiler {
                     Eat(TokenKind.Assign);
                     sawKeyword = true;
                 } else if (sawKeyword) {
-                    ReportSyntaxError(patternStart, _lookahead.Span.End, "positional patterns follow keyword patterns");
+                    if (!HasClosingGrouping(')')) {
+                        ReportSyntaxError(
+                            patternStart,
+                            _lookahead.Span.End,
+                            "'(' was never closed");
+                    } else {
+                        ReportSyntaxError(
+                            patternStart,
+                            _lookahead.Span.End,
+                            "positional patterns follow keyword patterns");
+                    }
                 }
 
                 Pattern pattern = ParseMatchPattern();
                 if (keywordName is null) {
                     positional.Add(pattern);
                 } else {
+                    CheckReservedBinding(keywordName);
+                    if (keywordNames.Contains(keywordName)) {
+                        ReportSyntaxError(
+                            patternStart,
+                            GetEnd(),
+                            $"attribute name repeated in class pattern: {keywordName}");
+                    }
                     keywordNames.Add(keywordName);
                     keywordPatterns.Add(pattern);
                 }
@@ -488,9 +541,16 @@ namespace IronPython.Compiler {
         }
 
         private NameExpression CreatePatternCapture(string name, int start) {
+            CheckReservedBinding(name);
             NameExpression capture = new(name);
             capture.SetLoc(_globalParent, start, GetEnd());
             return capture;
+        }
+
+        private bool HasClosingGrouping(char close) {
+            return _sourceCode.IndexOf(
+                close,
+                _lookahead.Span.End) >= 0;
         }
 
         private string? ReadPatternName(bool allowWildcard) {

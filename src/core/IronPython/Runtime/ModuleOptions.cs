@@ -56,5 +56,6 @@ namespace IronPython.Runtime {
         LightThrow = 0x8000,
         GeneratorStop = 0x10000,
         FutureAnnotations = 0x20000,
+        BarryAsBdfl = 0x40000,
     }
 }

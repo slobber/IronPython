@@ -87,9 +87,17 @@ namespace IronPython.Compiler.Ast {
             return GlobalParent.AddDebugInfoAndVoid(assignment, aspan);
         }
 
-        internal override string CheckAssign() => null;
+        internal override string CheckAssign() {
+            return Name == "__debug__"
+                ? "cannot assign to __debug__"
+                : null;
+        }
 
-        internal override string CheckDelete() => null;
+        internal override string CheckDelete() {
+            return Name == "__debug__"
+                ? "cannot delete __debug__"
+                : null;
+        }
 
         internal override MSAst.Expression TransformDelete() {
             if (Reference.PythonVariable != null) {

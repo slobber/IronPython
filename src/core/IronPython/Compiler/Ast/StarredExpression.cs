@@ -25,6 +25,8 @@ namespace IronPython.Compiler.Ast {
 
         public Expression Value { get; }
 
+        internal bool InFormattedValue { get; set; }
+
         public override bool CanReduce => true;
 
         public override MSAst.Expression Reduce() {
@@ -159,7 +161,11 @@ namespace IronPython.Compiler.Ast {
         }
 
         public override bool Walk(StarredExpression node) {
-            ReportSyntaxError("can't use starred expression here", node);
+            ReportSyntaxError(
+                node.InFormattedValue
+                    ? "can't use starred expression here"
+                    : "cannot use starred expression here",
+                node);
             return base.Walk(node);
         }
 
