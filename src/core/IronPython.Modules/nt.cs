@@ -1087,6 +1087,23 @@ namespace IronPython.Modules {
             }
         }
 
+        public static int readinto(
+            CodeContext/*!*/ context,
+            int fd,
+            [NotNone] IBufferProtocol buffer) {
+            try {
+                using IPythonBuffer target = buffer.GetBuffer();
+                PythonContext pythonContext = context.LanguageContext;
+                var streams = pythonContext.FileManager.GetStreams(fd);
+                if (!streams.ReadStream.CanRead) {
+                    throw PythonOps.OSError(PythonErrno.EBADF, "Bad file descriptor");
+                }
+                return streams.ReadInto(target);
+            } catch (Exception e) {
+                throw ToPythonException(e);
+            }
+        }
+
         [Documentation("rename(src, dst, *, src_dir_fd=None, dst_dir_fd=None)")]
         public static void rename([NotNone] string src, [NotNone] string dst, [ParamDictionary] IDictionary<string, object> kwargs) {
             foreach (var key in kwargs.Keys) {

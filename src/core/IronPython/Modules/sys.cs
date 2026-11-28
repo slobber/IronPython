@@ -558,6 +558,73 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
 
         public static readonly BuiltinFunction __excepthook__ = excepthook;
 
+        [PythonType]
+        public sealed class UnraisableHookArgs {
+            internal UnraisableHookArgs(
+                object excType,
+                object excValue,
+                object excTraceback,
+                string errMsg,
+                object obj) {
+                this.exc_type = excType;
+                this.exc_value = excValue;
+                this.exc_traceback = excTraceback;
+                this.err_msg = errMsg;
+                this.@object = obj;
+            }
+
+            public object exc_type { get; }
+            public object exc_value { get; }
+            public object exc_traceback { get; }
+            public string err_msg { get; }
+            public object @object { get; }
+        }
+
+        public static void unraisablehookImpl(
+            CodeContext/*!*/ context,
+            [NotNone] UnraisableHookArgs unraisable) {
+            PythonContext pc = context.LanguageContext;
+            Exception exception = PythonExceptions.ToClr(unraisable.exc_value);
+            string message = string.IsNullOrEmpty(unraisable.err_msg)
+                ? "Exception ignored"
+                : unraisable.err_msg;
+            PythonOps.PrintWithDest(
+                context,
+                pc.SystemStandardError,
+                message + ":\n" + pc.FormatException(exception));
+        }
+
+        public static readonly BuiltinFunction unraisablehook =
+            BuiltinFunction.MakeFunction(
+                "unraisablehook",
+                ArrayUtils.ConvertAll(
+                    typeof(SysModule).GetMember(nameof(SysModule.unraisablehookImpl)),
+                    (x) => (MethodBase)x),
+                typeof(SysModule));
+
+        public static readonly BuiltinFunction __unraisablehook__ =
+            unraisablehook;
+
+        internal static void ReportUnraisable(
+            CodeContext context,
+            Exception exception,
+            object obj) {
+            object hook = context.LanguageContext.GetSystemStateValue(
+                "unraisablehook");
+            if (ReferenceEquals(hook, unraisablehook)) {
+                return;
+            }
+            PythonExceptions.BaseException value =
+                PythonExceptions.ToPython(exception);
+            var args = new UnraisableHookArgs(
+                DynamicHelpers.GetPythonType(value),
+                value,
+                value.Traceback,
+                "Exception ignored in",
+                obj);
+            PythonCalls.Call(context, hook, args);
+        }
+
         public static int getcheckinterval() {
             throw PythonOps.NotImplementedError("IronPython does not support sys.getcheckinterval");
         }
