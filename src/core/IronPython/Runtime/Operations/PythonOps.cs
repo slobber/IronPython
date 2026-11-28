@@ -2095,12 +2095,27 @@ namespace IronPython.Runtime.Operations {
                 PythonDictionary vars,
                 PythonTuple? typeParameters) {
                 if (created is null) return;
+                string[] typeParameterNames = typeParameters is null
+                    ? []
+                    : GetTypeParameterNames(context, typeParameters);
                 foreach (object? value in vars.Values) {
                     if (value is TypeAliasObject alias) {
                         alias.SetClassOwner(created);
+                    } else if (value is AnnotationFunction classAnnotate) {
+                        classAnnotate.SetCapturedLocals(vars);
+                        classAnnotate.MarkClassAnnotation();
+                        if (typeParameters is not null) {
+                            classAnnotate.SetClassTypeParameters(
+                                typeParameterNames,
+                                typeParameters);
+                        }
                     } else if (value is PythonFunction function) {
                         if (function.__annotate__ is AnnotationFunction annotationFunction) {
                             annotationFunction.SetClassOwner(created);
+                            if (typeParameters is not null) {
+                                annotationFunction.SetEnclosingTypeParameters(
+                                    typeParameters);
+                            }
                         }
                         SetTypeParameterOwner(
                             context,
@@ -2109,6 +2124,23 @@ namespace IronPython.Runtime.Operations {
                     }
                 }
                 SetTypeParameterOwner(context, typeParameters, created);
+            }
+
+            static string[] GetTypeParameterNames(
+                CodeContext context,
+                PythonTuple typeParameters) {
+                var names = new string[typeParameters.Count];
+                for (int i = 0; i < typeParameters.Count; i++) {
+                    names[i] = TryGetBoundAttr(
+                            context,
+                            typeParameters[i],
+                            "__name__",
+                            out object? name)
+                        && name is string parameterName
+                            ? parameterName
+                            : string.Empty;
+                }
+                return names;
             }
 
             static void SetTypeParameterOwner(
@@ -5844,7 +5876,7 @@ namespace IronPython.Runtime.Operations {
                         PythonExceptions.SyntaxWarning,
                         filename,
                         span.Start.Line,
-                        moduleName);
+                        moduleName ?? filename);
                 } catch (SyntaxWarningException warning) {
                     throw SyntaxError(
                         warning.Message,
@@ -5866,20 +5898,36 @@ namespace IronPython.Runtime.Operations {
         public static SyntaxErrorException SyntaxError(string format, params object?[] args) => new SyntaxErrorException(string.Format(format, args));
 
         public static SyntaxErrorException SyntaxError(string message, SourceUnit sourceUnit, SourceSpan span, int errorCode) {
-            switch (errorCode & ErrorCodes.ErrorMask) {
-                case ErrorCodes.IndentationError:
-                    return new IndentationException(message, sourceUnit, span, errorCode, Severity.FatalError);
-
-                case ErrorCodes.TabError:
-                    return new TabException(message, sourceUnit, span, errorCode, Severity.FatalError);
-
-                default:
-                    var res = new SyntaxErrorException(message, sourceUnit, span, errorCode, Severity.FatalError);
-                    if ((errorCode & ErrorCodes.NoCaret) != 0) {
-                        res.Data[PythonContext._syntaxErrorNoCaret] = ScriptingRuntimeHelpers.True;
-                    }
-                    return res;
+            SyntaxErrorException result = (errorCode & (
+                    ErrorCodes.IndentationError
+                    | ErrorCodes.TabError))
+                switch {
+                    ErrorCodes.IndentationError =>
+                        new IndentationException(
+                            message,
+                            sourceUnit,
+                            span,
+                            errorCode,
+                            Severity.FatalError),
+                    ErrorCodes.TabError =>
+                        new TabException(
+                            message,
+                            sourceUnit,
+                            span,
+                            errorCode,
+                            Severity.FatalError),
+                    _ => new SyntaxErrorException(
+                        message,
+                        sourceUnit,
+                        span,
+                        errorCode,
+                        Severity.FatalError)
+                };
+            if ((errorCode & ErrorCodes.NoCaret) != 0) {
+                result.Data[PythonContext._syntaxErrorNoCaret] =
+                    ScriptingRuntimeHelpers.True;
             }
+            return result;
         }
 
         public static SyntaxErrorException BadSourceEncodingError(string message, int line, string path) {

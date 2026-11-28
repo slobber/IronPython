@@ -389,6 +389,26 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 throw PythonOps.SyntaxError(
                     "bare * has associated type comment");
             }
+            if (mode == "single"
+                && TryGetTopLevelIndent(
+                    sourceUnit.GetCode(),
+                    out int indent,
+                    out int indentLine,
+                    out int indentColumn)) {
+                var start = new SourceLocation(
+                    indent,
+                    indentLine,
+                    indentColumn);
+                throw PythonOps.SyntaxError(
+                    "unexpected indent",
+                    sourceUnit,
+                    new SourceSpan(start, new SourceLocation(
+                        indent + 1,
+                        indentLine,
+                        indentColumn + 1)),
+                    ErrorCodes.IndentationError
+                        | ErrorCodes.NoCaret);
+            }
 
             bool inheritContext = GetCompilerInheritance(dont_inherit);
             CompileFlags cflags = GetCompilerFlags(iflags);
@@ -405,7 +425,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 opts.Interpreted = false;
             }
 
-            if (!System.IO.File.Exists(sourceUnit.Path)) {
+            if (!astOnly
+                && !System.IO.File.Exists(sourceUnit.Path)) {
                 WarnCodeGeneration(
                     context,
                     sourceUnit,
@@ -424,6 +445,47 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 optimizeValue,
                     module as string,
                     optimizedAst);
+        }
+
+        private static bool TryGetTopLevelIndent(
+            string source,
+            out int indent,
+            out int line,
+            out int column) {
+            indent = 0;
+            line = 1;
+            column = 1;
+            for (int lineStart = 0;
+                lineStart < source.Length;
+                line++) {
+                int lineEnd = source.IndexOfAny(
+                    new[] { '\r', '\n' },
+                    lineStart);
+                if (lineEnd < 0) lineEnd = source.Length;
+                int content = lineStart;
+                while (content < lineEnd
+                    && source[content] is ' ' or '\t') {
+                    content++;
+                }
+                if (content < lineEnd) {
+                    if (content == lineStart) {
+                        return false;
+                    }
+                    indent = content;
+                    column = content - lineStart + 1;
+                    return true;
+                }
+                lineStart = lineEnd;
+                if (lineStart < source.Length
+                    && source[lineStart] == '\r') {
+                    lineStart++;
+                }
+                if (lineStart < source.Length
+                    && source[lineStart] == '\n') {
+                    lineStart++;
+                }
+            }
+            return false;
         }
 
         private static void WarnCodeGeneration(
@@ -535,16 +597,41 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             // Whitespace after a BOM is not skipped (CPython behavior).
             int skip = 0;
             while (skip < bytes.Length && (bytes[skip] == (byte)' ' || bytes[skip] == (byte)'\t')) skip++;
+            if (skip + 3 <= bytes.Length
+                && bytes[skip] == 0xEF
+                && bytes[skip + 1] == 0xBB
+                && bytes[skip + 2] == 0xBF) {
+                skip += 3;
+            }
 
             var sourceUnit = context.LanguageContext.CreateSourceUnit(
                 new MemoryStreamContentProvider(context.LanguageContext, bytes, skip, bytes.Length - skip, "<string>"),
                 "<string>",
                 SourceCodeKind.Expression);
-            WarnCodeGeneration(context, sourceUnit, sourceUnit.GetCode(), globals);
-            PythonCompilerOptions compilerOptions = GetRuntimeGeneratedCodeCompilerOptions(context, inheritContext: true, cflags: 0);
-            compilerOptions.Module |= ModuleOptions.LightThrow;
-            compilerOptions.Module &= ~ModuleOptions.ModuleBuiltins;
-            var code = FunctionCode.FromSourceUnit(sourceUnit, compilerOptions, register: false);
+            FunctionCode code;
+            try {
+                WarnCodeGeneration(
+                    context,
+                    sourceUnit,
+                    sourceUnit.GetCode(),
+                    globals);
+                PythonCompilerOptions compilerOptions =
+                    GetRuntimeGeneratedCodeCompilerOptions(
+                        context,
+                        inheritContext: true,
+                        cflags: 0);
+                compilerOptions.Module |= ModuleOptions.LightThrow;
+                compilerOptions.Module &= ~ModuleOptions.ModuleBuiltins;
+                code = FunctionCode.FromSourceUnit(
+                    sourceUnit,
+                    compilerOptions,
+                    register: false);
+            } catch (Exception ex) when (
+                ex is DecoderFallbackException
+                || ex.GetPythonException()
+                    is PythonExceptions._UnicodeDecodeError) {
+                throw PythonOps.SyntaxError(ex.Message);
+            }
 
             return eval(context, code, globals, locals);
         }
@@ -1133,6 +1220,11 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 return adapter.Backing;
             }
 
+            if (dict._storage is RuntimeVariablesDictionaryStorage {
+                    IsClassNamespace: false
+                }) {
+                return new PythonDictionary(dict);
+            }
             return context.Dict;
         }
 
