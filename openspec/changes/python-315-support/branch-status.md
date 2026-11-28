@@ -172,3 +172,18 @@ Last full `net10.0` IronPython regression pass on 2026-11-28:
 The CPython `test_patma` import now passes `_tokenize` and reaches an `enum.py`
 metaclass iteration failure before test execution. Continue with the standard
 library startup/runtime fixes rather than substituting a test-only runner.
+
+Local Windows `net10.0` checkpoint on 2026-11-28:
+
+- `test_call`: 188 tests, all applicable tests pass (182 skipped by existing
+  CPython-internal/platform gates).
+- `test_builtin`: 132 tests pass, with 13 skipped and 5 expected failures.
+- `test_complex`: 38 tests pass, with one `_testcapi` skip.
+- `frozendict` constructor, subclass, merge, hash, pickle, and iterator
+  coverage passes (13 tests, one CPython-internal skip).
+- `test_fstring`: 96 tests are reached; failures are down to the REPL
+  buffer-resize debug case, one file-level SyntaxWarning presentation case,
+  and `yield` inside a formatted value.
+
+Do not mark tasks 19.1, 19.2, 19.4, or 19.12 complete until the remaining
+f-string cases and the full Windows framework/architecture matrix pass.
