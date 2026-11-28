@@ -131,14 +131,22 @@ namespace IronPython.Runtime.Operations {
 
 
         private static void AddFinalizer(CodeContext/*!*/ context, PythonType dt, object newObject) {
-            // check if object has finalizer...
-            if (dt.TryResolveSlot(context, "__del__", out _)) {
+            // System types with a managed finalizer already have a deterministic
+            // teardown path. Registering a second Python finalizer creates a
+            // self-referencing finalization cycle and delays the managed finalizer.
+            if (dt.TryResolveSlot(context, "__del__", out _)
+                && !(dt.IsSystemType && HasManagedFinalizer(dt.UnderlyingSystemType))) {
                 IWeakReferenceable iwr = context.LanguageContext.ConvertToWeakReferenceable(newObject);
                 Debug.Assert(iwr != null);
 
                 InstanceFinalizer nif = new InstanceFinalizer(context, newObject);
                 iwr.SetFinalizer(new WeakRefTracker(iwr, nif, nif));
             }
+        }
+
+        private static bool HasManagedFinalizer(Type type) {
+            MethodInfo finalizer = type.GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic);
+            return finalizer is not null && finalizer.DeclaringType != typeof(object);
         }
 
         private static object GetTypeNew(CodeContext/*!*/ context, PythonType dt) {

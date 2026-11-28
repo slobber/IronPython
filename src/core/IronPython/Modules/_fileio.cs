@@ -558,7 +558,18 @@ namespace IronPython.Modules {
             #region ICodeFormattable Members
 
             public string __repr__(CodeContext/*!*/ context) {
-                return string.Format("<_io.FileIO name={0} mode='{1}'>", PythonOps.Repr(context, name), mode);
+                var infinite = PythonOps.GetAndCheckInfinite(this);
+                if (infinite is null) return "...";
+                int index = infinite.Count;
+                infinite.Add(this);
+                try {
+                    return string.Format(
+                        "<_io.FileIO name={0} mode='{1}'>",
+                        PythonOps.Repr(context, name),
+                        mode);
+                } finally {
+                    infinite.RemoveAt(index);
+                }
             }
 
             #endregion

@@ -92,16 +92,33 @@ namespace IronPython.Modules {
         [PythonType, DontMapGetMemberNamesToDir]
         public class _IOBase : IDisposable, IEnumerator<object>, IEnumerable<object>, IWeakReferenceable, IDynamicMetaObjectProvider, IPythonExpandable {
             private bool _closed;
+            private bool _usePythonFinalizer;
             internal CodeContext/*!*/ context;
 
             public _IOBase(CodeContext/*!*/ context) {
                 this.context = context;
+                _usePythonFinalizer = !DynamicHelpers.GetPythonType(this).IsSystemType;
             }
 
             #region Public API
 
             public void __del__(CodeContext/*!*/ context) {
-                close(context);
+                PythonType pythonType = DynamicHelpers.GetPythonType(this);
+                PythonType ioBaseType = DynamicHelpers.GetPythonTypeFromType(typeof(_IOBase));
+                if (pythonType.TryLookupSlot(context, "__del__", out PythonTypeSlot delSlot)
+                    && ioBaseType.TryLookupSlot(context, "__del__", out PythonTypeSlot ioBaseDelSlot)
+                    && !ReferenceEquals(delSlot, ioBaseDelSlot)) {
+                    PythonOps.Invoke(context, this, "close");
+                    return;
+                }
+
+                MethodInfo closeHelper = GetType().GetMethod(
+                    NewTypeMaker.BaseMethodPrefix + "close",
+                    BindingFlags.Public | BindingFlags.Instance,
+                    binder: null,
+                    types: new[] { typeof(CodeContext) },
+                    modifiers: null);
+                closeHelper?.Invoke(this, new object[] { context });
             }
 
             public _IOBase __enter__() {
@@ -111,6 +128,25 @@ namespace IronPython.Modules {
 
             public void __exit__(CodeContext/*!*/ context, [NotNone] params object[] excinfo) {
                 close(context);
+            }
+
+            internal string FormatBufferedRepr(CodeContext/*!*/ context, string typeName) {
+                List<object> infinite = PythonOps.GetAndCheckInfinite(this);
+                if (infinite is null) {
+                    throw PythonOps.RuntimeError("maximum recursion depth exceeded");
+                }
+
+                int index = infinite.Count;
+                infinite.Add(this);
+                try {
+                    string name = string.Empty;
+                    if (PythonOps.TryGetBoundAttr(this, "name", out object nameObj)) {
+                        name = $" name={PythonOps.Repr(context, nameObj)}";
+                    }
+                    return $"<_io.{typeName}{name}>";
+                } finally {
+                    infinite.RemoveAt(index);
+                }
             }
 
 #nullable enable
@@ -311,9 +347,14 @@ namespace IronPython.Modules {
             #endregion
 
             ~_IOBase() {
+                if (_usePythonFinalizer) {
+                    return;
+                }
+
                 try {
                     close(context);
-                } catch { }
+                } catch {
+                }
             }
 
             #region IEnumerator<object> Members
@@ -1067,11 +1108,7 @@ namespace IronPython.Modules {
             #endregion
 
             public string __repr__(CodeContext/*!*/ context) {
-                string name = string.Empty;
-                if (PythonOps.TryGetBoundAttr(this, "name", out var nameObj))
-                    name = $" name={PythonOps.Repr(context, nameObj)}";
-
-                return $"<_io.BufferedReader{name}>";
+                return FormatBufferedRepr(context, "BufferedReader");
             }
 
             #region IDynamicMetaObjectProvider Members
@@ -1416,11 +1453,7 @@ namespace IronPython.Modules {
             #endregion
 
             public string __repr__(CodeContext/*!*/ context) {
-                string name = string.Empty;
-                if (PythonOps.TryGetBoundAttr(this, "name", out var nameObj))
-                    name = $" name={PythonOps.Repr(context, nameObj)}";
-
-                return $"<_io.BufferedWriter{name}>";
+                return FormatBufferedRepr(context, "BufferedWriter");
             }
 
             #region IDynamicMetaObjectProvider Members
@@ -1440,6 +1473,8 @@ namespace IronPython.Modules {
             private Bytes _readBuf;
             private int _readBufPos;
             private List<byte> _writeBuf;
+            private bool _closed;
+            private bool _closing;
 
             internal static BufferedRandom Create(CodeContext/*!*/ context,
                 _IOBase raw,
@@ -1496,12 +1531,22 @@ namespace IronPython.Modules {
             #region _BufferedIOMixin
 
             public override void close(CodeContext/*!*/ context) {
-                if (!closed) {
+                if (_closed || _closing) {
+                    return;
+                }
+
+                _closing = true;
+                try {
                     try {
                         flush(context);
                     } finally {
-                        _inner.close(context);
+                        _closed = true;
+                        if (_inner is not null && !ReferenceEquals(_inner, this)) {
+                            _inner.close(context);
+                        }
                     }
+                } finally {
+                    _closing = false;
                 }
             }
 
@@ -1535,7 +1580,7 @@ namespace IronPython.Modules {
             }
 
             public override bool closed {
-                get { return _inner.closed; }
+                get { return _closed || _inner.closed; }
             }
 
             public object name {
@@ -1548,6 +1593,10 @@ namespace IronPython.Modules {
                 get {
                     return PythonOps.GetBoundAttr(context, _inner, "mode");
                 }
+            }
+
+            public string __repr__(CodeContext/*!*/ context) {
+                return FormatBufferedRepr(context, "BufferedRandom");
             }
 
             public override int fileno(CodeContext/*!*/ context) {
@@ -2689,15 +2738,26 @@ namespace IronPython.Modules {
 
 #nullable enable
             public string __repr__(CodeContext/*!*/ context) {
-                string name = string.Empty;
-                if (PythonOps.TryGetBoundAttr(buffer, "name", out var nameObj))
-                    name = $" name={PythonOps.Repr(context, nameObj)}";
+                List<object>? infinite = PythonOps.GetAndCheckInfinite(this);
+                if (infinite is null) {
+                    throw PythonOps.RuntimeError("maximum recursion depth exceeded");
+                }
 
-                string mode = string.Empty;
-                if (PythonOps.TryGetBoundAttr(this, "mode", out var modeObj))
-                    mode = $" mode={PythonOps.Repr(context, modeObj)}";
+                int index = infinite.Count;
+                infinite.Add(this);
+                try {
+                    string name = string.Empty;
+                    if (PythonOps.TryGetBoundAttr(buffer, "name", out object? nameObj))
+                        name = $" name={PythonOps.Repr(context, nameObj)}";
 
-                return $"<_io.TextIOWrapper{name}{mode} encoding='{_encoding}'>";
+                    string mode = string.Empty;
+                    if (PythonOps.TryGetBoundAttr(this, "mode", out object? modeObj))
+                        mode = $" mode={PythonOps.Repr(context, modeObj)}";
+
+                    return $"<_io.TextIOWrapper{name}{mode} encoding='{_encoding}'>";
+                } finally {
+                    infinite.RemoveAt(index);
+                }
             }
 #nullable restore
 
