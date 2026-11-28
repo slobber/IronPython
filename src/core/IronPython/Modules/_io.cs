@@ -3097,6 +3097,9 @@ namespace IronPython.Modules {
             if (modes.Count < mode.Length || !_validModes.IsSupersetOf(modes)) {
                 throw PythonOps.ValueError("invalid mode: '{0}'", mode);
             }
+            if (modes.Contains('U')) {
+                throw PythonOps.ValueError("invalid mode: '{0}'", mode);
+            }
 
             bool reading = modes.Contains('r');
             bool writing = modes.Contains('w');
@@ -3105,14 +3108,6 @@ namespace IronPython.Modules {
             bool text = modes.Contains('t');
             bool binary = modes.Contains('b');
             bool creating = modes.Contains('x');
-            if (modes.Contains('U')) {
-                if (creating || writing || appending || updating) {
-                    // error message from Python 3.6
-                    throw PythonOps.ValueError("mode U cannot be combined with 'x', 'w', 'a', or '+'");
-                }
-                PythonOps.Warn(context, PythonExceptions.DeprecationWarning, "'U' mode is deprecated");
-                reading = true;
-            }
             if (text && binary) {
                 throw PythonOps.ValueError("can't have text and binary mode at once");
             }
