@@ -629,6 +629,20 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             throw PythonOps.NotImplementedError("IronPython does not support sys.getcheckinterval");
         }
 
+        private static double _switchInterval = 0.005;
+
+        public static double getswitchinterval() {
+            return _switchInterval;
+        }
+
+        public static void setswitchinterval(double interval) {
+            if (double.IsNaN(interval) || interval <= 0) {
+                throw PythonOps.ValueError(
+                    "interval must be positive");
+            }
+            _switchInterval = interval;
+        }
+
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Usage", "CA1801:ReviewUnusedParameters", MessageId = "value")]
         public static void setcheckinterval(int value) {
             throw PythonOps.NotImplementedError("IronPython does not support sys.setcheckinterval");

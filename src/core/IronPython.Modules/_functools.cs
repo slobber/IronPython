@@ -42,13 +42,13 @@ namespace IronPython.Modules {
             return ret;
         }
 
-        public static object? reduce(CodeContext/*!*/ context, SiteLocalStorage<CallSite<Func<CallSite, CodeContext, object?, object?, object?, object?>>> siteData, object? func, object? seq, object? initializer) {
+        public static object? reduce(CodeContext/*!*/ context, SiteLocalStorage<CallSite<Func<CallSite, CodeContext, object?, object?, object?, object?>>> siteData, object? func, object? seq, object? initial) {
             IEnumerator i = PythonOps.GetEnumerator(context, seq);
             EnsureReduceData(context, siteData);
 
             CallSite<Func<CallSite, CodeContext, object?, object?, object?, object?>> site = siteData.Data;
 
-            object? ret = initializer;
+            object? ret = initial;
             while (i.MoveNext()) {
                 ret = site.Target(site, context, func, ret, i.Current);
             }
