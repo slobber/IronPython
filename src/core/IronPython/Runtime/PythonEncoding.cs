@@ -1033,7 +1033,8 @@ namespace IronPython.Runtime {
     internal class PythonSurrogatePassEncoding : PythonEncoding {
         private const ushort SurrogateRangeStart = 0xd800;
         private const ushort SurrogateRangeEnd = 0xdfff;
-        private const byte Utf8LeadByte = 0b_1110_0000;
+        private const byte Utf8LeadByte = 0b_1110_1101;
+        private const byte Utf8ThreeByteLeadByte = 0b_1110_0000;
         private const byte Utf8LeadBytePayload = 0b_1111;
         private const byte Utf8ContByte = 0b_10_000000;
         private const byte Utf8ContBytePayload = 0b_111111;
@@ -1200,9 +1201,21 @@ namespace IronPython.Runtime {
                         fallbackChars = new char[(_buffer.Length + numBytes) / bytesPerChar];
                         for (int i = 0; i < numBytes; i++) {
                             _buffer.AddByte(bytesUnknown[i]);
+                            int position = _buffer.Length - 1;
+                            byte current = _buffer.Bytes[position];
+                            if (position == 0 && current != Utf8LeadByte) {
+                                Throw(_buffer.TrimmedBytes(), _buffer.Index);
+                            }
+                            if (position == 1 && ((current & ~Utf8ContBytePayload) != Utf8ContByte
+                                || (current & Utf8ContBytePayload) < 0x20)) {
+                                Throw(_buffer.TrimmedBytes(), _buffer.Index);
+                            }
+                            if (position == 2 && (current & ~Utf8ContBytePayload) != Utf8ContByte) {
+                                Throw(_buffer.TrimmedBytes(), _buffer.Index);
+                            }
                             if (_buffer.Length == bytesPerChar) {
                                 byte[] bytes = _buffer.Bytes;
-                                if ((bytes[0] & ~Utf8LeadBytePayload) != Utf8LeadByte
+                                if ((bytes[0] & ~Utf8LeadBytePayload) != Utf8ThreeByteLeadByte
                                  || (bytes[1] & ~Utf8ContBytePayload) != Utf8ContByte
                                  || (bytes[2] & ~Utf8ContBytePayload) != Utf8ContByte) {
                                     Throw(bytes, _buffer.Index);
