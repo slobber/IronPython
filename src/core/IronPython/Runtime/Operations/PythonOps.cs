@@ -885,8 +885,9 @@ namespace IronPython.Runtime.Operations {
                     ? yi
                     : (BigInteger)y;
                 if (exponent < 0) {
-                    BigInteger modulus = BigInteger.Abs(
-                        z is int zi ? zi : (BigInteger)z);
+                    BigInteger signedModulus =
+                        z is int zi ? zi : (BigInteger)z;
+                    BigInteger modulus = BigInteger.Abs(signedModulus);
                     if (modulus.IsOne) return 0;
                     BigInteger baseValue = x is int xi ? xi : (BigInteger)x;
                     baseValue = ((baseValue % modulus) + modulus) % modulus;
@@ -894,10 +895,13 @@ namespace IronPython.Runtime.Operations {
                         throw PythonOps.ValueError(
                             "base is not invertible for the given modulus");
                     }
-                    return BigInteger.ModPow(
+                    BigInteger result = BigInteger.ModPow(
                         inverse,
                         BigInteger.Negate(exponent),
                         modulus);
+                    return signedModulus.Sign < 0 && !result.IsZero
+                        ? result - modulus
+                        : result;
                 }
             }
             if (x is int ix && y is int iy && z is int iz) {

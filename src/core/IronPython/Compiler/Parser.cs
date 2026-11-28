@@ -3193,7 +3193,7 @@ namespace IronPython.Compiler {
                         SkipBalancedParenthesis();
                         e = new ErrorExpression();
                     } else {
-                        e = ParseTest();
+                        e = ParseNamedExprTest();
                     }
                     if (MaybeEat(TokenKind.Colon)) {
                         e = FinishSlice(e, e.StartIndex);

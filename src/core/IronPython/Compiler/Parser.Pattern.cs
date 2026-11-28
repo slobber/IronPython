@@ -60,7 +60,7 @@ namespace IronPython.Compiler {
 
             if (MaybeEat(TokenKind.KeywordAs)) {
                 int captureStart = _lookahead.Span.Start;
-                Expression target = ParseTest();
+                Expression target = ParsePatternDottedName();
                 NameExpression? capture = null;
                 if (target is NameExpression { Name: "_" }) {
                     ReportSyntaxError(

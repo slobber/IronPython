@@ -75,12 +75,14 @@ namespace IronPython.Runtime.Operations {
                             throw new InvalidOperationException(); // unreachable
                     }
                 case string s:
+                    ValidateIntegerStringLength(s, @base);
                     if (LiteralParser.TryParseIntegerSign(s.AsSpan(FindStart(s, @base)), @base, out result)) {
                         return result;
                     } else {
                         throw PythonOps.ValueError($"invalid literal for int() with base {@base}: {PythonOps.Repr(context, s)}");
                     }
                 case Extensible<string> es:
+                    ValidateIntegerStringLength(es.Value, @base);
                     if (TryInvokeInt(context, o, out result) || LiteralParser.TryParseIntegerSign(es.Value.AsSpan(FindStart(es.Value, @base)), @base, out result)) {
                         return result;
                     } else {
@@ -176,6 +178,7 @@ namespace IronPython.Runtime.Operations {
                     ?? throw PythonOps.TypeErrorForBadInstance("int() argument must be a string, a bytes-like object or a number, not '{0}'", x);
 
                 var text = buf.AsReadOnlySpan().MakeString();
+                ValidateIntegerStringLength(text, @base);
                 if (!LiteralParser.TryParseIntegerSign(text.AsSpan(FindStart(text, @base)), @base, out value))
                     throw PythonOps.ValueError($"invalid literal for int() with base {@base}: {new Bytes(x).__repr__(context)}");
             }
@@ -238,6 +241,52 @@ namespace IronPython.Runtime.Operations {
                 }
             }
             return i;
+        }
+
+        internal static void ValidateIntegerStringLength(
+            string text,
+            int radix) {
+            int limit = IronPython.Modules.SysModule.get_int_max_str_digits();
+            if (limit == 0) return;
+
+            int first = 0;
+            while (first < text.Length && char.IsWhiteSpace(text[first])) {
+                first++;
+            }
+            if (first < text.Length && text[first] is '+' or '-') {
+                first++;
+            }
+
+            int effectiveRadix = radix;
+            if (effectiveRadix == 0) {
+                effectiveRadix = 10;
+                if (first + 1 < text.Length && text[first] == '0') {
+                    effectiveRadix = text[first + 1] switch {
+                        'x' or 'X' => 16,
+                        'o' or 'O' => 8,
+                        'b' or 'B' => 2,
+                        _ => 10
+                    };
+                }
+            }
+            if ((effectiveRadix & (effectiveRadix - 1)) == 0
+                && effectiveRadix > 0) {
+                return;
+            }
+
+            if (first + 1 < text.Length
+                && text[first] == '0'
+                && text[first + 1] is 'x' or 'X' or 'o' or 'O' or 'b' or 'B') {
+                first += 2;
+            }
+
+            int digits = 0;
+            for (int index = first; index < text.Length; index++) {
+                if (text[index] == '_') continue;
+                if (++digits > limit) {
+                    ThrowIntegerStringConversionLimit(limit);
+                }
+            }
         }
 
         private static bool IsInt32(this BigInteger self)
