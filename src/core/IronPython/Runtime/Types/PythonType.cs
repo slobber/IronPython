@@ -2430,6 +2430,13 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 }
             }
 
+            if (UnderlyingSystemType == typeof(PythonList)) {
+                // list reflects the sequence protocol but CPython does not
+                // expose a dedicated __radd__ slot on the built-in type.
+                keys.Remove("__radd__");
+                keys["__class_getitem__"] = "__class_getitem__";
+            }
+
             return AddInstanceMembers(self, keys, res);
         }
 
