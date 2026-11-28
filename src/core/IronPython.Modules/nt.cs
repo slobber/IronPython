@@ -991,6 +991,12 @@ namespace IronPython.Modules {
                     s = fs = new FileStream(path, fileMode, access, FileShare.ReadWrite, NoBuffering, options);
                 }
                 rs ??= s;
+                if ((flags & O_APPEND) != 0) {
+                    s.Seek(0L, SeekOrigin.End);
+                    if (!ReferenceEquals(rs, s)) {
+                        rs.Seek(0L, SeekOrigin.End);
+                    }
+                }
 
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
                     int fd = fs!.SafeFileHandle.DangerousGetHandle().ToInt32();
@@ -1001,9 +1007,12 @@ namespace IronPython.Modules {
                     if (!ReferenceEquals(fs, rs)) {
                         rs.Seek(fs.Position, SeekOrigin.Begin);
                     }
-                    return context.LanguageContext.FileManager.Add(fd, new(rs, s));
+                    return context.LanguageContext.FileManager.Add(
+                        fd,
+                        new StreamBox(rs, s, (flags & O_APPEND) != 0));
                 } else {
-                    return context.LanguageContext.FileManager.Add(new(rs, s));
+                    return context.LanguageContext.FileManager.Add(
+                        new StreamBox(rs, s, (flags & O_APPEND) != 0));
                 }
             } catch (Exception e) {
                 throw ToPythonException(e, path);
@@ -2496,7 +2505,7 @@ the 'status' value."),
         }
 
         private static FileMode FileModeFromFlags(int flags) {
-            if ((flags & O_APPEND) != 0) return FileMode.Append;
+            if ((flags & O_APPEND) != 0) return FileMode.OpenOrCreate;
             if ((flags & O_EXCL) != 0) {
                 if ((flags & O_CREAT) != 0) {
                     return FileMode.CreateNew;

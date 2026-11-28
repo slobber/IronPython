@@ -30,15 +30,21 @@ namespace IronPython.Runtime {
         private Stream _readStream;
         private Stream _writeStream;
 
-        public StreamBox(Stream readStream, Stream writeStream) {
+        public StreamBox(
+            Stream readStream,
+            Stream writeStream,
+            bool appendMode = false) {
             _readStream = readStream;
             _writeStream = writeStream;
+            AppendMode = appendMode;
         }
 
-        public StreamBox(Stream stream) : this(stream, stream) { }
+        public StreamBox(Stream stream, bool appendMode = false)
+            : this(stream, stream, appendMode) { }
 
         public StreamBox(StreamBox streams) : this(streams._readStream, streams._writeStream) {
             StreamType = streams.StreamType;
+            AppendMode = streams.AppendMode;
         }
 
         public StreamBox(Stream stream, ConsoleStreamType streamType) : this(stream) {
@@ -47,6 +53,7 @@ namespace IronPython.Runtime {
 
         public Stream ReadStream => _readStream;
         public Stream WriteStream => _writeStream;
+        public bool AppendMode { get; }
 
         public int Id {
             get => _id;
@@ -143,6 +150,9 @@ namespace IronPython.Runtime {
         }
 
         public int Write(IPythonBuffer buffer) {
+            if (AppendMode) {
+                _writeStream.Seek(0, SeekOrigin.End);
+            }
             int count;
 #if NETCOREAPP
             ReadOnlySpan<byte> bytes = buffer.AsReadOnlySpan();
