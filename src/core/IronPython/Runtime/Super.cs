@@ -185,16 +185,22 @@ namespace IronPython.Runtime {
 
                 string helperName = NewTypeMaker.BaseMethodPrefix + name;
                 foreach (MethodInfo method in selfClrType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)) {
-                    if (method.Name == helperName) {
+                    ParameterInfo[] parameters = method.GetParameters();
+                    if (!method.IsStatic
+                        && method.Name == helperName
+                        && (parameters.Length == 0
+                            || (parameters.Length == 1 && parameters[0].ParameterType == typeof(CodeContext)))) {
                         baseMethod = method;
                         break;
                     }
                 }
 
                 if (baseMethod is not null) {
+                    bool takesContext = baseMethod.GetParameters().Length == 1;
                     value = new Func<CodeContext, object?>(callContext => {
-                        baseMethod.Invoke(self, new object[] { callContext });
-                        return null;
+                        return baseMethod.Invoke(
+                            self,
+                            takesContext ? new object[] { callContext } : Array.Empty<object>());
                     });
                     return true;
                 }
