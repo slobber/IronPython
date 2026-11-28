@@ -660,9 +660,35 @@ namespace IronPython.Compiler {
                         MarkTokenEnd();
 
                         var errorEnd = new SourceLocation(BufferTokenEnd.Index - 1, BufferTokenEnd.Line, IndexToLocation(_tokenStartIndex).Column + _tokenEndIndex - _tokenStartIndex - 1);
-                        ReportSyntaxError(new SourceSpan(errorEnd, errorEnd), Resources.EofInTripleQuotedString, ErrorCodes.SyntaxError | ErrorCodes.IncompleteToken);
+                        string message = isTemplate
+                            ? "unterminated triple-quoted t-string literal"
+                            : Resources.EofInTripleQuotedString;
+                        ReportSyntaxError(new SourceSpan(errorEnd, errorEnd), message, ErrorCodes.SyntaxError | ErrorCodes.IncompleteToken);
+                        if (isTemplate) {
+                            return new ErrorToken(message);
+                        }
                     } else {
                         MarkTokenEnd();
+                    }
+
+                    if (isTemplate) {
+                        string contents = GetTokenSubstring(
+                            startAdd,
+                            TokenLength - startAdd - endAdd);
+                        string trimmedContents = contents.TrimEnd();
+                        string message = formatNesting > 0
+                            ? trimmedContents.Contains('!')
+                                ? "t-string: expecting '}', or format specs"
+                                : HasTemplateExpression(contents)
+                                ? "t-string: expecting '}'"
+                                : "'{' was never closed"
+                            : "unterminated t-string literal";
+                        ReportSyntaxError(
+                            BufferTokenSpan,
+                            message,
+                            ErrorCodes.SyntaxError
+                                | ErrorCodes.IncompleteToken);
+                        return new ErrorToken(message);
                     }
 
                     UnexpectedEndOfString(isTriple, isTriple);
@@ -688,6 +714,23 @@ namespace IronPython.Compiler {
                         }
                     }
                 } else if (isFormatted && formatNesting > 0 && (ch == '\'' || ch == '"')) {
+                    if (isTemplate) {
+                        MarkTokenEnd();
+                        string partial = GetTokenSubstring(
+                            startAdd,
+                            TokenLength - startAdd - endAdd)
+                            .TrimEnd();
+                        if (partial.EndsWith(':')
+                            && partial.Contains('!')) {
+                            string message =
+                                "t-string: expecting '}', or format specs";
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                message,
+                                ErrorCodes.SyntaxError);
+                            return new ErrorToken(message);
+                        }
+                    }
                     inNestedString = true;
                     nestedQuote = (char)ch;
                     if (NextChar(nestedQuote)) {
@@ -726,6 +769,17 @@ namespace IronPython.Compiler {
                         BufferBack();
 
                         MarkTokenEnd();
+                        if (isTemplate) {
+                            string message = isTriple
+                                ? "unterminated triple-quoted t-string literal"
+                                : "unterminated t-string literal";
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                message,
+                                ErrorCodes.SyntaxError
+                                    | ErrorCodes.IncompleteToken);
+                            return new ErrorToken(message);
+                        }
                         UnexpectedEndOfString(isTriple, isTriple);
 
                         string incompleteContents = GetTokenSubstring(startAdd, TokenLength - startAdd - endAdd - 1);
@@ -2167,6 +2221,12 @@ namespace IronPython.Compiler {
         private void ClearInvalidChars() {
             for (int i = 0; i < _start; i++) _buffer[i] = '\0';
             for (int i = _end; i < _buffer.Length; i++) _buffer[i] = '\0';
+        }
+
+        private static bool HasTemplateExpression(string contents) {
+            int brace = contents.LastIndexOf('{');
+            return brace >= 0
+                && contents[(brace + 1)..].Trim().Length != 0;
         }
 
         #endregion

@@ -18,7 +18,10 @@ namespace IronPython.Compiler.Ast {
 
     public class ConstantExpression : Expression, IInstructionProvider {
         public ConstantExpression(object value) {
-            Value = value;
+            Value = value is string text
+                && IsIdentifierText(text)
+                    ? string.Intern(text)
+                    : value;
         }
 
         public object Value { get; }
@@ -66,6 +69,21 @@ namespace IronPython.Compiler.Ast {
         internal override object GetConstantValue() => Value;
 
         internal override bool IsConstant => true;
+
+        private static bool IsIdentifierText(string value) {
+            if (value.Length == 0
+                || value[0] != '_'
+                    && !char.IsLetter(value[0])) {
+                return false;
+            }
+            for (int i = 1; i < value.Length; i++) {
+                if (value[i] != '_'
+                    && !char.IsLetterOrDigit(value[i])) {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         #region IInstructionProvider Members
 

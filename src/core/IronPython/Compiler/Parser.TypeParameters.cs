@@ -91,8 +91,19 @@ namespace IronPython.Compiler {
             string name = ReadName() ?? string.Empty;
 
             Expression? bound = null;
+            IReadOnlyList<Expression>? constraints = null;
+            string? constraintsSource = null;
             if (MaybeEat(TokenKind.Colon)) {
-                bound = ParseTest();
+                Expression boundOrConstraints = ParseTest();
+                Expression unwrapped = boundOrConstraints is ParenthesisExpression parenthesis
+                    ? parenthesis.Expression
+                    : boundOrConstraints;
+                if (unwrapped is TupleExpression tuple) {
+                    constraints = tuple.Items;
+                    constraintsSource = GetSourceText(tuple.IndexSpan);
+                } else {
+                    bound = boundOrConstraints;
+                }
                 if (kind != "TypeVar") {
                     ReportSyntaxError(
                         "only type variables may have bounds");
@@ -114,7 +125,9 @@ namespace IronPython.Compiler {
                 kind,
                 name,
                 bound,
-                defaultValue);
+                defaultValue,
+                constraints,
+                constraintsSource);
             result.SetLoc(_globalParent, start, GetEnd());
             return result;
         }

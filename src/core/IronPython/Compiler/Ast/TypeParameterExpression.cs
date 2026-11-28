@@ -4,6 +4,8 @@
 
 #nullable enable
 
+using System.Collections.Generic;
+
 using MSAst = System.Linq.Expressions;
 
 namespace IronPython.Compiler.Ast {
@@ -15,11 +17,15 @@ namespace IronPython.Compiler.Ast {
             string kind,
             string name,
             Expression? bound,
-            Expression? defaultValue) {
+            Expression? defaultValue,
+            IReadOnlyList<Expression>? constraints = null,
+            string? constraintsSource = null) {
             Kind = kind;
             Name = name;
             Bound = bound;
             DefaultValue = defaultValue;
+            Constraints = constraints ?? System.Array.Empty<Expression>();
+            ConstraintsSource = constraintsSource;
         }
 
         public string Kind { get; }
@@ -29,6 +35,10 @@ namespace IronPython.Compiler.Ast {
         public Expression? Bound { get; }
 
         public Expression? DefaultValue { get; }
+
+        public IReadOnlyList<Expression> Constraints { get; }
+
+        private string? ConstraintsSource { get; }
 
         internal PythonVariable? PythonVariable { get; set; }
 
@@ -40,6 +50,8 @@ namespace IronPython.Compiler.Ast {
                 Ast.Constant(Name),
                 Ast.Constant(Bound is not null),
                 ToObject(Bound),
+                Ast.Constant(ConstraintsSource is not null),
+                Ast.Constant(ConstraintsSource ?? string.Empty, typeof(string)),
                 Ast.Constant(DefaultValue is not null),
                 ToObject(DefaultValue));
         }
@@ -58,5 +70,6 @@ namespace IronPython.Compiler.Ast {
             => expression is null
                 ? Ast.Constant(null, typeof(object))
                 : AstUtils.Convert(expression, typeof(object));
+
     }
 }

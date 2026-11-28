@@ -12,17 +12,26 @@ using IronPython.Runtime.Operations;
 
 namespace IronPython.Modules {
     internal static class AstOptimizer {
-        internal static void Optimize(_ast.AST root) {
-            Visit(root, DefaultContext.Default);
+        internal static void Optimize(
+            _ast.AST root,
+            int optimizeLevel) {
+            Visit(
+                root,
+                DefaultContext.Default,
+                optimizeLevel);
         }
 
-        private static void Visit(_ast.AST node, CodeContext context) {
+        private static void Visit(
+            _ast.AST node,
+            CodeContext context,
+            int optimizeLevel) {
             if (node is _ast.Match match) {
                 foreach (object matchCaseObject in match.cases) {
                     if (matchCaseObject is _ast.match_case matchCase) {
                         matchCase.pattern = OptimizePattern(
                             matchCase.pattern,
-                            context);
+                            context,
+                            optimizeLevel);
                     }
                 }
             }
@@ -39,7 +48,10 @@ namespace IronPython.Modules {
 
                 if (value is _ast.expr expression) {
                     _ast.expr replacement =
-                        OptimizeExpression(expression, context);
+                        OptimizeExpression(
+                            expression,
+                            context,
+                            optimizeLevel);
                     if (!ReferenceEquals(replacement, expression)) {
                         PythonOps.SetAttr(
                             context,
@@ -47,45 +59,70 @@ namespace IronPython.Modules {
                             fieldName,
                             replacement);
                     }
-                    Visit(replacement, context);
+                    Visit(
+                        replacement,
+                        context,
+                        optimizeLevel);
                 } else if (value is PythonList list) {
                     for (int i = 0; i < list.Count; i++) {
                         if (list[i] is _ast.expr item) {
                             _ast.expr replacement =
-                                OptimizeExpression(item, context);
+                                OptimizeExpression(
+                                    item,
+                                    context,
+                                    optimizeLevel);
                             list[i] = replacement;
-                            Visit(replacement, context);
+                            Visit(
+                                replacement,
+                                context,
+                                optimizeLevel);
                         } else if (list[i] is _ast.AST child) {
-                            Visit(child, context);
+                            Visit(
+                                child,
+                                context,
+                                optimizeLevel);
                         }
                     }
                 } else if (value is _ast.AST child) {
-                    Visit(child, context);
+                    Visit(
+                        child,
+                        context,
+                        optimizeLevel);
                 }
+            }
+
+            if (optimizeLevel >= 2) {
+                RemoveDocstring(node);
             }
         }
 
         private static _ast.pattern OptimizePattern(
             _ast.pattern pattern,
-            CodeContext context) {
+            CodeContext context,
+            int optimizeLevel) {
             switch (pattern) {
                 case _ast.MatchValue matchValue:
                     matchValue.value = OptimizeExpression(
                         matchValue.value,
-                        context);
+                        context,
+                        optimizeLevel);
                     break;
                 case _ast.MatchMapping matchMapping:
                     for (int i = 0; i < matchMapping.keys.Count; i++) {
                         if (matchMapping.keys[i] is _ast.expr key) {
                             matchMapping.keys[i] = OptimizeExpression(
                                 key,
-                                context);
+                                context,
+                                optimizeLevel);
                         }
                     }
                     for (int i = 0; i < matchMapping.patterns.Count; i++) {
                         if (matchMapping.patterns[i] is _ast.pattern child) {
                             matchMapping.patterns[i] =
-                                OptimizePattern(child, context);
+                                OptimizePattern(
+                                    child,
+                                    context,
+                                    optimizeLevel);
                         }
                     }
                     break;
@@ -93,7 +130,10 @@ namespace IronPython.Modules {
                     for (int i = 0; i < matchSequence.patterns.Count; i++) {
                         if (matchSequence.patterns[i] is _ast.pattern child) {
                             matchSequence.patterns[i] =
-                                OptimizePattern(child, context);
+                                OptimizePattern(
+                                    child,
+                                    context,
+                                    optimizeLevel);
                         }
                     }
                     break;
@@ -101,25 +141,37 @@ namespace IronPython.Modules {
                     for (int i = 0; i < matchClass.patterns.Count; i++) {
                         if (matchClass.patterns[i] is _ast.pattern child) {
                             matchClass.patterns[i] =
-                                OptimizePattern(child, context);
+                                OptimizePattern(
+                                    child,
+                                    context,
+                                    optimizeLevel);
                         }
                     }
                     for (int i = 0; i < matchClass.kwd_patterns.Count; i++) {
                         if (matchClass.kwd_patterns[i] is _ast.pattern child) {
                             matchClass.kwd_patterns[i] =
-                                OptimizePattern(child, context);
+                                OptimizePattern(
+                                    child,
+                                    context,
+                                    optimizeLevel);
                         }
                     }
                     break;
                 case _ast.MatchAs matchAs when matchAs.pattern is not null:
                     matchAs.pattern =
-                        OptimizePattern(matchAs.pattern, context);
+                        OptimizePattern(
+                            matchAs.pattern,
+                            context,
+                            optimizeLevel);
                     break;
                 case _ast.MatchOr matchOr:
                     for (int i = 0; i < matchOr.patterns.Count; i++) {
                         if (matchOr.patterns[i] is _ast.pattern child) {
                             matchOr.patterns[i] =
-                                OptimizePattern(child, context);
+                                OptimizePattern(
+                                    child,
+                                    context,
+                                    optimizeLevel);
                         }
                     }
                     break;
@@ -129,7 +181,15 @@ namespace IronPython.Modules {
 
         private static _ast.expr OptimizeExpression(
             _ast.expr expression,
-            CodeContext context) {
+            CodeContext context,
+            int optimizeLevel) {
+            if (optimizeLevel >= 1
+                && expression is _ast.Name {
+                    id: "__debug__"
+                }) {
+                return CreateConstant(false, expression);
+            }
+
             if (expression is _ast.BinOp { op: _ast.Mod } formatOperation) {
                 _ast.expr formatted =
                     TryOptimizePercentFormat(formatOperation);
@@ -139,6 +199,37 @@ namespace IronPython.Modules {
             }
 
             return FoldConstants(expression);
+        }
+
+        private static void RemoveDocstring(_ast.AST node) {
+            PythonList? body = node switch {
+                _ast.Module module => module.body,
+                _ast.FunctionDef function => function.body,
+                _ast.AsyncFunctionDef function => function.body,
+                _ast.ClassDef @class => @class.body,
+                _ => null,
+            };
+            if (body is null
+                || body.Count == 0
+                || body[0] is not _ast.Expr {
+                    value: _ast.Constant {
+                        value: string
+                    }
+                } expression) {
+                return;
+            }
+
+            body.RemoveAt(0);
+            if (body.Count == 0) {
+                var pass = new _ast.Pass();
+                int line = expression.lineno;
+                int column = expression.col_offset;
+                pass.__dict__["lineno"] = line;
+                pass.__dict__["col_offset"] = column;
+                pass.__dict__["end_lineno"] = line;
+                pass.__dict__["end_col_offset"] = column + 4;
+                body.Add(pass);
+            }
         }
 
         private static _ast.expr TryOptimizePercentFormat(

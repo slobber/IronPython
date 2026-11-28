@@ -62,6 +62,7 @@ namespace IronPython.Compiler {
         private bool _fromFutureAllowed;
         private string _privatePrefix;
         private bool _parsingStarted, _allowIncomplete;
+        internal bool AllowTopLevelAwait { get; set; }
         private bool _inLoop, _inFinally, _inFinallyLoop;
         private bool _hasNamedExpressions, _hasStarExpressions;
         private SourceCodeReader _sourceReader;
@@ -2185,7 +2186,8 @@ namespace IronPython.Compiler {
             var isAsync = MaybeEat(TokenKind.KeywordAwait);
             if (isAsync) {
                 FunctionDefinition current = CurrentFunction;
-                if (current is null || !current.IsAsync) {
+                if (!AllowTopLevelAwait
+                    && (current is null || !current.IsAsync)) {
                     ReportSyntaxError("'await' outside async function");
                 }
 #if !FEATURE_NET_ASYNC
@@ -2283,6 +2285,35 @@ namespace IronPython.Compiler {
                     this.DoParseTemplateString(
                         templateToken.Image.AsSpan(),
                         templateToken.isRaw);
+                List<string> strings = new(template.Strings);
+                List<TemplateInterpolation> interpolations =
+                    new(template.Interpolations);
+                List<int> stringStarts = new(template.StringStarts);
+                bool merged = false;
+                while (PeekToken() is FormattedStringToken {
+                    IsTemplate: true
+                } nextTemplateToken) {
+                    merged = true;
+                    NextToken();
+                    TemplateStringExpression nextTemplate =
+                        this.DoParseTemplateString(
+                            nextTemplateToken.Image.AsSpan(),
+                            nextTemplateToken.isRaw);
+                    strings[^1] += nextTemplate.Strings[0];
+                    strings.AddRange(nextTemplate.Strings.Skip(1));
+                    interpolations.AddRange(nextTemplate.Interpolations);
+                    stringStarts.AddRange(nextTemplate.StringStarts.Skip(1));
+                }
+                if (PeekToken() is FormattedStringToken or ConstantValueToken) {
+                    ReportSyntaxError(
+                        "cannot mix t-string literals with string or bytes literals");
+                }
+                if (merged) {
+                    template = new TemplateStringExpression(
+                        strings.ToArray(),
+                        interpolations.ToArray(),
+                        stringStarts.ToArray());
+                }
                 template.SetLoc(
                     _globalParent,
                     _token.Span.Start,
@@ -2309,6 +2340,11 @@ namespace IronPython.Compiler {
             // process the rest of the tokens
             t = PeekToken();
             while (t is FormattedStringToken fst) {
+                if (fst.IsTemplate) {
+                    ReportSyntaxError(
+                        "cannot mix t-string literals with string or bytes literals");
+                    break;
+                }
                 s = ParseFormattedString(fst, s, expressions);
                 NextToken();
                 t = PeekToken();
@@ -2330,6 +2366,11 @@ namespace IronPython.Compiler {
                 if (stop) break;
 
                 while (t is FormattedStringToken fst) {
+                    if (fst.IsTemplate) {
+                        ReportSyntaxError(
+                            "cannot mix t-string literals with string or bytes literals");
+                        break;
+                    }
                     s = ParseFormattedString(fst, s, expressions);
                     NextToken();
                     t = PeekToken();
@@ -2370,7 +2411,10 @@ namespace IronPython.Compiler {
                     break;
                 }
             }
-            if (t is FormattedStringToken) {
+            if (t is FormattedStringToken { IsTemplate: true }) {
+                ReportSyntaxError(
+                    "cannot mix t-string literals with string or bytes literals");
+            } else if (t is FormattedStringToken) {
                 ReportSyntaxError("cannot mix bytes and nonbytes literals");
             }
             return s;
@@ -2561,7 +2605,7 @@ namespace IronPython.Compiler {
                 }
 
                 // Generator expression
-                if (PeekToken(Tokens.KeywordForToken)) {
+                if (IsCompForStart()) {
                     a = ParseGeneratorExpression(e);
                     Eat(TokenKind.RightParenthesis);
                     a.SetLoc(_globalParent, start, GetEnd());
@@ -2856,7 +2900,7 @@ namespace IronPython.Compiler {
                     if (MaybeEat(TokenKind.Comma)) {
                         // "(" expression "," ...
                         ret = FinishExpressionListAsExpr(expr);
-                    } else if (PeekToken(Tokens.KeywordForToken)) {
+                    } else if (IsCompForStart()) {
                         // "(" expression "for" ...
                         if (expr is StarredExpression) ReportSyntaxError(expr.StartIndex, expr.EndIndex, "iterable unpacking cannot be used in comprehension");
                         ret = ParseGeneratorExpression(expr);
@@ -2887,11 +2931,11 @@ namespace IronPython.Compiler {
         //
         //  "for" has NOT been eaten before entering this method
         private Expression ParseGeneratorExpression(Expression expr) {
-            ForStatement root = ParseGenExprFor();
+            Statement root = ParseGenExprFor();
             Statement current = root;
 
             for (; ; ) {
-                if (PeekToken(Tokens.KeywordForToken)) {
+                if (IsCompForStart()) {
                     current = NestGenExpr(current, ParseGenExprFor());
                 } else if (PeekToken(Tokens.KeywordIfToken)) {
                     current = NestGenExpr(current, ParseGenExprIf());
@@ -2921,10 +2965,22 @@ namespace IronPython.Compiler {
             func.HeaderIndex = root.EndIndex;
 
             //  Transform the root "for" statement
-            Expression outermost = root.List;
+            Expression outermost = root switch {
+                ForStatement statement => statement.List,
+                AsyncForStatement statement => statement.List,
+                _ => throw new InvalidOperationException(
+                    "Unexpected generator expression iterator."),
+            };
             NameExpression ne = new NameExpression("__gen_$_parm__");
             ne.SetLoc(_globalParent, outermost.IndexSpan);
-            root.List = ne;
+            switch (root) {
+                case ForStatement statement:
+                    statement.List = ne;
+                    break;
+                case AsyncForStatement statement:
+                    statement.List = ne;
+                    break;
+            }
 
             GeneratorExpression ret = new GeneratorExpression(func, outermost);
             ret.SetLoc(_globalParent, expr.StartIndex, GetEnd());
@@ -2934,6 +2990,8 @@ namespace IronPython.Compiler {
         private static Statement NestGenExpr(Statement current, Statement nested) {
             if (current is ForStatement fes) {
                 fes.Body = nested;
+            } else if (current is AsyncForStatement asyncFor) {
+                asyncFor.Body = nested;
             } else if (current is IfStatement ifs) {
                 ifs.Tests[0].Body = nested;
             }
@@ -2941,8 +2999,18 @@ namespace IronPython.Compiler {
         }
 
         // "for" exprlist "in" or_test
-        private ForStatement ParseGenExprFor() {
+        private Statement ParseGenExprFor() {
             var start = GetStart();
+            bool isAsync = PeekToken(TokenKind.KeywordAsync);
+            int asyncStart = start;
+            if (isAsync) {
+                FunctionDefinition current = CurrentFunction;
+                if (current == null || !current.IsAsync) {
+                    ReportSyntaxError(
+                        "'async for' outside async function");
+                }
+                Eat(TokenKind.KeywordAsync);
+            }
             Eat(TokenKind.KeywordFor);
             bool trailingComma;
             List<Expression> l = ParseExprList(out trailingComma);
@@ -2952,11 +3020,31 @@ namespace IronPython.Compiler {
             Expression expr = null;
             expr = ParseOrTest();
 
-            ForStatement gef = new ForStatement(lhs, expr, null, null);
             var end = GetEnd();
-            gef.SetLoc(_globalParent, start, end);
-            gef.HeaderIndex = end;
-            return gef;
+            if (isAsync) {
+                var asyncFor = new AsyncForStatement(
+                    lhs,
+                    expr,
+                    null,
+                    null) {
+                    HeaderIndex = end
+                };
+                asyncFor.SetLoc(
+                    _globalParent,
+                    asyncStart,
+                    end);
+                return asyncFor;
+            }
+
+            var statement = new ForStatement(
+                lhs,
+                expr,
+                null,
+                null) {
+                HeaderIndex = end
+            };
+            statement.SetLoc(_globalParent, start, end);
+            return statement;
         }
 
         //  genexpr_if: "if" test_nocond
@@ -3012,7 +3100,7 @@ namespace IronPython.Compiler {
                         }
                         var expr = ParseStarExpr();
 
-                        if (PeekToken(Tokens.KeywordForToken)) {
+                        if (IsCompForStart()) {
                             if (!first) ReportSyntaxError("invalid syntax");
                         }
 
@@ -3031,7 +3119,7 @@ namespace IronPython.Compiler {
                             }
                             Expression e2 = ParseTest();
 
-                            if (PeekToken(Tokens.KeywordForToken)) {
+                            if (IsCompForStart()) {
                                 if (!first) {
                                     ReportSyntaxError("invalid syntax");
                                 }
@@ -3049,7 +3137,7 @@ namespace IronPython.Compiler {
                                 first = true;
                             }
 
-                            if (PeekToken(Tokens.KeywordForToken)) {
+                            if (IsCompForStart()) {
                                 if (!first) {
                                     ReportSyntaxError("invalid syntax");
                                 }
@@ -3137,7 +3225,7 @@ namespace IronPython.Compiler {
             iters.Add(firstFor);
 
             while (true) {
-                if (PeekToken(Tokens.KeywordForToken)) {
+                if (IsCompForStart()) {
                     iters.Add(ParseCompFor());
                 } else if (PeekToken(Tokens.KeywordIfToken)) {
                     iters.Add(ParseCompIf());
@@ -3151,8 +3239,17 @@ namespace IronPython.Compiler {
 
         // comp_for: 'for' exprlist 'in' or_test [comp_iter]
         private ComprehensionFor ParseCompFor() {
+            int start = GetStart();
+            bool isAsync = PeekToken(TokenKind.KeywordAsync);
+            if (isAsync) {
+                FunctionDefinition current = CurrentFunction;
+                if (current == null || !current.IsAsync) {
+                    ReportSyntaxError(
+                        "'async for' outside async function");
+                }
+                Eat(TokenKind.KeywordAsync);
+            }
             Eat(TokenKind.KeywordFor);
-            var start = GetStart();
             bool trailingComma;
             List<Expression> l = ParseExprList(out trailingComma);
 
@@ -3169,11 +3266,20 @@ namespace IronPython.Compiler {
 
             Expression list = ParseOrTest();
 
-            ComprehensionFor ret = new ComprehensionFor(lhs, list);
+            ComprehensionFor ret = new ComprehensionFor(
+                lhs,
+                list,
+                isAsync);
 
             ret.SetLoc(_globalParent, start, GetEnd());
             return ret;
         }
+
+        private bool IsCompForStart()
+            => PeekToken(Tokens.KeywordForToken)
+                || PeekToken(TokenKind.KeywordAsync)
+                    && PeekLookahead(1).Token.Kind
+                        == TokenKind.KeywordFor;
 
         // testlist_comp: (test|star_expr) ( comp_for | (',' (test|star_expr))* [','] )
         private Expression FinishListValue() {
@@ -3195,7 +3301,7 @@ namespace IronPython.Compiler {
                     // (comp_for | (',' (test|star_expr))* [','] )
 
                     // comp_for
-                    if (PeekToken(Tokens.KeywordForToken)) {
+                    if (IsCompForStart()) {
                         // although it's calling ParseCompIter(), because the peek token is a FOR it is going to
                         // do the right thing.
                         if (expr is StarredExpression) ReportSyntaxError(expr.StartIndex, expr.EndIndex, "iterable unpacking cannot be used in comprehension");

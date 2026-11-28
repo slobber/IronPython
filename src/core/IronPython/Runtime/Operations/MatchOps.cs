@@ -55,7 +55,18 @@ namespace IronPython.Runtime.Operations {
             CodeContext context,
             object cls,
             int positionalCount) {
-            if (!PythonOps.TryGetBoundAttr(context, cls, "__match_args__", out object? value)) {
+            bool found = PythonOps.TryGetBoundAttr(
+                context,
+                cls,
+                "__match_args__",
+                out object? value);
+            if ((!found || value is not PythonTuple)
+                && cls is PythonType pythonType) {
+                value = IronPython.Modules._ast.GetMatchArgs(
+                    pythonType);
+                found = value is not null;
+            }
+            if (!found) {
                 if (positionalCount == 0) {
                     return System.Array.Empty<string>();
                 }

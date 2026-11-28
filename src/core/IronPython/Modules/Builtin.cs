@@ -202,8 +202,14 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             string sfilename = PythonOps.FsPathDecoded(context, filename);
             ValidateCompileMode(mode);
 
+            if (source is not _ast.mod) {
+                throw PythonOps.TypeError(
+                    "compile() arg 1 must be a string, bytes or AST object");
+            }
+
             bool astOnly = flags != null && (Converter.ConvertToInt32(flags) & _ast.PyCF_ONLY_AST) != 0;
 
+            source = _ast.OptimizeAst(source, optimize);
             if (astOnly) {
                 return source;
             } else {
@@ -242,7 +248,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 flags,
                 dont_inherit,
                 _feature_version,
-                optimize);
+                optimize,
+                module);
         }
 
         [Documentation("")] // provided by first overload
@@ -275,7 +282,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 flags,
                 dont_inherit,
                 _feature_version,
-                optimize);
+                optimize,
+                module);
         }
 
         private static SourceCodeKind ValidateCompileMode(string mode) {
@@ -295,12 +303,16 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             object? flags,
             bool dont_inherit,
             int featureVersion,
-            int optimize) {
+            int optimize,
+            object? module) {
             bool astOnly = false;
             int iflags = flags != null ? Converter.ConvertToInt32(flags) : 0;
             if ((iflags & _ast.PyCF_ONLY_AST) != 0) {
                 astOnly = true;
-                iflags &= ~_ast.PyCF_ONLY_AST;
+                iflags &= ~(
+                    _ast.PyCF_ONLY_AST
+                    | (_ast.PyCF_OPTIMIZED_AST
+                        & ~_ast.PyCF_ONLY_AST));
             }
 
             bool inheritContext = GetCompilerInheritance(dont_inherit);
@@ -324,7 +336,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                     opts,
                     mode,
                     (iflags & _ast.PyCF_TYPE_COMMENTS) != 0,
-                    optimize > 0);
+                    optimize,
+                    module as string);
         }
 
         public static PythonType complex => TypeCache.Complex;
@@ -1688,6 +1701,9 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             if ((cflags & CompileFlags.CO_FUTURE_GENERATOR_STOP) != 0) {
                 langFeat |= ModuleOptions.GeneratorStop;
             }
+            if ((cflags & CompileFlags.CO_FUTURE_ANNOTATIONS) != 0) {
+                langFeat |= ModuleOptions.FutureAnnotations;
+            }
             pco.Module |= langFeat;
 
             // The options created this way never creates
@@ -1706,9 +1722,16 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         /// <summary> Returns the default compiler flags or the flags the user specified. </summary>
         private static CompileFlags GetCompilerFlags(int flags) {
             CompileFlags cflags = (CompileFlags)flags;
+            CompileFlags astFlags = (CompileFlags)(
+                _ast.PyCF_SOURCE_IS_UTF8
+                | _ast.PyCF_IGNORE_COOKIE
+                | _ast.PyCF_TYPE_COMMENTS
+                | _ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
+                | _ast.PyCF_ALLOW_INCOMPLETE_INPUT);
             if ((cflags & ~(CompileFlags.CO_NESTED | CompileFlags.CO_GENERATOR_ALLOWED | CompileFlags.CO_FUTURE_DIVISION | CompileFlags.CO_DONT_IMPLY_DEDENT |
                 CompileFlags.CO_FUTURE_ABSOLUTE_IMPORT | CompileFlags.CO_FUTURE_WITH_STATEMENT | CompileFlags.CO_FUTURE_PRINT_FUNCTION |
-                CompileFlags.CO_FUTURE_UNICODE_LITERALS | CompileFlags.CO_FUTURE_BARRY_AS_BDFL | CompileFlags.CO_FUTURE_GENERATOR_STOP)) != 0) {
+                CompileFlags.CO_FUTURE_UNICODE_LITERALS | CompileFlags.CO_FUTURE_BARRY_AS_BDFL | CompileFlags.CO_FUTURE_GENERATOR_STOP |
+                CompileFlags.CO_FUTURE_ANNOTATIONS | astFlags)) != 0) {
                 throw PythonOps.ValueError("unrecognized flags");
             }
 

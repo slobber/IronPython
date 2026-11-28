@@ -33,7 +33,7 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo MatchGetMappingRest = GetMethod((Func<CodeContext, object, object[], object>)MatchOps.GetMappingRest);
         public static readonly MethodInfo MakeInterpolation = GetMethod((Func<object, string, string, object, object>)PythonOps.MakeInterpolation);
         public static readonly MethodInfo MakeTemplate = GetMethod((Func<string[], object[], object>)PythonOps.MakeTemplate);
-        public static readonly MethodInfo MakeTypeParameter = GetMethod((Func<CodeContext, string, string, bool, object, bool, object, object>)PythonOps.MakeTypeParameter);
+        public static readonly MethodInfo MakeTypeParameter = GetMethod((Func<CodeContext, string, string, bool, object, bool, string, bool, object, object>)PythonOps.MakeTypeParameter);
         public static readonly MethodInfo MakeTypeAlias = GetMethod((Func<CodeContext, string, object, object[], object>)PythonOps.MakeTypeAlias);
         public static readonly MethodInfo SetFunctionTypeParameters = GetMethod((Func<CodeContext, object, PythonTuple, object>)PythonOps.SetFunctionTypeParameters);
         public static readonly MethodInfo SaveName = GetMethod((Func<CodeContext, string, PythonTuple>)PythonOps.SaveName);

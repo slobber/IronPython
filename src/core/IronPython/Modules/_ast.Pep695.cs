@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 using IronPython.Compiler.Ast;
@@ -286,7 +287,6 @@ namespace IronPython.Modules {
                             ? null
                             : AST.Convert(matchCase.Guard),
                         ConvertStatements(matchCase.Body));
-                    converted.SetSourceLocation(matchCase);
                     cases.Add(converted);
                 }
             }
@@ -534,6 +534,30 @@ namespace IronPython.Modules {
 
         private static type_param ConvertTypeParameter(
             TypeParameterExpression typeParameter) {
+            expr bound = typeParameter.Bound is null
+                ? null
+                : AST.Convert(typeParameter.Bound);
+            if (typeParameter.Constraints.Count != 0) {
+                var constraintTuple = new TupleExpression(
+                    false,
+                    typeParameter.Constraints.ToArray());
+                int constraintStart = typeParameter.Constraints
+                    .Min(item => item.StartIndex) - 1;
+                int constraintEnd = typeParameter.Constraints
+                    .Max(item => item.EndIndex) + 1;
+                constraintTuple.SetLoc(
+                    _conversionGlobalParent!,
+                    constraintStart,
+                    constraintEnd);
+                bound = AST.Convert(constraintTuple);
+                SourceLocation endLocation =
+                    _conversionGlobalParent!
+                        .IndexToLocation(constraintEnd);
+                bound.SetEndLocation(
+                    endLocation.Line,
+                    endLocation.Column - 1);
+            }
+
             type_param converted = typeParameter.Kind switch {
                 "ParamSpec" => new ParamSpec(
                     typeParameter.Name,
@@ -547,9 +571,7 @@ namespace IronPython.Modules {
                         : AST.Convert(typeParameter.DefaultValue)),
                 _ => new TypeVar(
                     typeParameter.Name,
-                    typeParameter.Bound is null
-                        ? null
-                        : AST.Convert(typeParameter.Bound),
+                    bound,
                     typeParameter.DefaultValue is null
                         ? null
                         : AST.Convert(typeParameter.DefaultValue))
@@ -575,9 +597,44 @@ namespace IronPython.Modules {
             }
             PythonList converted = new(decorators.Count);
             foreach (CompilerExpression decorator in decorators) {
-                converted.Add(AST.Convert(decorator));
+                expr convertedDecorator = AST.Convert(decorator);
+                if (_conversionSource is not null) {
+                    int lineStart = FindLineStart(
+                        decorator.Start.Line);
+                    int marker = _conversionSource.IndexOf(
+                        '@',
+                        lineStart);
+                    if (marker >= 0) {
+                        int decoratorStart = marker + 1;
+                        convertedDecorator.SetSourceSpan(
+                            decoratorStart,
+                            decorator.EndIndex);
+                        if (convertedDecorator.col_offset == 0) {
+                            convertedDecorator.ShiftSourceLocation(
+                                0,
+                                1);
+                        }
+                    }
+                }
+                converted.Add(convertedDecorator);
             }
             return converted;
+        }
+
+        private static int FindLineStart(int line) {
+            int lineStart = 0;
+            for (int current = 1;
+                current < line && lineStart < _conversionSource.Length;
+                current++) {
+                int newline = _conversionSource.IndexOf(
+                    '\n',
+                    lineStart);
+                if (newline < 0) {
+                    return lineStart;
+                }
+                lineStart = newline + 1;
+            }
+            return lineStart;
         }
 
         private static CompilerPattern[] RevertPatterns(PythonList patterns) {

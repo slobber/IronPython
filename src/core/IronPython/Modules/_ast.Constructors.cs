@@ -54,6 +54,39 @@ namespace IronPython.Modules {
                 ["TypeVarTuple"] = Set("default_value"),
             };
 
+        private static readonly HashSet<string> SequenceFields =
+            Set(
+                "args",
+                "argtypes",
+                "bases",
+                "body",
+                "cases",
+                "comparators",
+                "decorator_list",
+                "defaults",
+                "dims",
+                "elts",
+                "finalbody",
+                "generators",
+                "handlers",
+                "ifs",
+                "items",
+                "keys",
+                "keywords",
+                "kw_defaults",
+                "kwd_attrs",
+                "kwd_patterns",
+                "kwonlyargs",
+                "names",
+                "ops",
+                "orelse",
+                "patterns",
+                "posonlyargs",
+                "targets",
+                "type_ignores",
+                "type_params",
+                "values");
+
         private static readonly PythonType ListType =
             DynamicHelpers.GetPythonTypeFromType(typeof(PythonList));
 
@@ -76,6 +109,21 @@ namespace IronPython.Modules {
             PythonTuple attributes) {
             BuiltinMetadata[type] = (fields, attributes);
         }
+
+        internal static bool IsOptionalField(
+            _ast.AST node,
+            string fieldName) {
+            string typeName = DynamicHelpers
+                .GetPythonType(node)
+                .Name;
+            return OptionalFields.TryGetValue(
+                    typeName,
+                    out HashSet<string>? fields)
+                && fields.Contains(fieldName);
+        }
+
+        internal static bool IsSequenceField(string fieldName)
+            => SequenceFields.Contains(fieldName);
 
         private static bool TryGetInheritedMetadata(
             Type type,
@@ -403,7 +451,7 @@ namespace IronPython.Modules {
                 1 => names[0],
                 2 => $"{names[0]} and {names[1]}",
                 _ => string.Join(", ", names.Take(names.Count - 1))
-                    + $" and {names[^1]}",
+                    + $", and {names[^1]}",
             };
         }
 
@@ -438,7 +486,7 @@ namespace IronPython.Modules {
                 return TypeCache.String;
             }
             if (propertyType == typeof(int)) {
-                return TypeCache.Int32;
+                return TypeCache.BigInteger;
             }
             if (propertyType == typeof(double)) {
                 return TypeCache.Double;

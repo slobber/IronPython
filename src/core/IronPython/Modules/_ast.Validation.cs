@@ -9,13 +9,31 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Text;
 
 using IronPython.Runtime;
 using IronPython.Runtime.Operations;
+using IronPython.Runtime.Types;
 
 namespace IronPython.Modules {
     internal static partial class AstNodeInitializer {
+        private static readonly HashSet<string> IdentifierFields =
+            new(StringComparer.Ordinal) {
+                "arg",
+                "asname",
+                "attr",
+                "id",
+                "module",
+                "name",
+                "names",
+                "rest",
+            };
+
         internal static void Validate(_ast.AST root) {
+            EnsureNoAbstractNodes(
+                root,
+                new HashSet<object>(
+                    ReferenceComparer.Instance));
             CodeContext context = DefaultContext.Default;
             Visit(
                 root,
@@ -23,10 +41,54 @@ namespace IronPython.Modules {
                 new HashSet<object>(ReferenceComparer.Instance));
         }
 
+        private static void EnsureNoAbstractNodes(
+            _ast.AST root,
+            HashSet<object> visited) {
+            if (!visited.Add(root)) {
+                return;
+            }
+            if (root.IsAbstractType) {
+                throw PythonOps.TypeError(
+                    "compile() expected a valid AST, but got {0}()",
+                    DynamicHelpers.GetPythonType(root).Name);
+            }
+
+            foreach (object? field in root._fields) {
+                if (field is not string fieldName
+                    || !root.TryGetFieldValue(
+                        fieldName,
+                        out object? value)) {
+                    continue;
+                }
+
+                if (value is _ast.AST child) {
+                    EnsureNoAbstractNodes(
+                        child,
+                        visited);
+                } else if (value is IEnumerable sequence
+                    && value is not string) {
+                    foreach (object? item in sequence) {
+                        if (item is _ast.AST itemNode) {
+                            EnsureNoAbstractNodes(
+                                itemNode,
+                                visited);
+                        }
+                    }
+                }
+            }
+        }
+
         private static void Visit(
             object? value,
             CodeContext context,
             HashSet<object> visiting) {
+            if (value is _ast.AST abstractNode
+                && abstractNode.IsAbstractType) {
+                throw PythonOps.TypeError(
+                    "compile() expected a valid AST, but got {0}()",
+                    DynamicHelpers.GetPythonType(abstractNode).Name);
+            }
+
             if (value is _ast.AST node) {
                 if (!visiting.Add(node)) {
                     throw PythonOps.RecursionError(
@@ -37,14 +99,43 @@ namespace IronPython.Modules {
                     node.ValidateSourceLocation();
                     ValidateNode(context, node);
                     foreach (object? field in node._fields) {
-                        if (field is not string fieldName
-                            || !PythonOps.TryGetBoundAttr(
+                        if (field is not string fieldName) {
+                            continue;
+                        }
+
+                        if (!PythonOps.TryGetBoundAttr(
                                 context,
                                 node,
                                 fieldName,
                                 out object? child)) {
+                            if (!AstNodeInitializer.IsOptionalField(
+                                    node,
+                                    fieldName)
+                                && !AllowsNullField(
+                                    node,
+                                    fieldName)) {
+                                throw PythonOps.ValueError(
+                                    "field '{0}' is required for {1}",
+                                    fieldName,
+                                    DynamicHelpers.GetPythonType(node).Name);
+                            }
                             continue;
                         }
+
+                        if (child is null
+                            && !AstNodeInitializer.IsOptionalField(
+                                node,
+                                fieldName)
+                            && !AllowsNullField(node, fieldName)) {
+                            throw PythonOps.ValueError(
+                                "field '{0}' is required for {1}",
+                                fieldName,
+                                DynamicHelpers.GetPythonType(node).Name);
+                        }
+                        ValidateIdentifierField(
+                            node,
+                            fieldName,
+                            child);
 
                         if (child is IEnumerable sequence
                             && child is not string
@@ -69,6 +160,12 @@ namespace IronPython.Modules {
         private static void ValidateNode(
             CodeContext context,
             _ast.AST node) {
+            if (node.IsAbstractType) {
+                throw PythonOps.TypeError(
+                    "compile() expected a valid AST, but got {0}()",
+                    DynamicHelpers.GetPythonType(node).Name);
+            }
+
             switch (node) {
                 case _ast.Module module:
                     break;
@@ -293,6 +390,10 @@ namespace IronPython.Modules {
                     }
                     break;
                 case _ast.YieldFrom expression:
+                    if (expression.value is null) {
+                        throw PythonOps.ValueError(
+                            "field 'value' is required for YieldFrom");
+                    }
                     CheckLoad(context, expression.value);
                     break;
                 case _ast.Compare expression:
@@ -352,6 +453,10 @@ namespace IronPython.Modules {
                     CheckLoad(context, keyword.value);
                     break;
                 case _ast.withitem item:
+                    if (item.context_expr is null) {
+                        throw PythonOps.ValueError(
+                            "field 'context_expr' is required for withitem");
+                    }
                     CheckLoad(context, item.context_expr);
                     if (item.optional_vars is not null) {
                         CheckTarget(
@@ -546,6 +651,10 @@ namespace IronPython.Modules {
                 if (value is not _ast.keyword keyword) {
                     throw PythonOps.ValueError("None disallowed");
                 }
+                if (keyword.value is null) {
+                    throw PythonOps.ValueError(
+                        "field 'value' is required for keyword");
+                }
                 CheckLoad(context, keyword.value);
             }
         }
@@ -560,6 +669,14 @@ namespace IronPython.Modules {
             foreach (object? generator in generators) {
                 if (generator is not _ast.comprehension comprehension) {
                     throw PythonOps.ValueError("None disallowed");
+                }
+                if (comprehension.target is null) {
+                    throw PythonOps.ValueError(
+                        "field 'target' is required for comprehension");
+                }
+                if (comprehension.iter is null) {
+                    throw PythonOps.ValueError(
+                        "field 'iter' is required for comprehension");
                 }
                 CheckTarget(
                     context,
@@ -690,15 +807,138 @@ namespace IronPython.Modules {
                 or double
                 or float
                 or Complex
-                or PythonTuple
-                or FrozenSetCollection
                 or IronPython.Runtime.Types.Ellipsis) {
+                return;
+            }
+
+            if (value is PythonTuple tuple) {
+                foreach (object? item in tuple) {
+                    ValidateConstant(item);
+                }
+                return;
+            }
+
+            if (value is FrozenSetCollection frozenSet) {
+                foreach (object? item in frozenSet) {
+                    ValidateConstant(item);
+                }
                 return;
             }
 
             throw PythonOps.TypeError(
                 "got an invalid type in Constant: {0}",
                 PythonOps.GetPythonTypeName(value));
+        }
+
+        private static bool AllowsNullField(
+            _ast.AST node,
+            string fieldName)
+            => fieldName == "value"
+                && node is _ast.Constant or _ast.MatchSingleton;
+
+        private static void ValidateIdentifierField(
+            _ast.AST node,
+            string fieldName,
+            object? value) {
+            if (!IdentifierFields.Contains(fieldName)
+                || node is _ast.TypeAlias && fieldName == "name"
+                || node is _ast.Import or _ast.ImportFrom
+                    && fieldName == "names"
+                || value is null) {
+                return;
+            }
+
+            if (value is string name) {
+                string normalizedName = name.Normalize(
+                    NormalizationForm.FormKC);
+                if (normalizedName is "True" or "False" or "None") {
+                    throw PythonOps.ValueError(
+                        "identifier field can't represent '{0}' constant",
+                        normalizedName);
+                }
+                return;
+            }
+
+            if (value is IEnumerable values) {
+                foreach (object? item in values) {
+                    ValidateIdentifierField(
+                        node,
+                        fieldName,
+                        item);
+                }
+                return;
+            }
+
+            throw PythonOps.TypeError(
+                "identifier must be of type str ({0}.{1}: {2})",
+                node.GetType().Name,
+                fieldName,
+                value.GetType().FullName);
+        }
+
+        internal static object NormalizeIdentifierValue(
+            string fieldName,
+            object value) {
+            if (IdentifierFields.Contains(fieldName)
+                && value is string name) {
+                return string.Intern(
+                    name.Normalize(
+                        NormalizationForm.FormKC));
+            }
+            return value;
+        }
+
+        internal static void NormalizeIdentifierFields(
+            _ast.AST root) {
+            var visited = new HashSet<object>(
+                ReferenceComparer.Instance);
+            var pending = new Stack<_ast.AST>();
+            pending.Push(root);
+            while (pending.Count != 0) {
+                _ast.AST node = pending.Pop();
+                if (!visited.Add(node)) {
+                    continue;
+                }
+                foreach (object field in node._fields) {
+                    if (field is not string fieldName
+                        || !PythonOps.TryGetBoundAttr(
+                            DefaultContext.Default,
+                            node,
+                            fieldName,
+                            out object? value)) {
+                        continue;
+                    }
+
+                    if (IdentifierFields.Contains(fieldName)
+                        && value is string name) {
+                        node.SetFieldValue(
+                            DefaultContext.Default,
+                            fieldName,
+                            NormalizeIdentifierValue(
+                                fieldName,
+                                name));
+                    }
+
+                    if (value is _ast.AST child) {
+                        pending.Push(child);
+                    } else if (value is IEnumerable sequence
+                        && value is not string) {
+                        int index = 0;
+                        foreach (object? item in sequence) {
+                            if (item is _ast.AST itemNode) {
+                                pending.Push(itemNode);
+                            } else if (IdentifierFields.Contains(fieldName)
+                                && item is string itemName
+                                && sequence is PythonList list) {
+                                list[index] = NormalizeIdentifierValue(
+                                    fieldName,
+                                    itemName);
+                            }
+                            index++;
+                        }
+                    }
+                }
+            }
         }
 
         private static bool IsMatchValueConstant(object? value)
@@ -750,6 +990,12 @@ namespace IronPython.Modules {
                 throw PythonOps.ValueError("None disallowed");
             }
 
+            if (expression.IsAbstractType) {
+                throw PythonOps.TypeError(
+                    "compile() expected a valid AST, but got {0}()",
+                    DynamicHelpers.GetPythonType(expression).Name);
+            }
+
             if (!PythonOps.TryGetBoundAttr(
                 context,
                 expression,
@@ -759,7 +1005,7 @@ namespace IronPython.Modules {
                     return;
                 }
                 throw PythonOps.ValueError(
-                    $"expression must have {expected} context");
+                    $"expression which can't be assigned to in {expected} context");
             }
 
             bool valid = expected switch {
