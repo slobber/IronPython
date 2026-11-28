@@ -2422,7 +2422,34 @@ namespace IronPython.Modules {
                 [NotNone] params object[] args)
                 => cls.CreateInstance(context);
 
-            public int _CHUNK_SIZE = 128;
+            private int _chunkSize = 128;
+
+            public object _CHUNK_SIZE {
+                get => _chunkSize;
+                set {
+                    if (!TryGetBigInt(PythonOps.Index(value), out BigInteger size)
+                        || size <= 0
+                        || size > int.MaxValue) {
+                        throw PythonOps.ValueError(
+                            "a strictly positive integer is required");
+                    }
+                    _chunkSize = (int)size;
+                }
+            }
+
+            [SpecialName]
+            public void DeleteMember(
+                CodeContext/*!*/ context,
+                [NotNone] string member) {
+                if (member == nameof(_CHUNK_SIZE)) {
+                    throw PythonOps.AttributeError(
+                        "_CHUNK_SIZE cannot be deleted");
+                }
+                throw PythonOps.AttributeError(
+                    "'{0}' object has no attribute '{1}'",
+                    PythonOps.GetPythonTypeName(this),
+                    member);
+            }
 
             internal _BufferedIOBase _bufferTyped;
             private object _buffer;
@@ -2508,14 +2535,42 @@ namespace IronPython.Modules {
                         throw PythonOps.ValueError("illegal newline value: {0}", newline);
                 }
 
+                if (encoding is not null && encoding.Contains('\0')) {
+                    throw PythonOps.ValueError("embedded null character");
+                }
+                if (encoding is not null && ContainsSurrogate(encoding)) {
+                    int index = FindSurrogate(encoding);
+                    throw PythonOps.UnicodeEncodeError(
+                        "encoding",
+                        encoding,
+                        index,
+                        index + 1,
+                        "surrogates not allowed");
+                }
                 encoding = text_encoding(context, encoding, stacklevel: 1);
                 if (string.Equals(encoding, "locale", StringComparison.OrdinalIgnoreCase)) {
-                    encoding = PythonLocale.PreferredEncoding;
+                    encoding = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                        ? "mbcs"
+                        : PythonLocale.PreferredEncoding;
                 }
 
                 if (errors == null) {
                     errors = "strict";
-                } else if (validateEncodingArguments
+                } else {
+                    if (errors.Contains('\0')) {
+                        throw PythonOps.ValueError("embedded null character");
+                    }
+                    if (ContainsSurrogate(errors)) {
+                        int index = FindSurrogate(errors);
+                        throw PythonOps.UnicodeEncodeError(
+                            "errors",
+                            errors,
+                            index,
+                            index + 1,
+                            "surrogates not allowed");
+                    }
+                }
+                if (validateEncodingArguments
                     && context.LanguageContext.PythonOptions.DevMode) {
                     LightExceptions.CheckAndThrow(
                         PythonOps.LookupEncodingError(context, errors));
@@ -2593,7 +2648,9 @@ namespace IronPython.Modules {
                         newEncoding,
                         "locale",
                         StringComparison.OrdinalIgnoreCase)) {
-                        newEncoding = PythonLocale.PreferredEncoding;
+                        newEncoding = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                            ? "mbcs"
+                            : PythonLocale.PreferredEncoding;
                     }
                     PythonOps.LookupTextEncoding(context, newEncoding, "codecs.lookup()");
 
@@ -2782,7 +2839,10 @@ namespace IronPython.Modules {
                     str = str.Replace("\n", _writeNL);
                 }
 
-                Bytes bytes = StringOps.encode(context, str, _encoding, _errors);
+                object encoder = _encoder ?? GetEncoder(context);
+                Bytes bytes = GetBytes(
+                    PythonOps.Invoke(context, encoder, "encode", str, false),
+                    "encoder returned non-bytes");
                 if (_pendingBom) {
                     _pendingBom = false;
                     bytes = Bytes.Concat(
@@ -3444,14 +3504,14 @@ namespace IronPython.Modules {
                 object chunkObj;
                 string callName;
                 if (_bufferTyped != null) {
-                    chunkObj = _bufferTyped.read1(context, _CHUNK_SIZE);
+                    chunkObj = _bufferTyped.read1(context, _chunkSize);
                     callName = "read1()";
                 } else {
                     if (PythonOps.TryGetBoundAttr(_buffer, "read1", out object read1)) {
-                        chunkObj = PythonCalls.Call(context, read1, _CHUNK_SIZE);
+                        chunkObj = PythonCalls.Call(context, read1, _chunkSize);
                         callName = "read1()";
                     } else {
-                        chunkObj = PythonOps.Invoke(context, _buffer, "read", _CHUNK_SIZE);
+                        chunkObj = PythonOps.Invoke(context, _buffer, "read", _chunkSize);
                         callName = "read()";
                     }
                 }
