@@ -4,6 +4,8 @@
 
 #nullable enable
 
+using System;
+
 using IronPython.Runtime;
 using IronPython.Runtime.Binding;
 
@@ -32,37 +34,34 @@ namespace IronPython.Compiler.Ast {
         internal string? AnnotationSource { get; set; }
 
         public override MSAst.Expression Reduce() {
-            MSAst.Expression assignment = Value is null
+            if (Parent is PythonAst or ClassDefinition
+                && Target is NameExpression name) {
+                MSAst.Expression annotation = Ast.Call(
+                    AstMethods.SetAnnotation,
+                    Parent.LocalContext,
+                    Ast.Constant(Parent is PythonAst),
+                    Ast.Constant(name.Name),
+                    Ast.Constant(
+                        GlobalParent.GetSourceText(Annotation.IndexSpan)),
+                    Ast.Lambda<Func<object>>(
+                        AstUtils.Convert(Annotation, typeof(object))),
+                    Ast.Constant(GlobalParent.FutureAnnotations));
+                return Value is null
+                    ? annotation
+                    : Ast.Block(
+                        annotation,
+                        Target.TransformSet(
+                            Span,
+                            Value,
+                            PythonOperationKind.None));
+            }
+
+            return Value is null
                 ? Empty()
                 : Target.TransformSet(
                     Span,
                     Value,
                     PythonOperationKind.None);
-
-            if (!Simple
-                || Target is not NameExpression name
-                || Parent is not (PythonAst or ClassDefinition)) {
-                return assignment;
-            }
-
-            MSAst.Expression addAnnotation = Ast.Call(
-                AstMethods.AddAnnotation,
-                Parent.LocalContext,
-                Ast.Constant(name.Name),
-                AstUtils.Convert(Annotation, typeof(object)));
-            if (AnnotationSource is not null) {
-                addAnnotation = Ast.TryCatch(
-                    addAnnotation,
-                    Ast.Catch(
-                        typeof(UnboundNameException),
-                        Ast.Call(
-                            AstMethods.AddAnnotation,
-                            Parent.LocalContext,
-                            Ast.Constant(name.Name),
-                            Ast.Constant(AnnotationSource))));
-            }
-
-            return Ast.Block(addAnnotation, assignment);
         }
 
         public override void Walk(PythonWalker walker) {

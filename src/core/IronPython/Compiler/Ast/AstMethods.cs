@@ -87,7 +87,12 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo UnpackIterable = GetMethod((Func<CodeContext, object, int, int, object>)PythonOps.UnpackIterable);
         public static readonly MethodInfo GetGlobalContext = GetMethod((Func<CodeContext, CodeContext>)PythonOps.GetGlobalContext);
         public static readonly MethodInfo GetParentContextFromFunction = GetMethod((Func<PythonFunction, CodeContext>)PythonOps.GetParentContextFromFunction);
-        public static readonly MethodInfo MakeFunction = GetMethod((Func<CodeContext, FunctionCode, object, object[], PythonDictionary, PythonDictionary, object>)PythonOps.MakeFunction);
+        public static readonly MethodInfo MakeAnnotationFunction = GetMethod((Func<string[], string[], Func<object>[], bool, AnnotationFunction>)PythonOps.MakeAnnotationFunction);
+        public static readonly MethodInfo MakeLazyAnnotationFunction = GetMethod((Func<CodeContext, PythonDictionary, string[], string[], Func<object>[], bool, AnnotationFunction>)PythonOps.MakeLazyAnnotationFunction);
+        public static readonly MethodInfo GetLocalSnapshot = GetMethod((Func<CodeContext, PythonDictionary>)PythonOps.GetLocalSnapshot);
+        public static readonly MethodInfo MakeAnnotationLocals = GetMethod((Func<CodeContext, string[], ClosureCell[], PythonDictionary>)PythonOps.MakeAnnotationLocals);
+        public static readonly MethodInfo SetAnnotation = GetMethod((Action<CodeContext, bool, string, string, Func<object>, bool>)PythonOps.SetAnnotation);
+        public static readonly MethodInfo MakeFunction = GetMethod((Func<CodeContext, FunctionCode, object, object[], PythonDictionary, PythonDictionary, object, object>)PythonOps.MakeFunction);
         public static readonly MethodInfo MakeFunctionDebug = GetMethod((Func<CodeContext/*!*/, FunctionCode, object, object[], PythonDictionary, PythonDictionary, Delegate, object>)PythonOps.MakeFunctionDebug);
         public static readonly MethodInfo MakeClosureCell = GetMethod((Func<ClosureCell>)PythonOps.MakeClosureCell);
         public static readonly MethodInfo MakeClosureCellWithValue = GetMethod((Func<object, ClosureCell>)PythonOps.MakeClosureCellWithValue);
@@ -95,6 +100,7 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo LookupLocalName = GetMethod((Func<CodeContext, string, object, object>)PythonOps.LookupLocalName);
         public static readonly MethodInfo RemoveName = GetMethod((Action<CodeContext, string>)PythonOps.RemoveName);
         public static readonly MethodInfo SetName = GetMethod((Func<CodeContext, string, object, object>)PythonOps.SetName);
+        public static readonly MethodInfo RemoveNameIfSame = GetMethod((Action<CodeContext, string, object>)PythonOps.RemoveNameIfSame);
         public static readonly MethodInfo KeepAlive = GetMethod((Action<object>)GC.KeepAlive);
         public static readonly MethodInfo MakeEmptyDict = GetMethod((Func<PythonDictionary>)PythonOps.MakeEmptyDict);
         public static readonly MethodInfo MakeConstantDict = GetMethod((Func<object, PythonDictionary>)PythonOps.MakeConstantDict);

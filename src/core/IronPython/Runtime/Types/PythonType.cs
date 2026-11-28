@@ -565,6 +565,27 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                     if (annotate is AnnotationFunction annotationFunction) {
                         annotationFunction.__qualname__ =
                             createdType.QualName + ".__annotate__";
+                        annotationFunction.SetCapturedLocals(dict);
+                        annotationFunction.MarkClassAnnotation();
+                        if (dict.TryGetValue(
+                                "__type_params__",
+                                out object? typeParameters)
+                            && typeParameters is PythonTuple parameters) {
+                            var names = new string[parameters.Count];
+                            for (int i = 0; i < parameters.Count; i++) {
+                                names[i] = PythonOps.TryGetBoundAttr(
+                                        context,
+                                        parameters[i],
+                                        "__name__",
+                                        out object? parameterName)
+                                    && parameterName is string parameterNameValue
+                                        ? parameterNameValue
+                                        : string.Empty;
+                            }
+                            annotationFunction.SetClassTypeParameters(
+                                names,
+                                parameters);
+                        }
                     }
                 }
                 if (dict.TryGetValue("__annotations__", out object? annotations)

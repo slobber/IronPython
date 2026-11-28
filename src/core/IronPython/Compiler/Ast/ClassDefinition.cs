@@ -302,9 +302,9 @@ namespace IronPython.Compiler.Ast {
 
             init.Add(Ast.Assign(LocalCodeContextVariable, createLocal));
 
+            MSAst.ParameterExpression[] typeParameterLocals =
+                new MSAst.ParameterExpression[_typeParameters.Length];
             if (_typeParameters.Length > 0) {
-                MSAst.ParameterExpression[] typeParameterLocals =
-                    new MSAst.ParameterExpression[_typeParameters.Length];
                 for (int i = 0; i < _typeParameters.Length; i++) {
                     TypeParameterExpression typeParameter = _typeParameters[i];
                     MSAst.ParameterExpression local =
@@ -359,14 +359,19 @@ namespace IronPython.Compiler.Ast {
 
             MSAst.Expression typeParameterCleanupStmt = AstUtils.Empty();
             if (_typeParameters.Length > 0) {
-                typeParameterCleanupStmt = Ast.Block(
-                    _typeParameters.Select(
-                        typeParameter =>
-                            (MSAst.Expression)Ast.Call(
-                                AstMethods.RemoveName,
-                                LocalContext,
-                                Ast.Constant(typeParameter.Name)))
-                        .ToArray());
+                var cleanup = new List<MSAst.Expression>(
+                    _typeParameters.Length);
+                for (int i = 0; i < _typeParameters.Length; i++) {
+                    cleanup.Add(
+                        Ast.Call(
+                            AstMethods.RemoveNameIfSame,
+                            LocalContext,
+                            Ast.Constant(_typeParameters[i].Name),
+                            AstUtils.Convert(
+                                typeParameterLocals[i],
+                                typeof(object))));
+                }
+                typeParameterCleanupStmt = Ast.Block(cleanup);
             }
 
             bodyStmt = WrapScopeStatements(

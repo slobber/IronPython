@@ -147,6 +147,7 @@ namespace IronPython.Compiler.Ast {
         public IList<Expression> Decorators { get; internal set; }
 
         public Expression ReturnAnnotation { get; internal set; }
+        internal HashSet<PythonVariable> AnnotationCaptureVariables { get; } = new();
 
 #if FEATURE_NET_ASYNC
         // Under .NET-async, async functions are compiled directly to a Task<object?> via the DLR's AsyncExpression
@@ -362,12 +363,9 @@ namespace IronPython.Compiler.Ast {
         internal MSAst.Expression MakeFunctionExpression() {
             var defaults = new List<MSAst.Expression>();
             var kwdefaults = new List<MSAst.Expression>();
-            var annotations = new List<MSAst.Expression>();
-
-            if (ReturnAnnotation != null) {
-                annotations.Add(Ast.Constant("return", typeof(string)));
-                annotations.Add(MakeAnnotationValue(ReturnAnnotation));
-            }
+            var annotationNames = new List<MSAst.Expression>();
+            var annotationSources = new List<MSAst.Expression>();
+            var annotationEvaluators = new List<MSAst.Expression>();
 
             foreach (var param in _parameters) {
                 if (param.IsPositional && param.DefaultValue != null) {
@@ -380,10 +378,47 @@ namespace IronPython.Compiler.Ast {
                 }
 
                 if (param.Annotation != null) {
-                    annotations.Add(Ast.Constant(param.Name, typeof(string)));
-                    annotations.Add(MakeAnnotationValue(param.Annotation));
+                    AddAnnotation(
+                        param.Name,
+                        param.Annotation,
+                        _typeParameters.Length == 0);
                 }
             }
+            if (ReturnAnnotation != null) {
+                AddAnnotation(
+                    "return",
+                    ReturnAnnotation,
+                    _typeParameters.Length == 0);
+            }
+
+            MSAst.Expression annotationFunction = annotationNames.Count == 0
+                ? AstUtils.Constant(null, typeof(object))
+                : Ast.Call(
+                    AstMethods.MakeLazyAnnotationFunction,
+                    Parent.LocalContext,
+                    Ast.Call(
+                        AstMethods.MakeAnnotationLocals,
+                        Parent.LocalContext,
+                        Ast.NewArrayInit(
+                            typeof(string),
+                            AnnotationCaptureVariables.Select(
+                                variable => Ast.Constant(
+                                    variable.Name,
+                                    typeof(string)))),
+                        Ast.NewArrayInit(
+                            typeof(ClosureCell),
+                            AnnotationCaptureVariables.Select(variable => {
+                                if (Parent.GetVariableExpression(variable)
+                                    is not ClosureExpression closure) {
+                                    throw new InvalidOperationException(
+                                        $"Annotation capture variable '{variable.Name}' is not stored in a closure cell.");
+                                }
+                                return (MSAst.Expression)closure.ClosureCell;
+                            }))),
+                    Ast.NewArrayInit(typeof(string), annotationNames),
+                    Ast.NewArrayInit(typeof(string), annotationSources),
+                    Ast.NewArrayInit(typeof(Func<object>), annotationEvaluators),
+                    Ast.Constant(GlobalParent.FutureAnnotations, typeof(bool)));
 
             MSAst.Expression funcCode = GlobalParent.Constant(GetOrMakeFunctionCode());
             FuncCodeExpr = funcCode;
@@ -411,14 +446,8 @@ namespace IronPython.Compiler.Ast {
                                 kwdefaults
                             )
                         ),
-                    annotations.Count == 0 ? AstUtils.Constant(null, typeof(PythonDictionary)) :
-                        (MSAst.Expression)Ast.Call(                                                 // 6. annotations
-                            AstMethods.MakeDictFromKeyValueItems,
-                            Ast.NewArrayInit(
-                                typeof(object),
-                                annotations
-                            )
-                        ),
+                    AstUtils.Constant(null, typeof(PythonDictionary)),                           // 6. annotations
+                    annotationFunction,                                                         // 7. __annotate__
 #if FEATURE_NET_ASYNC
                     // Async generators are lowered via AsyncEnumerableExpression in the body,
                     // so they must not be wrapped as a PythonGenerator here — only plain (non-async) generators are.
@@ -446,14 +475,8 @@ namespace IronPython.Compiler.Ast {
                                 kwdefaults
                             )
                         ),
-                    annotations.Count == 0 ? AstUtils.Constant(null, typeof(PythonDictionary)) :
-                        (MSAst.Expression)Ast.Call(                                                 // 6. annotations
-                            AstMethods.MakeDictFromKeyValueItems,
-                            Ast.NewArrayInit(
-                                typeof(object),
-                                annotations
-                            )
-                        )
+                    AstUtils.Constant(null, typeof(PythonDictionary)),                           // 6. annotations
+                    annotationFunction                                                          // 7. __annotate__
                 );
             }
 
@@ -526,6 +549,27 @@ namespace IronPython.Compiler.Ast {
                             typeof(object),
                             typeParameterValues))));
 
+            expressions.Add(
+                Ast.Call(
+                    typeof(PythonOps).GetMethod(
+                        nameof(PythonOps.ConfigureFunctionTypeParameters))!,
+                    AstUtils.Convert(
+                        functionVariable,
+                        typeof(PythonFunction))));
+            expressions.Add(
+                Ast.Call(
+                    typeof(PythonOps).GetMethod(
+                        nameof(PythonOps.SetFunctionAnnotationTypeParameters))!,
+                    AstUtils.Convert(
+                        functionVariable,
+                        typeof(PythonFunction)),
+                    Ast.NewArrayInit(
+                        typeof(string),
+                        _typeParameters.Select(
+                            parameter => Ast.Constant(
+                                parameter.Name,
+                                typeof(string))))));
+
             for (int i = _typeParameters.Length - 1; i >= 0; i--) {
                 expressions.Add(
                     Ast.Call(
@@ -540,13 +584,31 @@ namespace IronPython.Compiler.Ast {
                 typeof(object),
                 blockVariables,
                 expressions);
+
+            void AddAnnotation(
+                string name,
+                Expression annotation,
+                bool usesEvaluator) {
+                annotationNames.Add(Ast.Constant(name, typeof(string)));
+                annotationSources.Add(Ast.Constant(
+                    GlobalParent.GetSourceText(annotation.IndexSpan),
+                    typeof(string)));
+                annotationEvaluators.Add(
+                    usesEvaluator
+                        ? Ast.Lambda<Func<object>>(
+                            AstUtils.Convert(annotation, typeof(object)))
+                        : AstUtils.Constant(null, typeof(Func<object>)));
+            }
         }
 
         #region IInstructionProvider Members
 
         void IInstructionProvider.AddInstructions(LightCompiler compiler) {
-            if (Decorators != null || _typeParameters.Length != 0) {
-                // decorators aren't supported, skip using the optimized instruction.
+            if (Decorators != null
+                || _typeParameters.Length != 0
+                || ReturnAnnotation != null
+                || _parameters.Any(param => param.Annotation != null)) {
+                // Decorators and annotation functions need the full reduction path.
                 compiler.Compile(Reduce());
                 return;
             }
@@ -598,7 +660,7 @@ namespace IronPython.Compiler.Ast {
             // emit annotations
             int annotationCount = 0;
             if (ReturnAnnotation != null) {
-                compiler.Compile(MakeAnnotationValue(ReturnAnnotation));
+                compiler.Compile(AstUtils.Convert(ReturnAnnotation, typeof(object)));
                 compiler.Compile(AstUtils.Constant("return", typeof(string)));
                 annotationCount++;
             }
@@ -606,35 +668,13 @@ namespace IronPython.Compiler.Ast {
             for (int i = _parameters.Length - 1; i >= 0; i--) {
                 var param = _parameters[i];
                 if (param.Annotation != null) {
-                    compiler.Compile(MakeAnnotationValue(param.Annotation));
+                    compiler.Compile(AstUtils.Convert(param.Annotation, typeof(object)));
                     compiler.Compile(AstUtils.Constant(param.Name, typeof(string)));
                     annotationCount++;
                 }
             }
 
             compiler.Instructions.Emit(new FunctionDefinitionInstruction(globalContext, this, defaultCount, kwdefaultCount, annotationCount, globalName));
-        }
-
-        private MSAst.Expression MakeAnnotationValue(Expression annotation) {
-            MSAst.Expression value = AstUtils.Convert(annotation, typeof(object));
-            string source = GlobalParent.SourceUnit?.GetCode();
-            if (string.IsNullOrEmpty(source)
-                || annotation.StartIndex < 0
-                || annotation.EndIndex > source.Length
-                || annotation.EndIndex <= annotation.StartIndex) {
-                return value;
-            }
-
-            return Ast.TryCatch(
-                value,
-                Ast.Catch(
-                    typeof(UnboundNameException),
-                    Ast.Call(
-                        AstMethods.MakeDeferredAnnotation,
-                        Ast.Constant(
-                            source.Substring(
-                                annotation.StartIndex,
-                                annotation.EndIndex - annotation.StartIndex)))));
         }
 
         private static void CompileAssignment(LightCompiler compiler, MSAst.Expression variable, Action<LightCompiler> compileValue) {

@@ -115,6 +115,16 @@ namespace IronPython.Runtime.Operations {
             }
         }
 
+        public static void RemoveNameIfSame(
+            CodeContext context,
+            string name,
+            object value) {
+            if (context.TryLookupName(name, out object? current)
+                && ReferenceEquals(current, value)) {
+                RemoveName(context, name);
+            }
+        }
+
         public static void AddAnnotation(
             CodeContext context,
             string name,

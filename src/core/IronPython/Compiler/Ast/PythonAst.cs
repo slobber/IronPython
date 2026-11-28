@@ -173,6 +173,20 @@ namespace IronPython.Compiler.Ast {
         /// </summary>
         internal bool SkipStarredExpressionCheck { get; set; }
 
+        internal bool FutureAnnotations
+            => (_languageFeatures & ModuleOptions.FutureAnnotations) != 0;
+
+        internal string GetSourceText(IndexSpan span) {
+            string source = _compilerContext.SourceUnit.GetCode();
+            if (string.IsNullOrEmpty(source)
+                || span.Start < 0
+                || span.End <= span.Start
+                || span.End > source.Length) {
+                return string.Empty;
+            }
+            return source.Substring(span.Start, span.Length);
+        }
+
         public override string Name {
             get {
                 return "<module>";

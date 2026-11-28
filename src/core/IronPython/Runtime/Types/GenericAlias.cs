@@ -1133,7 +1133,9 @@ namespace IronPython.Runtime.Types {
             }
             List<object> category = isHashable ? hashable : unhashable;
             if (category.Any(existing =>
-                    PythonOps.EqualRetBool(existing, value))) {
+                    ReferenceEquals(existing, value)
+                    || existing.GetType() == value!.GetType()
+                        && PythonOps.EqualRetBool(existing, value))) {
                 return;
             }
             category.Add(value!);
