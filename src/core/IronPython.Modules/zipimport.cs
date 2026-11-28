@@ -295,6 +295,33 @@ module, or raises ZipImportError if it wasn't found.")]
                 return mod;
             }
 
+            public void exec_module(
+                CodeContext context,
+                [NotNone] PythonModule module) {
+                if (!module.__dict__.TryGetValue(
+                        "__name__",
+                        out object name)
+                    || name is not string fullname) {
+                    throw PythonOps.ValueError(
+                        "module __name__ must be a string");
+                }
+                if (load_module(context, fullname) is not PythonModule loaded) {
+                    throw MakeError(
+                        context,
+                        "can't find module '{0}'",
+                        fullname);
+                }
+                foreach (KeyValuePair<object, object> pair in loaded.__dict__) {
+                    module.__dict__[pair.Key] = pair.Value;
+                }
+            }
+
+            public object create_module(
+                CodeContext context,
+                object spec) {
+                return null;
+            }
+
             [Documentation(@"get_filename(fullname) -> filename string.
 
 Return the filename for the specified module.")]

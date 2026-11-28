@@ -40,6 +40,10 @@ namespace IronPython.Modules {
     public static partial class PythonNT {
         public static bool _supports_virtual_terminal() => true;
 
+        public static bool _is_inputhook_installed() => false;
+
+        public static object? _inputhook => null;
+
         public const string __doc__ = "Provides low-level operating system access for files, the environment, etc...";
 
         public static PythonTuple _path_splitroot([NotNone] string path) {
@@ -1568,6 +1572,7 @@ namespace IronPython.Modules {
 
         [SupportedOSPlatform("windows")]
         private static bool HasExecutableExtension(string extension) {
+            extension = extension.TrimEnd(' ', '.');
             foreach (string e in ExecutableExtensions) {
                 if (extension.Equals(e, StringComparison.OrdinalIgnoreCase)) return true;
             }
@@ -1752,7 +1757,9 @@ namespace IronPython.Modules {
             }
 
             if (fsi is FileInfo fi) {
-                return MakeWindowsStatResult(fsi.Attributes, fi.Extension, fi.Length, st_atime_ns, st_mtime_ns, st_ctime_ns, fileIdx);
+                string extension = Path.GetExtension(
+                    fi.Name.TrimEnd(' ', '.'));
+                return MakeWindowsStatResult(fsi.Attributes, extension, fi.Length, st_atime_ns, st_mtime_ns, st_ctime_ns, fileIdx);
             }
             Debug.Assert(fsi is DirectoryInfo);
             return MakeWindowsStatResult(fsi.Attributes, null, 0, st_atime_ns, st_mtime_ns, st_ctime_ns, fileIdx);

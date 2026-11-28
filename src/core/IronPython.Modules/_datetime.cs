@@ -865,7 +865,10 @@ namespace IronPython.Modules {
             }
 
             public static timedelta operator -([NotNone] datetime date, [NotNone] datetime other) {
-                if (CheckTzInfoBeforeCompare(date, other)) {
+                if (CheckTzInfoBeforeCompare(
+                    date,
+                    other,
+                    "can't subtract offset-naive and offset-aware datetimes")) {
                     return new timedelta(date.InternalDateTime - other.InternalDateTime, date._lostMicroseconds - other._lostMicroseconds);
                 } else {
                     return new timedelta(date.UtcDateTime.DateTime - other.UtcDateTime.DateTime, date.UtcDateTime.LostMicroseconds - other.UtcDateTime.LostMicroseconds);
@@ -1004,13 +1007,17 @@ namespace IronPython.Modules {
                 return sb.ToString();
             }
 
-            internal static bool CheckTzInfoBeforeCompare(datetime self, datetime other) {
+            internal static bool CheckTzInfoBeforeCompare(
+                datetime self,
+                datetime other,
+                string errorMessage =
+                    "can't compare offset-naive and offset-aware times") {
                 if (self._tz != other._tz) {
                     timedelta? offset1 = self.utcoffset();
                     timedelta? offset2 = other.utcoffset();
 
                     if ((offset1 == null && offset2 != null) || (offset1 != null && offset2 == null))
-                        throw PythonOps.TypeError("can't compare offset-naive and offset-aware times");
+                        throw PythonOps.TypeError(errorMessage);
 
                     return false;
                 } else {
