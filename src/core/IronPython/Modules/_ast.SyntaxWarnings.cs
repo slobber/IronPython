@@ -42,6 +42,10 @@ namespace IronPython.Modules {
                 sourceUnit,
                 source,
                 moduleName);
+            WarnFromLazyImport(
+                sourceUnit,
+                source,
+                moduleName);
         }
 
         private static void WarnAssertTuple(
@@ -130,14 +134,147 @@ namespace IronPython.Modules {
                     finallyIndents.Push(indent);
                 } else if (finallyIndents.Count > 0
                     && indent > finallyIndents.Peek()
-                    && text.StartsWith("return", StringComparison.Ordinal)) {
+                    && GetFinallyControlStatement(text) is { } keyword) {
                     ReportWarning(
                         sourceUnit,
                         GetLineStart(source, i) + indent,
                         i + 1,
-                        "'return' in a 'finally' block",
+                        $"'{keyword}' in a 'finally' block",
                         moduleName);
                 }
+            }
+        }
+
+        private static string? GetFinallyControlStatement(string text) {
+            foreach (string keyword in new[] {
+                "return",
+                "break",
+                "continue",
+            }) {
+                if (text.StartsWith(keyword, StringComparison.Ordinal)
+                    && (text.Length == keyword.Length
+                        || !char.IsLetterOrDigit(text[keyword.Length])
+                            && text[keyword.Length] != '_')) {
+                    return keyword;
+                }
+            }
+            return null;
+        }
+
+        private static void WarnFromLazyImport(
+            SourceUnit sourceUnit,
+            string source,
+            string? moduleName) {
+            int index = 0;
+            while ((index = source.IndexOf(
+                    "from",
+                    index,
+                    StringComparison.Ordinal)) >= 0) {
+                int fromEnd = index + 4;
+                if (!IsStatementKeywordPosition(source, index)
+                    || ((index > 0
+                        && (char.IsLetterOrDigit(source[index - 1])
+                            || source[index - 1] == '_'))
+                    || (fromEnd < source.Length
+                        && (char.IsLetterOrDigit(source[fromEnd])
+                            || source[fromEnd] == '_')))) {
+                    index = fromEnd;
+                    continue;
+                }
+
+                int cursor = SkipHorizontalSpace(source, fromEnd);
+                int dotsStart = cursor;
+                while (cursor < source.Length && source[cursor] == '.') {
+                    cursor++;
+                }
+                if (cursor == dotsStart) {
+                    index = fromEnd;
+                    continue;
+                }
+                string dots = source.Substring(
+                    dotsStart,
+                    cursor - dotsStart);
+
+                int lazyStart = SkipImportSeparators(source, cursor);
+                if (lazyStart == cursor
+                    || !source.AsSpan(lazyStart).StartsWith(
+                        "lazy",
+                        StringComparison.Ordinal)
+                    || lazyStart + 4 < source.Length
+                    && (char.IsLetterOrDigit(source[lazyStart + 4])
+                        || source[lazyStart + 4] == '_')) {
+                    index = fromEnd;
+                    continue;
+                }
+
+                int importStart = SkipImportSeparators(
+                    source,
+                    lazyStart + 4);
+                if (importStart == lazyStart + 4
+                    || !source.AsSpan(importStart).StartsWith(
+                        "import",
+                        StringComparison.Ordinal)
+                    || importStart + 6 < source.Length
+                    && (char.IsLetterOrDigit(source[importStart + 6])
+                        || source[importStart + 6] == '_')) {
+                    index = fromEnd;
+                    continue;
+                }
+
+                int line = 1;
+                for (int i = 0; i < lazyStart; i++) {
+                    if (source[i] == '\n') {
+                        line++;
+                    }
+                }
+                ReportWarning(
+                    sourceUnit,
+                    lazyStart,
+                    line,
+                    $"did you mean 'lazy from {dots} import'?",
+                    moduleName,
+                    length: 4);
+                index = importStart + 6;
+            }
+        }
+
+        private static bool IsStatementKeywordPosition(
+            string source,
+            int index) {
+            index--;
+            while (index >= 0 && source[index] is ' ' or '\t' or '\f') {
+                index--;
+            }
+            return index < 0
+                || source[index] is '\n' or '\r' or ';';
+        }
+
+        private static int SkipHorizontalSpace(string source, int index) {
+            while (index < source.Length
+                && source[index] is ' ' or '\t' or '\f') {
+                index++;
+            }
+            return index;
+        }
+
+        private static int SkipImportSeparators(string source, int index) {
+            int cursor = index;
+            while (true) {
+                int next = SkipHorizontalSpace(source, cursor);
+                if (next < source.Length && source[next] == '\\') {
+                    next++;
+                    if (next < source.Length
+                        && source[next] == '\r') {
+                        next++;
+                    }
+                    if (next < source.Length
+                        && source[next] == '\n') {
+                        next++;
+                    }
+                    cursor = next;
+                    continue;
+                }
+                return next;
             }
         }
 
@@ -406,14 +543,21 @@ namespace IronPython.Modules {
         private static bool IsRawStringPrefix(
             string source,
             int quoteIndex) {
-            int index = quoteIndex - 1;
-            if (index < 0) {
+            int prefixStart = quoteIndex - 1;
+            if (prefixStart < 0) {
                 return false;
             }
-            return source[index] is 'r' or 'R'
-                || index > 0
-                    && source[index] is 'b' or 'B'
-                    && source[index - 1] is 'r' or 'R';
+            while (prefixStart >= 0
+                && (source[prefixStart] is >= 'a' and <= 'z'
+                    or >= 'A' and <= 'Z')) {
+                prefixStart--;
+            }
+            for (int i = prefixStart + 1; i < quoteIndex; i++) {
+                if (source[i] is 'r' or 'R') {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static void ReportWarning(
@@ -421,15 +565,18 @@ namespace IronPython.Modules {
             int index,
             int line,
             string message,
-            string? moduleName) {
+            string? moduleName,
+            int length = 1) {
+            int lineStart = GetLineStart(sourceUnit.GetCode(), line - 1);
+            int column = index - lineStart + 1;
             var start = new SourceLocation(
                 index,
                 line,
-                1);
+                column);
             var end = new SourceLocation(
-                index + 1,
+                index + length,
                 line,
-                2);
+                column + length);
             PythonOps.SyntaxWarning(
                 message,
                 sourceUnit,

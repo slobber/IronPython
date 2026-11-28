@@ -383,6 +383,12 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                     | (_ast.PyCF_OPTIMIZED_AST
                         & ~_ast.PyCF_ONLY_AST));
             }
+            if ((iflags & _ast.PyCF_TYPE_COMMENTS) != 0
+                && ContainsBareStarTypeComment(
+                    sourceUnit.GetCode())) {
+                throw PythonOps.SyntaxError(
+                    "bare * has associated type comment");
+            }
 
             bool inheritContext = GetCompilerInheritance(dont_inherit);
             CompileFlags cflags = GetCompilerFlags(iflags);
@@ -397,6 +403,14 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 // importlib compiles the source of the modules it loads; unlike other code from compile, exec and eval,
                 // such code is not forced to be interpreted, so that -X Debug applies to it as to a script run from a file
                 opts.Interpreted = false;
+            }
+
+            if (!System.IO.File.Exists(sourceUnit.Path)) {
+                WarnCodeGeneration(
+                    context,
+                    sourceUnit,
+                    sourceUnit.GetCode(),
+                    null);
             }
 
             return !astOnly ?
@@ -429,6 +443,25 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 sourceUnit,
                 source,
                 moduleName);
+        }
+
+        private static bool ContainsBareStarTypeComment(
+            string source) {
+            string[] lines = source.Split('\n');
+            foreach (string sourceLine in lines) {
+                string line = sourceLine.Trim();
+                int comment = line.IndexOf(
+                    "# type:",
+                    StringComparison.Ordinal);
+                if (comment > 0
+                    && line.Substring(0, comment)
+                        .TrimEnd()
+                        .TrimEnd(',')
+                        .EndsWith('*')) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public static PythonType complex => TypeCache.Complex;
