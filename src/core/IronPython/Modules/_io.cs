@@ -51,16 +51,7 @@ namespace IronPython.Modules {
             try {
                 close();
             } catch (Exception e) {
-                PythonExceptions.BaseException closeException =
-                    PythonExceptions.ToPython(e);
-                PythonExceptions.BaseException context =
-                    pending is null ? null : PythonExceptions.ToPython(pending);
-                Exception clrException = closeException.GetClrException();
-                PythonExceptions.BaseException raised =
-                    PythonExceptions.ToPython(clrException);
-                raised.Context = context;
-                raised.MarkContextSet();
-                ExceptionDispatchInfo.Capture(clrException).Throw();
+                PythonOps.SetFinallyExceptionContext(e, pending);
                 throw;
             }
 
