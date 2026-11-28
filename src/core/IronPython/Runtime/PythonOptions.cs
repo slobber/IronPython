@@ -164,7 +164,7 @@ namespace IronPython.Runtime {
             Verbose = GetOption(options, "Verbose", false);
             Optimize = GetOption(options, "Optimize", false);
             StripDocStrings = GetOption(options, "StripDocStrings", false);
-            RecursionLimit = GetOption(options, "RecursionLimit", Int32.MaxValue);
+            RecursionLimit = GetOption(options, "RecursionLimit", 1000);
             EnableProfiler = GetOption(options, "EnableProfiler", false);
             LightweightScopes = GetOption(options, "LightweightScopes", false);
             FullFrames = GetOption(options, "FullFrames", false);

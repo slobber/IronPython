@@ -273,7 +273,7 @@ namespace IronPython.Runtime.Types {
             string origin = __origin__ is PythonType type
                 ? type.IsSystemType
                     ? type.Name
-                    : $"{PythonType.Get__module__(context, type)}.{type.QualName}"
+                    : type.QualName
                 : __origin__ is TypeAliasObject alias
                     && alias.__module__ is string aliasModule
                     && aliasModule != "<module>"
@@ -857,6 +857,9 @@ namespace IronPython.Runtime.Types {
             }
             return result;
         }
+
+        public static object _make_union([NotNone] object parameters)
+            => __class_getitem__(parameters);
 
         internal static object MakeUnion(object? left, object? right) {
             var union = new UnionType(left, right);

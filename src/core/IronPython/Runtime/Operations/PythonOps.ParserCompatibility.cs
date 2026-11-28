@@ -20,6 +20,8 @@ namespace IronPython.Runtime.Operations {
             string name,
             bool hasBound,
             object? bound,
+            bool hasConstraints,
+            string? constraintsSource,
             bool hasDefault,
             object? defaultValue) {
             object typeParameters = Importer.ImportModule(
@@ -34,6 +36,23 @@ namespace IronPython.Runtime.Operations {
             if (hasBound) {
                 keywordNames.Add("bound");
                 arguments.Add(bound);
+            }
+            if (hasConstraints) {
+                object builtins = Importer.ImportModule(
+                    context,
+                    null,
+                    "builtins",
+                    false,
+                    0);
+                object constraints = PythonCalls.Call(
+                    context,
+                    GetBoundAttr(context, builtins, "eval"),
+                    constraintsSource!,
+                    context.GlobalDict,
+                    context.Dict)!;
+                foreach (object? constraint in (PythonTuple)constraints) {
+                    arguments.Add(constraint);
+                }
             }
             if (hasDefault) {
                 keywordNames.Add("default");
@@ -204,14 +223,16 @@ namespace IronPython.Runtime.Operations {
             object[] defaults,
             PythonDictionary kwdefaults,
             PythonDictionary annotations) {
+            AnnotationFunction annotate =
+                CreateAnnotationFunctionForEagerAnnotations(context, annotations);
             return MakeFunction(
                 context,
                 funcInfo,
                 modName,
                 defaults,
                 kwdefaults,
-                annotations,
-                annotate: null);
+                annotations!,
+                annotate);
         }
 
         public static object MakeFunctionDebug(
@@ -231,6 +252,30 @@ namespace IronPython.Runtime.Operations {
                 annotations,
                 target,
                 annotate: null);
+        }
+
+        private static AnnotationFunction CreateAnnotationFunctionForEagerAnnotations(
+            CodeContext context,
+            PythonDictionary? annotations) {
+            if (annotations is null) {
+                return new AnnotationFunction(context, [], []);
+            }
+            var names = new List<string>(annotations.Count);
+            var sources = new List<string>(annotations.Count);
+            var evaluators = new List<Func<object?>>(annotations.Count);
+            foreach (KeyValuePair<object, object> annotation in annotations) {
+                string name = Converter.ConvertToString(annotation.Key);
+                names.Add(name);
+                sources.Add(name);
+                object? value = annotation.Value;
+                evaluators.Add(() => value);
+            }
+            return new AnnotationFunction(
+                context,
+                new PythonDictionary(),
+                names.ToArray(),
+                sources.ToArray(),
+                evaluators.ToArray());
         }
     }
 }

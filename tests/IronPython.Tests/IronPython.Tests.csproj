@@ -15,6 +15,8 @@
     <ProjectReference Include="..\..\src\core\IronPython\IronPython.csproj" />
     <ProjectReference Include="..\..\src\core\IronPython.Modules\IronPython.Modules.csproj" />
     <ProjectReference Include="..\IronPythonTest\IronPythonTest.csproj" />
+    <ProjectReference Include="..\..\src\dlr\tests\ClrAssembly\ClrAssembly.csproj"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
@@ -38,6 +40,14 @@
   </ItemGroup>
 
   <Import Project="$(AfterTargetFiles)" />
+  <Target Name="CopyClrTestAssemblies" AfterTargets="Build">
+    <ItemGroup>
+      <ClrTestAssembly Include="..\..\src\dlr\bin\$(Configuration)\$(TargetFramework)\rowantest.*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ClrTestAssembly)"
+          DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="AfterBuildEnds" AfterTargets="AfterBuild" DependsOnTargets="$(AfterTargets)" />
 
 </Project>

@@ -194,6 +194,15 @@ namespace IronPython.Runtime.Operations {
             return $"<{PythonOps.GetPythonTypeName(self)} object at {PythonOps.HexId(self)}>";
         }
 
+        public static PythonList __dir__(CodeContext context, object self) {
+            var names = new PythonList(
+                context,
+                DynamicHelpers.GetPythonType(self)
+                    .GetMemberNamesWithoutCustomDir(context, self));
+            names.Sort(context);
+            return names;
+        }
+
         /// <summary>
         /// Sets an attribute on the object without running any custom object defined behavior.
         /// </summary>

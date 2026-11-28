@@ -3870,6 +3870,11 @@ namespace IronPython.Runtime.Operations {
         public static PythonTuple InferTypeParameters(PythonTuple bases) {
             var parameters = new List<object?>();
             foreach (object? baseObject in bases) {
+                if (baseObject is PythonType) {
+                    // PEP 695 type parameters belong to the class that
+                    // declared them and are not inherited by subclasses.
+                    continue;
+                }
                 if (baseObject is not null
                     && TryGetBoundAttr(DefaultContext.Default, baseObject, "__parameters__", out object? nested)
                     && nested is PythonTuple typeParameters) {
@@ -4641,7 +4646,19 @@ namespace IronPython.Runtime.Operations {
             PythonDictionary kwdefaults,
             PythonDictionary annotations,
             object? annotate = null) {
-            return new PythonFunction(context, funcInfo, modName, defaults, kwdefaults, annotations, null, annotate);
+            var function = new PythonFunction(
+                context,
+                funcInfo,
+                modName,
+                defaults,
+                kwdefaults,
+                annotations,
+                null,
+                annotate);
+            if (annotate is AnnotationFunction annotationFunction) {
+                annotationFunction.SetOwner(function);
+            }
+            return function;
         }
 
         [NoSideEffects]
@@ -4656,7 +4673,19 @@ namespace IronPython.Runtime.Operations {
             object? annotate = null) {
             funcInfo.SetDebugTarget(context.LanguageContext, target);
 
-            return new PythonFunction(context, funcInfo, modName, defaults, kwdefaults, annotations, null, annotate);
+            var function = new PythonFunction(
+                context,
+                funcInfo,
+                modName,
+                defaults,
+                kwdefaults,
+                annotations,
+                null,
+                annotate);
+            if (annotate is AnnotationFunction annotationFunction) {
+                annotationFunction.SetOwner(function);
+            }
+            return function;
         }
 
         public static CodeContext FunctionGetContext(PythonFunction func) {

@@ -474,7 +474,7 @@ namespace IronPython.Runtime.Binding {
                     ),
                     self.Restrictions
                 );
-            } else if (self.Value is PythonType) {
+            } else if (self.Value is PythonType or MappingProxy) {
                 self = self.Restrict(self.GetLimitType());
                 return new DynamicMetaObject(
                     Expression.Call(

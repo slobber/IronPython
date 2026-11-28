@@ -35,13 +35,16 @@ namespace IronPython.Runtime.Types {
     [Documentation(@"type(object) -> gets the type of the object
 type(name, bases, dict) -> creates a new type instance with the given name, base classes, and members from the dictionary")]
     public partial class PythonType : IPythonMembersList, IDynamicMetaObjectProvider, IWeakReferenceable, IWeakReferenceableByProxy, ICodeFormattable, IFastGettable, IFastSettable, IFastInvokable {
-        internal static bool IsAstFieldsDeleted(Type type) => false;
+        internal static bool IsAstFieldsDeleted(Type type)
+            => DynamicHelpers.GetPythonTypeFromType(type).AstFieldsDeleted;
 
         private Type/*!*/ _underlyingSystemType;            // the underlying CLI system type for this type
         private Dictionary<string, PythonTypeSlot> _dict;   // type-level slots & attributes
         private PythonTypeAttributes _attrs;                // attributes of the type
         private int _flags;                                 // CPython-like flags on the type
         private int _version = GetNextVersion();            // version of the type
+        private static readonly PythonTypeSlot EmptyTypeParametersSlot =
+            new EmptyTypeParametersTypeSlot();
         private List<WeakReference<PythonType>> _subtypes;  // all of the subtypes of the PythonType
         private PythonContext _pythonContext;               // the context the type was created from, or null for system types.
         private bool? _objectNew, _objectInit;              // true if the type doesn't override __new__ / __init__ from object.
@@ -371,9 +374,7 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         }
 
         internal void SetSystemMember(string name, object value) {
-            if (_dict is null) {
-                return;
-            }
+            EnsureDict();
             _dict[name] = ToTypeSlot(value);
         }
 
@@ -1748,6 +1749,13 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         /// Looks up a slot on the dynamic type
         /// </summary>
         internal bool TryLookupSlot(CodeContext context, string name, out PythonTypeSlot slot) {
+            if (name == "__type_params__") {
+                slot = _dict is not null
+                    && _dict.TryGetValue(name, out PythonTypeSlot ownSlot)
+                        ? ownSlot
+                        : EmptyTypeParametersSlot;
+                return true;
+            }
             if (IsSystemType) {
                 return PythonBinder.GetBinder(context).TryLookupSlot(context, this, name, out slot);
             }
@@ -1759,6 +1767,13 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         /// Searches the resolution order for a slot matching by name
         /// </summary>
         internal bool TryResolveSlot(CodeContext context, string name, out PythonTypeSlot slot) {
+            if (name == "__type_params__") {
+                slot = _dict is not null
+                    && _dict.TryGetValue(name, out PythonTypeSlot ownSlot)
+                        ? ownSlot
+                        : EmptyTypeParametersSlot;
+                return true;
+            }
             for (int i = 0; i < _resolutionOrder.Count; i++) {
                 PythonType dt = _resolutionOrder[i];
 
@@ -1777,6 +1792,19 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
             slot = null;
             return false;
+        }
+
+        private sealed class EmptyTypeParametersTypeSlot : PythonTypeSlot {
+            internal override bool TryGetValue(
+                CodeContext context,
+                object instance,
+                PythonType owner,
+                out object value) {
+                value = PythonTuple.EMPTY;
+                return true;
+            }
+
+            internal override bool GetAlwaysSucceeds => true;
         }
 
         /// <summary>
@@ -1844,6 +1872,15 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 return;
             }
 
+            if (IronPython.Modules._ast.IsAstType(
+                    this,
+                    typeof(IronPython.Modules._ast.AST))
+                && name == "_fields") {
+                _astFieldsDeleted = false;
+                UpdateVersion();
+                return;
+            }
+
             PythonTypeSlot dts;
 
             // search the type
@@ -1889,6 +1926,15 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
         internal bool DeleteCustomMember(CodeContext/*!*/ context, string name) {
             Debug.Assert(context != null);
+
+            if (IronPython.Modules._ast.IsAstType(
+                    this,
+                    typeof(IronPython.Modules._ast.AST))
+                && name == "_fields") {
+                _astFieldsDeleted = true;
+                UpdateVersion();
+                return true;
+            }
 
             if (IronPython.Modules._ast.IsAstType(
                     this,
@@ -2285,8 +2331,14 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 return res;
             }
 
+            return GetMemberNamesWithoutCustomDir(context, self);
+        }
+
+        internal PythonList GetMemberNamesWithoutCustomDir(
+            CodeContext context,
+            object self) {
             Dictionary<string, string> keys = new Dictionary<string, string>();
-            res = new PythonList();
+            PythonList res = new PythonList();
 
             for (int i = 0; i < _resolutionOrder.Count; i++) {
                 PythonType dt = _resolutionOrder[i];

@@ -292,7 +292,7 @@ namespace IronPython.Runtime {
                 case 1:
                 case 2:
                     for (int i = 0; i < _names.Count; i++) {
-                        object? value = EvaluateAnnotation(i, locals);
+                        object? value = EvaluateAnnotation(i, locals, annotationFormat);
                         if (value is LazyImport lazyImport && _context is not null) {
                             value = lazyImport.resolve(_context);
                         }
@@ -304,7 +304,7 @@ namespace IronPython.Runtime {
                 case 3:
                     for (int i = 0; i < _names.Count; i++) {
                         try {
-                            object? value = EvaluateAnnotation(i, locals);
+                            object? value = EvaluateAnnotation(i, locals, annotationFormat);
                             if (value is LazyImport lazyImport && _context is not null) {
                                 value = lazyImport.resolve(_context);
                             }
@@ -330,12 +330,31 @@ namespace IronPython.Runtime {
             }
         }
 
-        private object? EvaluateAnnotation(int index, PythonDictionary? locals) {
+        private object? EvaluateAnnotation(
+            int index,
+            PythonDictionary? locals,
+            int annotationFormat) {
             string source = _sources[index];
             Func<object?>? evaluator = _evaluators[index];
             if (evaluator is not null) {
                 try {
-                    return LightExceptions.CheckAndThrow(evaluator());
+                    object? evaluated = LightExceptions.CheckAndThrow(evaluator());
+                    if (evaluated is DeferredAnnotation deferred
+                        && _context is not null) {
+                        if (annotationFormat == 3 && _owner is not null) {
+                            return EvaluateDeferredForwardRef(
+                                _context,
+                                deferred.Source,
+                                _owner,
+                                locals);
+                        }
+                        return LightExceptions.CheckAndThrow(Builtin.eval(
+                            _context,
+                            deferred.Source,
+                            BuildEvalGlobals(),
+                            locals ?? _context.Dict));
+                    }
+                    return evaluated;
                 } catch (UnboundLocalException error) {
                     string message = error.Message;
                     int start = message.IndexOf('\'');
@@ -367,6 +386,34 @@ namespace IronPython.Runtime {
                         BuildEvalGlobals(),
                         locals ?? _context!.Dict);
             return LightExceptions.CheckAndThrow(value);
+        }
+
+        private static object? EvaluateDeferredForwardRef(
+            CodeContext context,
+            string source,
+            object owner,
+            PythonDictionary? locals) {
+            object annotationlib = Importer.ImportModule(
+                context,
+                null,
+                "annotationlib",
+                false,
+                0);
+            object evaluator = PythonOps.GetBoundAttr(
+                context,
+                annotationlib,
+                "_forwardref_annotation_source");
+            var keywordArgs = new PythonDictionary {
+                ["owner"] = owner
+            };
+            if (locals is not null) {
+                keywordArgs["localns"] = locals;
+            }
+            return PythonCalls.CallWithKeywordArgs(
+                context,
+                evaluator,
+                [source],
+                keywordArgs);
         }
 
         private object MakeForwardRef(string source, Func<object?>? evaluator) {

@@ -279,6 +279,9 @@ namespace IronPython.Runtime.Types {
 
         public object __iter__(CodeContext context) {
             object mapping = GetMapping(context);
+            if (mapping is PythonDictionary dictionary) {
+                return dictionary.__iter__();
+            }
             if (PythonTypeOps.TryInvokeUnaryOperator(
                     context,
                     mapping,

@@ -545,7 +545,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
                     } else {
                         // create a new frame and save it for future calls
                         cur = new TraceBackFrame(
-                            context,
+                            elem.Context,
                             Builtin.globals(elem.Context),
                             Builtin.locals(elem.Context),
                             elem.Code,

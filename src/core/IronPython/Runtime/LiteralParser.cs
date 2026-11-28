@@ -218,14 +218,52 @@ namespace IronPython.Runtime {
 
 #nullable enable
 
-        private static bool TryParseExpression(Parser parser, ReadOnlySpan<char> data, [NotNullWhen(true)] out Expression? expression, [NotNullWhen(false)] out string? error) {
-            if (data.TrimStart(" \t\f\r\n").Length == 0) {
+        private static bool TryParseExpression(
+            Parser parser,
+            ReadOnlySpan<char> data,
+            [NotNullWhen(true)] out Expression? expression,
+            [NotNullWhen(false)] out string? error,
+            bool isTemplate = false) {
+            ReadOnlySpan<char> trimmedData =
+                data.TrimStart(" \t\f\r\n");
+            if (trimmedData.Length == 0) {
                 expression = null;
-                error = "f-string: empty expression not allowed";
+                error = isTemplate
+                    ? "t-string: valid expression required"
+                    : "f-string: empty expression not allowed";
                 return false;
             }
 
-            if (parser.TryParseExpression("(" + data.ToString() + ")", out expression)) {
+            if (isTemplate) {
+                if (trimmedData[0] == '=') {
+                    expression = null;
+                    error =
+                        "t-string: valid expression required before '='";
+                    return false;
+                }
+                if (trimmedData.StartsWith(
+                        "lambda",
+                        StringComparison.Ordinal)) {
+                    expression = null;
+                    error =
+                        "t-string: lambda expressions are not allowed without parentheses";
+                    return false;
+                }
+                if (trimmedData.IndexOf(';') >= 0) {
+                    expression = null;
+                    error =
+                        "t-string: expecting '=', or '!', or ':', or '}'";
+                    return false;
+                }
+                if (HasTopLevelAssignment(trimmedData)) {
+                    expression = null;
+                    error = "t-string: expecting '!', or ':', or '}'";
+                    return false;
+                }
+            }
+
+            string source = RemoveFStringLineContinuations(data);
+            if (parser.TryParseExpression("(" + source + ")", out expression)) {
                 error = default;
                 return true;
             }
@@ -234,13 +272,99 @@ namespace IronPython.Runtime {
             return false;
         }
 
+        private static bool HasTopLevelAssignment(
+            ReadOnlySpan<char> data) {
+            int nesting = 0;
+            for (int i = 0; i < data.Length; i++) {
+                char ch = data[i];
+                if (ch is '(' or '[' or '{') {
+                    nesting++;
+                } else if (ch is ')' or ']' or '}') {
+                    nesting--;
+                } else if (ch == '=' && nesting == 0) {
+                    char previous = i > 0 ? data[i - 1] : default;
+                    char next = i + 1 < data.Length
+                        ? data[i + 1]
+                        : default;
+                    if (previous is not '<' and not '>' and not '!'
+                        and not '='
+                        && next != '=') {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static string RemoveFStringLineContinuations(
+            ReadOnlySpan<char> data) {
+            StringBuilder result = new(data.Length);
+            bool inString = false;
+            bool isTriple = false;
+            char quote = default;
+            for (int i = 0; i < data.Length; i++) {
+                char ch = data[i];
+                if (inString) {
+                    result.Append(ch);
+                    if (ch == '\\' && i + 1 < data.Length) {
+                        result.Append(data[++i]);
+                    } else if (ch == quote) {
+                        if (!isTriple) {
+                            inString = false;
+                        } else if (i + 2 < data.Length
+                            && data[i + 1] == quote
+                            && data[i + 2] == quote) {
+                            result.Append(quote);
+                            result.Append(quote);
+                            i += 2;
+                            inString = false;
+                            isTriple = false;
+                        }
+                    }
+                    continue;
+                }
+
+                if (ch is '\'' or '"') {
+                    inString = true;
+                    quote = ch;
+                    result.Append(ch);
+                    if (i + 2 < data.Length
+                        && data[i + 1] == ch
+                        && data[i + 2] == ch) {
+                        result.Append(ch);
+                        result.Append(ch);
+                        i += 2;
+                        isTriple = true;
+                    }
+                    continue;
+                }
+
+                if (ch == '\\' && i + 1 < data.Length) {
+                    if (data[i + 1] == '\n') {
+                        i++;
+                        continue;
+                    }
+                    if (data[i + 1] == '\r') {
+                        i++;
+                        if (i + 1 < data.Length && data[i + 1] == '\n') {
+                            i++;
+                        }
+                        continue;
+                    }
+                }
+                result.Append(ch);
+            }
+            return result.ToString();
+        }
+
         private static bool TryReadFStringValue(
             Parser parser,
             ReadOnlySpan<char> data,
             out int consumed,
             [NotNullWhen(true)] out Expression? value,
             out string? debugText,
-            [NotNullWhen(false)] out string? error) {
+            [NotNullWhen(false)] out string? error,
+            bool isTemplate = false) {
             consumed = default;
             value = default;
             debugText = default;
@@ -293,7 +417,7 @@ namespace IronPython.Runtime {
                     if (parentheses.Length == 0) {
                         if (ch == '}') {
                             // parse expression
-                            if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error)) {
+                            if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error, isTemplate)) {
                                 consumed = i - 1;
                                 return true;
                             }
@@ -323,14 +447,14 @@ namespace IronPython.Runtime {
                     }
 
                     // parse expression
-                    if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error)) {
+                    if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error, isTemplate)) {
                         consumed = i - 1;
                         return true;
                     }
                     return false;
                 } else if (ch == ':' && parentheses.Length == 0) {
                     // parse expression
-                    if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error)) {
+                    if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error, isTemplate)) {
                         consumed = i - 1;
                         return true;
                     }
@@ -342,9 +466,23 @@ namespace IronPython.Runtime {
                     }
 
                     int debugEnd = i;
-                    while (debugEnd < data.Length
-                        && data[debugEnd] is ' ' or '\t' or '\f' or '\r' or '\n') {
-                        debugEnd++;
+                    while (debugEnd < data.Length) {
+                        if (data[debugEnd] is ' ' or '\t' or '\f' or '\r' or '\n') {
+                            debugEnd++;
+                            continue;
+                        }
+                        if (data[debugEnd] == '\\'
+                            && debugEnd + 1 < data.Length
+                            && data[debugEnd + 1] is '\r' or '\n') {
+                            debugEnd += 2;
+                            if (data[debugEnd - 1] == '\r'
+                                && debugEnd < data.Length
+                                && data[debugEnd] == '\n') {
+                                debugEnd++;
+                            }
+                            continue;
+                        }
+                        break;
                     }
                     if (debugEnd < data.Length
                         && data[debugEnd] is '}' or '!' or ':') {
@@ -352,7 +490,8 @@ namespace IronPython.Runtime {
                             parser,
                             data.Slice(0, i - 1),
                             out value,
-                            out error)) {
+                            out error,
+                            isTemplate)) {
                             debugText = data.Slice(0, debugEnd).ToString();
                             consumed = debugEnd;
                             return true;
@@ -360,8 +499,14 @@ namespace IronPython.Runtime {
                         return false;
                     }
                 } else if (ch == '#') {
-                    error = "f-string expression part cannot include '#'";
-                    return false;
+                    if (parentheses.Length == 0) {
+                        error = "f-string expression part cannot include '#'";
+                        return false;
+                    }
+                    while (i < data.Length
+                        && data[i] is not '\r' and not '\n') {
+                        i++;
+                    }
                 }
             }
 

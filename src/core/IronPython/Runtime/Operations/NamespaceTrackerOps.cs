@@ -82,6 +82,17 @@ namespace IronPython.Runtime.Operations {
                     ? state.Spec
                     : null;
             }
+            if (name == "__loader__"
+                && ImportStates.TryGetValue(
+                    self,
+                    out NamespaceImportState? importState)
+                && PythonOps.TryGetBoundAttr(
+                    context,
+                    importState.Spec,
+                    "loader",
+                    out object? loader)) {
+                return loader;
+            }
             if (self.TryGetValue(name, out MemberTracker mt)) {
                 if (mt.MemberType == TrackerTypes.Namespace || mt.MemberType == TrackerTypes.TypeGroup) {
                     return mt;

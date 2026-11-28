@@ -203,7 +203,7 @@ namespace IronPython.Runtime {
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Usage", "CA2227:CollectionPropertiesShouldBeReadOnly")]
         public PythonDictionary __annotations__ {
             get {
-                if (_annotate is not null && _annotations.Count == 0) {
+                if (_annotate is not null) {
                     object result;
                     try {
                         result = PythonCalls.Call(
