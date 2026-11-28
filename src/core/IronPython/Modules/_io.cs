@@ -60,6 +60,12 @@ namespace IronPython.Modules {
             }
         }
 
+        private static Exception CannotPickle(object value) {
+            return PythonOps.TypeError(
+                "cannot pickle '{0}' object",
+                PythonOps.GetPythonTypeName(value));
+        }
+
 
         // Values of the O_flags below have to be identical with flags defined in PythonNT
 
@@ -113,7 +119,7 @@ namespace IronPython.Modules {
         [PythonType, DontMapGetMemberNamesToDir]
         public class _IOBase : IDisposable, IEnumerator<object>, IEnumerable<object>, IWeakReferenceable, IDynamicMetaObjectProvider, IPythonExpandable {
             private bool _closed;
-            private bool _usePythonFinalizer;
+            protected bool _usePythonFinalizer;
             internal CodeContext/*!*/ context;
 
             public _IOBase(CodeContext/*!*/ context) {
@@ -124,6 +130,13 @@ namespace IronPython.Modules {
             #region Public API
 
             public void __del__(CodeContext/*!*/ context) {
+                if (this is FileIO && !closed) {
+                    PythonOps.Warn(
+                        context,
+                        PythonExceptions.ResourceWarning,
+                        "unclosed file {0}",
+                        this);
+                }
                 PythonType pythonType = DynamicHelpers.GetPythonType(this);
                 PythonType ioBaseType = DynamicHelpers.GetPythonTypeFromType(typeof(_IOBase));
                 if (pythonType.TryLookupSlot(context, "__del__", out PythonTypeSlot delSlot)
@@ -528,7 +541,11 @@ namespace IronPython.Modules {
                 }
 
                 ByteArray arr = new ByteArray(new byte[sizeInt]);
-                object readResult = readinto(context, arr);
+                object readResult = PythonOps.Invoke(
+                    context,
+                    this,
+                    "readinto",
+                    arr);
                 if (readResult is null) {
                     return null;
                 }
@@ -801,6 +818,12 @@ namespace IronPython.Modules {
                 SetRaw(null);
                 return res;
             }
+
+            public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
+                => throw CannotPickle(this);
+
+            public object __reduce__(CodeContext/*!*/ context)
+                => throw CannotPickle(this);
 
             public override bool seekable(CodeContext/*!*/ context) {
                 if (_rawIO != null) {
@@ -1318,6 +1341,12 @@ namespace IronPython.Modules {
                 return res;
             }
 
+            public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
+                => throw CannotPickle(this);
+
+            public object __reduce__(CodeContext/*!*/ context)
+                => throw CannotPickle(this);
+
             public override bool seekable(CodeContext/*!*/ context) {
                 if (_rawIO != null) {
                     var res = _rawIO.seekable(context);
@@ -1643,6 +1672,12 @@ namespace IronPython.Modules {
                 _inner = null;
                 return res;
             }
+
+            public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
+                => throw CannotPickle(this);
+
+            public object __reduce__(CodeContext/*!*/ context)
+                => throw CannotPickle(this);
 
             public override bool seekable(CodeContext/*!*/ context) {
                 var res = _inner.seekable(context);
@@ -2045,6 +2080,12 @@ namespace IronPython.Modules {
 
             #region Public API
 
+            public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
+                => throw CannotPickle(this);
+
+            public object __reduce__(CodeContext/*!*/ context)
+                => throw CannotPickle(this);
+
             public object reader {
                 get { return _reader; }
                 set {
@@ -2263,6 +2304,12 @@ namespace IronPython.Modules {
             #region Public API
 
             public object buffer => _buffer;
+
+            public object __reduce_ex__(CodeContext/*!*/ context, int protocol)
+                => throw CannotPickle(this);
+
+            public object __reduce__(CodeContext/*!*/ context)
+                => throw CannotPickle(this);
 
             public override string encoding => _encoding;
 

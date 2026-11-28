@@ -72,16 +72,19 @@ namespace IronPython.Modules {
 
             internal FileIO(CodeContext/*!*/ context, StreamBox streams)
                 : base(context) {
+                _usePythonFinalizer = false;
                 _context = context.LanguageContext;
 
                 this.mode = streams.WriteStream.CanWrite ? streams.ReadStream.CanRead ? "w+" : "w" : "r";
                 _streams = streams;
                 _closefd = !streams.IsConsoleStream();
+                InitializePythonFinalization(context);
             }
 
 
             public FileIO(CodeContext/*!*/ context, int fd, [NotNone] string mode = "r", bool closefd = true, object? opener = null)
                 : base(context) {
+                _usePythonFinalizer = false;
                 if (fd < 0) {
                     throw PythonOps.ValueError("fd must be >= 0");
                 }
@@ -94,6 +97,7 @@ namespace IronPython.Modules {
                 name = fd;
 
                 _closefd = closefd && !_streams.IsConsoleStream();
+                InitializePythonFinalization(context);
             }
 
             public FileIO(
@@ -108,6 +112,7 @@ namespace IronPython.Modules {
 
             public FileIO(CodeContext/*!*/ context, [NotNone] string name, [NotNone] string mode = "r", bool closefd = true, object? opener = null)
                 : base(context) {
+                _usePythonFinalizer = false;
                 if (name.Contains('\0')) {
                     throw PythonOps.ValueError("embedded null character");
                 }
@@ -210,6 +215,18 @@ namespace IronPython.Modules {
                 }
 
                 _closefd = true;
+                InitializePythonFinalization(context);
+            }
+
+            private void InitializePythonFinalization(
+                CodeContext/*!*/ context) {
+                if (DynamicHelpers.GetPythonType(this).Name == "FileIO") {
+                    return;
+                }
+                IWeakReferenceable weakReferenceable = this;
+                if (weakReferenceable.GetWeakRef() is null) {
+                    PythonOps.InitializeForFinalization(context, this);
+                }
             }
 
 
@@ -605,6 +622,22 @@ namespace IronPython.Modules {
             #endregion
 
             #region ICodeFormattable Members
+
+            public object __reduce_ex__(
+                CodeContext/*!*/ context,
+                int protocol) {
+                throw ThrowCannotPickle();
+            }
+
+            public object __reduce__(CodeContext/*!*/ context) {
+                throw ThrowCannotPickle();
+            }
+
+            private Exception ThrowCannotPickle() {
+                return PythonOps.TypeError(
+                    "cannot pickle '{0}' object",
+                    PythonOps.GetPythonTypeName(this));
+            }
 
             public string __repr__(CodeContext/*!*/ context) {
                 var infinite = PythonOps.GetAndCheckInfinite(this);
