@@ -699,10 +699,14 @@ namespace IronPython.Compiler {
                             }
                             string message =
                                 $"{kind}: expecting '}}' to close '{{' on line {closingLine}";
+                            int errorCode = ErrorCodes.SyntaxError;
+                            if (_sourceUnit.Kind == SourceCodeKind.InteractiveCode) {
+                                errorCode |= ErrorCodes.IncompleteToken;
+                            }
                             ReportSyntaxError(
                                 BufferTokenSpan,
                                 message,
-                                ErrorCodes.SyntaxError);
+                                errorCode);
                             return new ErrorToken(message);
                         }
                         return MakeStringToken(

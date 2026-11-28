@@ -318,6 +318,7 @@ namespace IronPython.Runtime {
             _mainThreadFunctionStack = PythonOps.GetFunctionStack();
 
             BootstrapImportLib();
+            IsInitialized = true;
 
             void BootstrapImportLib() {
                 if (PythonOptions.NoImportLib) return;
@@ -410,6 +411,8 @@ namespace IronPython.Runtime {
                 return PythonOptions.Tracing || _tracebackListenersCount > 0;
             }
         }
+
+        internal bool IsInitialized { get; private set; }
 
         internal TopNamespaceTracker TopNamespace { get; }
 
@@ -893,6 +896,18 @@ namespace IronPython.Runtime {
             PyAst.PythonAst ast = ParseAndBindAst(context);
             if (ast == null) {
                 return null;
+            }
+
+            if (((PythonContext)sourceUnit.LanguageContext).IsInitialized) {
+                string source = sourceUnit.GetCode();
+                string warningModule = sourceUnit.Path is { } path
+                    && System.IO.File.Exists(path)
+                        ? null
+                        : sourceUnit.Path ?? "<unknown>";
+                IronPython.Modules._ast.WarnSyntaxWarnings(
+                    sourceUnit,
+                    source,
+                    warningModule);
             }
 
             return ast.ToScriptCode();

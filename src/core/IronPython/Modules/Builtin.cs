@@ -412,6 +412,25 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                     optimizedAst);
         }
 
+        private static void WarnCodeGeneration(
+            CodeContext context,
+            SourceUnit sourceUnit,
+            string source,
+            object? globals) {
+            PythonDictionary warningGlobals = globals is null
+                ? context.GlobalDict
+                : GetGlobals(context, globals);
+            string? moduleName = warningGlobals.TryGetValue(
+                "__name__",
+                out object? configuredName)
+                ? configuredName as string
+                : null;
+            _ast.WarnCodeGenerationWarnings(
+                sourceUnit,
+                source,
+                moduleName);
+        }
+
         public static PythonType complex => TypeCache.Complex;
 
         public static void delattr(CodeContext/*!*/ context, object? o, object? name) {
@@ -488,35 +507,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 new MemoryStreamContentProvider(context.LanguageContext, bytes, skip, bytes.Length - skip, "<string>"),
                 "<string>",
                 SourceCodeKind.Expression);
-            PythonDictionary warningGlobals = globals is null
-                ? context.GlobalDict
-                : GetGlobals(context, globals);
-            string? moduleName = warningGlobals.TryGetValue(
-                "__name__",
-                out object? configuredName)
-                ? configuredName as string
-                : null;
-            string warningSource;
-            try {
-                warningSource = sourceUnit.GetCode();
-            } catch {
-                warningSource = System.Text.Encoding.UTF8.GetString(
-                    bytes,
-                    skip,
-                    bytes.Length - skip);
-                if (warningSource.Length > 0
-                    && warningSource[0] == '\uFEFF') {
-                    warningSource = warningSource.Substring(1);
-                }
-            }
-            _ast.WarnSyntaxWarnings(
-                sourceUnit,
-                warningSource,
-                moduleName);
-            _ast.WarnCodeGenerationWarnings(
-                sourceUnit,
-                warningSource,
-                moduleName);
+            WarnCodeGeneration(context, sourceUnit, sourceUnit.GetCode(), globals);
             PythonCompilerOptions compilerOptions = GetRuntimeGeneratedCodeCompilerOptions(context, inheritContext: true, cflags: 0);
             compilerOptions.Module |= ModuleOptions.LightThrow;
             compilerOptions.Module &= ~ModuleOptions.ModuleBuiltins;
@@ -535,22 +526,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             expression = expression.TrimStart(' ', '\t'); // CPython does whitespace trimming, but does not remove BOM
 
             var sourceUnit = context.LanguageContext.CreateSnippet(expression, "<string>", SourceCodeKind.Expression);
-            PythonDictionary warningGlobals = globals is null
-                ? context.GlobalDict
-                : GetGlobals(context, globals);
-            string? moduleName = warningGlobals.TryGetValue(
-                "__name__",
-                out object? configuredName)
-                ? configuredName as string
-                : null;
-            _ast.WarnSyntaxWarnings(
-                sourceUnit,
-                expression,
-                moduleName);
-            _ast.WarnCodeGenerationWarnings(
-                sourceUnit,
-                expression,
-                moduleName);
+            WarnCodeGeneration(context, sourceUnit, expression, globals);
             var compilerOptions = GetRuntimeGeneratedCodeCompilerOptions(context, inheritContext: true, cflags: 0);
             compilerOptions.Module |= ModuleOptions.LightThrow;
             compilerOptions.Module &= ~ModuleOptions.ModuleBuiltins;
@@ -636,22 +612,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             object? closure = null) {
             PrepareGlobalsForCompilation(context, globals);
             SourceUnit source = context.LanguageContext.CreateSnippet(code, "<string>", SourceCodeKind.Statements);
-            PythonDictionary warningGlobals = globals is null
-                ? context.GlobalDict
-                : GetGlobals(context, globals);
-            string? moduleName = warningGlobals.TryGetValue(
-                "__name__",
-                out object? configuredName)
-                ? configuredName as string
-                : null;
-            _ast.WarnSyntaxWarnings(
-                source,
-                code,
-                moduleName);
-            _ast.WarnCodeGenerationWarnings(
-                source,
-                code,
-                moduleName);
+            WarnCodeGeneration(context, source, code, globals);
             PythonCompilerOptions compilerOptions = Builtin.GetRuntimeGeneratedCodeCompilerOptions(context, true, 0);
             var funcCode = FunctionCode.FromSourceUnit(source, compilerOptions, false);
 
@@ -672,22 +633,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 new MemoryStreamContentProvider(context.LanguageContext, bytes, "<string>"),
                 "<string>",
                 SourceCodeKind.Statements);
-            PythonDictionary warningGlobals = globals is null
-                ? context.GlobalDict
-                : GetGlobals(context, globals);
-            string? moduleName = warningGlobals.TryGetValue(
-                "__name__",
-                out object? configuredName)
-                ? configuredName as string
-                : null;
-            _ast.WarnSyntaxWarnings(
-                source,
-                source.GetCode(),
-                moduleName);
-            _ast.WarnCodeGenerationWarnings(
-                source,
-                source.GetCode(),
-                moduleName);
+            WarnCodeGeneration(context, source, source.GetCode(), globals);
             PythonCompilerOptions compilerOptions = Builtin.GetRuntimeGeneratedCodeCompilerOptions(context, true, 0);
             var funcCode = FunctionCode.FromSourceUnit(source, compilerOptions, false);
 

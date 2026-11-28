@@ -70,6 +70,7 @@ namespace IronPython.Compiler {
         private bool _hasNamedExpressions, _hasStarExpressions;
         private int _generatorExpressionDepth;
         private bool _generatorExpressionIsAsync;
+        private bool _containsTopLevelYield;
         private SourceCodeReader _sourceReader;
         private int _errorCode;
         private readonly CompilerContext _context;
@@ -187,6 +188,13 @@ namespace IronPython.Compiler {
             if (expression is ParenthesisExpression paren) expression = paren.Expression;
             if (expression is not null) {
                 expression.SetLoc(ast, expression.IndexSpan);
+            }
+            if (parser._containsTopLevelYield) {
+                FunctionDefinition current = CurrentFunction;
+                if (current is not null) {
+                    current.IsGenerator = true;
+                    current.GeneratorStop |= parser.GeneratorStop;
+                }
             }
             return !(expression is null);
         }
@@ -729,6 +737,8 @@ namespace IronPython.Compiler {
             if (current != null) {
                 current.IsGenerator = true;
                 current.GeneratorStop = GeneratorStop;
+            } else {
+                _containsTopLevelYield = true;
             }
 
             var start = GetStart();

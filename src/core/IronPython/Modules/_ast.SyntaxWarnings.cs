@@ -164,6 +164,23 @@ namespace IronPython.Modules {
                     line++;
                     continue;
                 }
+                if (current == '#') {
+                    while (i + 1 < source.Length
+                        && source[i + 1] != '\n') {
+                        i++;
+                    }
+                    continue;
+                }
+                if (current is '\'' or '"') {
+                    int stringEnd = SkipStringLiteral(source, i);
+                    for (int j = i; j < stringEnd; j++) {
+                        if (source[j] == '\n') {
+                            line++;
+                        }
+                    }
+                    i = stringEnd - 1;
+                    continue;
+                }
                 if (!char.IsDigit(current)
                     || i + 2 >= source.Length
                     || source[i + 1] != 'o'
@@ -184,6 +201,33 @@ namespace IronPython.Modules {
                     "invalid decimal literal",
                     moduleName);
             }
+        }
+
+        private static int SkipStringLiteral(string source, int start) {
+            char quote = source[start];
+            bool triple = start + 2 < source.Length
+                && source[start + 1] == quote
+                && source[start + 2] == quote;
+            int quoteLength = triple ? 3 : 1;
+            int index = start + quoteLength;
+            while (index < source.Length) {
+                if (source[index] == '\\' && index + 1 < source.Length) {
+                    index += 2;
+                    continue;
+                }
+                if (source[index] == quote
+                    && (!triple
+                        || index + 2 < source.Length
+                        && source[index + 1] == quote
+                        && source[index + 2] == quote)) {
+                    return index + quoteLength;
+                }
+                if (!triple && source[index] is '\r' or '\n') {
+                    return index;
+                }
+                index++;
+            }
+            return source.Length;
         }
 
         private static void WarnInvalidStringEscapes(
@@ -292,7 +336,7 @@ namespace IronPython.Modules {
             char escaped) {
             if (escaped is '\\' or '\'' or '"'
                 or 'a' or 'b' or 'f' or 'n'
-                or 'r' or 't' or 'v' or '\n') {
+                or 'r' or 't' or 'v' or '\r' or '\n') {
                 return true;
             }
             if (escaped == 'x'

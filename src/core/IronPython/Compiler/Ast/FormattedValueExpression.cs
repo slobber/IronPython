@@ -48,40 +48,6 @@ namespace IronPython.Compiler.Ast {
         public string? DebugText { get; }
 
         public override System.Linq.Expressions.Expression Reduce() {
-            if (Value is YieldExpression) {
-                System.Linq.Expressions.Expression yielded = Value.Reduce();
-                System.Linq.Expressions.Expression yieldedValue =
-                    System.Linq.Expressions.Expression.Condition(
-                        System.Linq.Expressions.Expression.Constant(true),
-                        yielded,
-                        System.Linq.Expressions.Expression.Constant(
-                            null,
-                            typeof(object)));
-
-                if (Conversion == 'a') {
-                    yieldedValue = Expression.Call(
-                        AstMethods.Ascii,
-                        Parent.LocalContext,
-                        yieldedValue);
-                } else if (Conversion == 's') {
-                    yieldedValue = Expression.Call(
-                        AstMethods.Str,
-                        Parent.LocalContext,
-                        yieldedValue);
-                } else if (Conversion == 'r') {
-                    yieldedValue = Expression.Call(
-                        AstMethods.Repr,
-                        Parent.LocalContext,
-                        yieldedValue);
-                }
-
-                return Expression.Call(
-                    AstMethods.Format,
-                    Parent.LocalContext,
-                    yieldedValue,
-                    Expression.Constant(string.Empty));
-            }
-
             var variables = new List<System.Linq.Expressions.ParameterExpression>();
             var expressions = new List<System.Linq.Expressions.Expression>();
 
