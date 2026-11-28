@@ -388,6 +388,7 @@ namespace IronPython.Modules {
             #endregion
         }
 
+        [Documentation("cmp_to_key(mycmp) -> key wrapper")]
         public static KeyWrapper cmp_to_key(CodeContext/*!*/ context, object? mycmp) {
             return new KeyWrapper(mycmp, null);
         }
