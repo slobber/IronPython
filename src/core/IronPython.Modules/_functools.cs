@@ -403,7 +403,41 @@ namespace IronPython.Modules {
                 this.obj = obj;
             }
 
+            [Documentation("__call__(obj) -> key wrapper")]
             public KeyWrapper __call__(object? obj) => new KeyWrapper(cmp, obj);
+
+            public object __signature__ {
+                get {
+                    CodeContext context = DefaultContext.Default;
+                    object inspect = Importer.ImportModule(
+                        context,
+                        null,
+                        "inspect",
+                        false,
+                        0);
+                    object parameterType = PythonOps.GetBoundAttr(
+                        context,
+                        inspect,
+                        "Parameter");
+                    object parameterKind = PythonOps.GetBoundAttr(
+                        context,
+                        parameterType,
+                        "POSITIONAL_OR_KEYWORD");
+                    object parameter = PythonCalls.Call(
+                        context,
+                        parameterType,
+                        "obj",
+                        parameterKind);
+                    object signatureType = PythonOps.GetBoundAttr(
+                        context,
+                        inspect,
+                        "Signature");
+                    return PythonCalls.Call(
+                        context,
+                        signatureType,
+                        PythonTuple.MakeTuple(parameter));
+                }
+            }
 
             private object? CompareTo(CodeContext/*!*/ context, object? other) {
                 if (other is not KeyWrapper kw) throw PythonOps.TypeError("other argument must be K instance");
