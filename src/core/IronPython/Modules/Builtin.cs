@@ -958,12 +958,29 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
         [LightThrowing]
         public static object issubclass(CodeContext/*!*/ context, object? o, object? typeinfo) {
+            return IssubclassWorker(
+                context,
+                o,
+                typeinfo,
+                new HashSet<object>(
+                    ReferenceEqualityComparer<object>.Instance));
+        }
+
+        private static object IssubclassWorker(
+            CodeContext context,
+            object? o,
+            object? typeinfo,
+            HashSet<object> active) {
             if (typeinfo is PythonTuple pt) {
                 // Recursively inspect nested tuple(s)
                 foreach (object? subTypeInfo in pt) {
                     try {
                         PythonOps.FunctionPushFrame(context.LanguageContext);
-                        var res = issubclass(context, o, subTypeInfo);
+                        var res = IssubclassWorker(
+                            context,
+                            o,
+                            subTypeInfo,
+                            active);
                         if (res == ScriptingRuntimeHelpers.True) {
                             return ScriptingRuntimeHelpers.True;
                         } else if (LightExceptions.IsLightException(res)) {
@@ -976,6 +993,35 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 return ScriptingRuntimeHelpers.False;
             }
 
+            if (o is not PythonType
+                && o is not IPythonObject
+                && o is not Type) {
+                return LightExceptions.Throw(
+                    PythonOps.TypeError(
+                        "issubclass() arg 1 must be a class"));
+            }
+
+            if (typeinfo is not PythonType
+                && PythonOps.TryGetBoundAttr(
+                    typeinfo,
+                    "__subclasscheck__",
+                    out object? subclassCheck)
+                && PythonOps.IsCallable(context, subclassCheck)) {
+                object? result = PythonCalls.Call(
+                    context,
+                    subclassCheck,
+                    o);
+                if (result is bool isSubclass) {
+                    return isSubclass
+                        ? ScriptingRuntimeHelpers.True
+                        : ScriptingRuntimeHelpers.False;
+                }
+                if (result != NotImplementedType.Value) {
+                    return LightExceptions.Throw(
+                        PythonOps.TypeError(
+                            "__subclasscheck__() must return a bool or NotImplemented"));
+                }
+            }
 
             if (!PythonOps.TryGetBoundAttr(o, "__bases__", out object? bases) || !(bases is PythonTuple tupleBases)) {
                 return LightExceptions.Throw(PythonOps.TypeError("issubclass() arg 1 must be a class"));
@@ -984,20 +1030,52 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             if (o == typeinfo) {
                 return ScriptingRuntimeHelpers.True;
             }
-            foreach (object? baseCls in tupleBases) {
-                if (baseCls == typeinfo) {
-                    return ScriptingRuntimeHelpers.True;
-                } else if (baseCls is PythonType pyType) {
-                    if (issubclass(context, pyType, typeinfo)) {
+            if (o is not null && !active.Add(o)) {
+                throw PythonOps.RecursionError(
+                    "maximum recursion depth exceeded");
+            }
+            try {
+                foreach (object? baseCls in tupleBases) {
+                    if (baseCls == typeinfo) {
                         return ScriptingRuntimeHelpers.True;
+                    } else if (baseCls is PythonType pyType) {
+                        bool result;
+                        try {
+                            PythonOps.FunctionPushFrame(
+                                context.LanguageContext);
+                            result = issubclass(
+                                context,
+                                pyType,
+                                typeinfo);
+                        } finally {
+                            PythonOps.FunctionPopFrame();
+                        }
+                        if (result) {
+                            return ScriptingRuntimeHelpers.True;
+                        }
+                    } else if (hasattr(context, baseCls, "__bases__")) {
+                        object? res;
+                        try {
+                            PythonOps.FunctionPushFrame(
+                                context.LanguageContext);
+                            res = IssubclassWorker(
+                                context,
+                                baseCls,
+                                typeinfo,
+                                active);
+                        } finally {
+                            PythonOps.FunctionPopFrame();
+                        }
+                        if (res == ScriptingRuntimeHelpers.True) {
+                            return ScriptingRuntimeHelpers.True;
+                        } else if (LightExceptions.IsLightException(res)) {
+                            return res;
+                        }
                     }
-                } else if (hasattr(context, baseCls, "__bases__")) {
-                    var res = issubclass(context, baseCls, typeinfo);
-                    if (res == ScriptingRuntimeHelpers.True) {
-                        return ScriptingRuntimeHelpers.True;
-                    } else if (LightExceptions.IsLightException(res)) {
-                        return res;
-                    }
+                }
+            } finally {
+                if (o is not null) {
+                    active.Remove(o);
                 }
             }
 
