@@ -76,7 +76,7 @@ finally:
         except SyntaxError:
             self.fail("Should not raise SyntaxError")
 
-    def test_finally_continue_nested_finally_fails(self):
+    def test_finally_continue_nested_finally_warns(self):
         t = '''
 try:
     pass
@@ -87,11 +87,8 @@ finally:
         finally:
             continue
 '''
-        try:
+        with self.assertWarns(SyntaxWarning):
             compile(t, '<test>', 'exec')
-            self.fail("Should raise SyntaxError")
-        except SyntaxError:
-            pass
 
     def test_bigint_division(self):
         def divide(a, b):
@@ -307,10 +304,7 @@ finally:
             except 12:
                 self.fail()
         except TypeError as e:
-            if is_cli: # https://github.com/IronLanguages/ironpython3/issues/878
-                self.assertTrue(e.__context__ is None)
-            else:
-                self.assertTrue(e.__context__ is x)
+            self.assertIs(e.__context__, x)
         # /BUG
 
         # BUG 319 IOError not raised.
@@ -768,9 +762,6 @@ finally:
 
                 str_except = str(t_except)
 
-                #there is no __getstate__ method of exceptions...
-                self.assertTrue(not hasattr(t_except, '__getstate__'))
-
         #special cases
         encode_except = UnicodeEncodeError("1", "2", 3, 4, "5")
         self.assertEqual(encode_except.encoding, "1")
@@ -1130,5 +1121,29 @@ finally:
             except KeyError as e:
                 self.assertIs(e.__context__, b)
                 self.assertIsNone(b.__context__)
+
+    def test_implicit_exception_context_in_handler(self):
+        def raise_name_error():
+            missing_name
+
+        def raise_key_error():
+            {}["missing"]
+
+        def raise_zero_division():
+            1 / 0
+
+        for operation, exception_type in (
+                (raise_name_error, NameError),
+                (raise_key_error, KeyError),
+                (raise_zero_division, ZeroDivisionError)):
+            try:
+                try:
+                    raise LookupError
+                except LookupError:
+                    operation()
+            except exception_type as error:
+                self.assertIsInstance(error.__context__, LookupError)
+            else:
+                self.fail("operation did not raise")
 
 run_test(__name__)

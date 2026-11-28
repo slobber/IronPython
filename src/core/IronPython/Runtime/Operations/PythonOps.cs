@@ -526,6 +526,11 @@ namespace IronPython.Runtime.Operations {
             if (typeinfo == TypeCache.Function && o is AnnotationFunction) {
                 return true;
             }
+            if (o is PythonExceptions.BaseException wrappedException
+                && typeinfo.UnderlyingSystemType.IsInstanceOfType(
+                    wrappedException.GetClrException())) {
+                return true;
+            }
             var objType = DynamicHelpers.GetPythonType(o);
             if (objType == typeinfo) {
                 return true;
@@ -577,6 +582,20 @@ namespace IronPython.Runtime.Operations {
             }
 
             if (typeinfo == TypeCache.Function && o is AnnotationFunction) {
+                return true;
+            }
+
+            if (typeinfo is Type clrType
+                && o is PythonExceptions.BaseException pythonException
+                && clrType.IsInstanceOfType(
+                    pythonException.GetClrException())) {
+                return true;
+            }
+
+            if (typeinfo is PythonType expectedType
+                && o is PythonExceptions.BaseException wrappedException
+                && expectedType.UnderlyingSystemType.IsInstanceOfType(
+                    wrappedException.GetClrException())) {
                 return true;
             }
 
@@ -3112,6 +3131,9 @@ namespace IronPython.Runtime.Operations {
             // we need to extract before we check because ThreadAbort.ExceptionState is cleared after
             // we reset the abort.
             object res = PythonExceptions.ToPython(clrException);
+            if (res is PythonExceptions.BaseException pythonException) {
+                pythonException.MarkContextSet();
+            }
 
 #if FEATURE_EXCEPTION_STATE
             // Check for thread abort exceptions.
@@ -3138,6 +3160,19 @@ namespace IronPython.Runtime.Operations {
         }
 
         private static Exception? GetCurrentException() => GetCurrentHandledException()?.Exception;
+
+        internal static TraceBack? GetCurrentExceptionTraceBack(
+            Exception exception) {
+            HandledException? handled = GetCurrentHandledException();
+            if (handled is null) return null;
+            if (ReferenceEquals(handled.Exception, exception)
+                || ReferenceEquals(
+                    PythonExceptions.ToPython(handled.Exception),
+                    PythonExceptions.ToPython(exception))) {
+                return handled.GetTraceBack();
+            }
+            return null;
+        }
 
         // Clear the current exception. Most callers should restore the exception.
         public static void ClearCurrentException() {

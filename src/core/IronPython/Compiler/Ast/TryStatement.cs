@@ -236,11 +236,23 @@ namespace IronPython.Compiler.Ast {
                         @finally
                     ).Catch(
                         locException,
-                        AstUtils.If(
-                            Expression.Equal(locException, tryThrows),
-                            UpdateLineUpdated(true)
-                        ),
-                        Expression.Rethrow()
+                        Ast.Block(
+                            AstUtils.If(
+                                Expression.Equal(locException, tryThrows),
+                                UpdateLineUpdated(true)
+                            ),
+                            AstUtils.IfThen(
+                                Expression.NotEqual(
+                                    tryThrows,
+                                    Expression.Default(typeof(Exception))),
+                                Ast.Call(
+                                    typeof(PythonOps).GetMethod(
+                                        nameof(PythonOps.SetFinallyExceptionContext))!,
+                                    locException,
+                                    tryThrows)
+                            ),
+                            Expression.Rethrow()
+                        )
                     ),
 
                     // if we took an exception in the try block we have saved the line number.  Otherwise
@@ -270,6 +282,7 @@ namespace IronPython.Compiler.Ast {
             }
 
             MSAst.ParameterExpression extracted = Ast.Variable(typeof(object), "$extracted");
+            MSAst.ParameterExpression handlerException = Ast.Variable(typeof(Exception), "$handlerException");
 
             var tests = new List<Microsoft.Scripting.Ast.IfStatementTest>(_handlers.Length);
             MSAst.ParameterExpression? converted = null;
@@ -320,13 +333,18 @@ namespace IronPython.Compiler.Ast {
                                 AstUtils.Constant(null)
                             ),
                             Ast.TryFinally(
-                                Ast.Block(
-                                    tsh.Target.TransformSet(SourceSpan.None, converted, PythonOperationKind.None),
-                                    GlobalParent.AddDebugInfo(
-                                        tsh.Body,
-                                        new SourceSpan(GlobalParent.IndexToLocation(tsh.StartIndex), GlobalParent.IndexToLocation(tsh.HeaderIndex))
+                                CaptureHandlerExceptionContext(
+                                    Ast.Block(
+                                        tsh.Target.TransformSet(SourceSpan.None, converted, PythonOperationKind.None),
+                                        UpdateLineNumber(
+                                            GlobalParent.IndexToLocation(tsh.Body.StartIndex).Line),
+                                        GlobalParent.AddDebugInfo(
+                                            tsh.Body,
+                                            new SourceSpan(GlobalParent.IndexToLocation(tsh.StartIndex), GlobalParent.IndexToLocation(tsh.HeaderIndex))
+                                        ),
+                                        AstUtils.Empty()
                                     ),
-                                    AstUtils.Empty()
+                                    handlerException
                                 ),
                                 Ast.Block(
                                     Ast.Call(AstMethods.RestoreCurrentExceptionState, previousException),
@@ -350,9 +368,16 @@ namespace IronPython.Compiler.Ast {
                                 AstUtils.Constant(null)
                             ),
                             Ast.TryFinally(
-                                GlobalParent.AddDebugInfo(
-                                    tsh.Body,
-                                    new SourceSpan(GlobalParent.IndexToLocation(tsh.StartIndex), GlobalParent.IndexToLocation(tsh.HeaderIndex))
+                                CaptureHandlerExceptionContext(
+                                    Ast.Block(
+                                        UpdateLineNumber(
+                                            GlobalParent.IndexToLocation(tsh.Body.StartIndex).Line),
+                                        GlobalParent.AddDebugInfo(
+                                            tsh.Body,
+                                            new SourceSpan(GlobalParent.IndexToLocation(tsh.StartIndex), GlobalParent.IndexToLocation(tsh.HeaderIndex))
+                                        )
+                                    ),
+                                    handlerException
                                 ),
                                 Ast.Call(AstMethods.RestoreCurrentExceptionState, previousException)
                             )
@@ -376,9 +401,16 @@ namespace IronPython.Compiler.Ast {
 
                     catchAll =
                         Ast.TryFinally(
-                            GlobalParent.AddDebugInfo(
-                                tsh.Body,
-                                new SourceSpan(GlobalParent.IndexToLocation(tsh.StartIndex), GlobalParent.IndexToLocation(tsh.HeaderIndex))
+                            CaptureHandlerExceptionContext(
+                                Ast.Block(
+                                    UpdateLineNumber(
+                                        GlobalParent.IndexToLocation(tsh.Body.StartIndex).Line),
+                                    GlobalParent.AddDebugInfo(
+                                        tsh.Body,
+                                        new SourceSpan(GlobalParent.IndexToLocation(tsh.StartIndex), GlobalParent.IndexToLocation(tsh.HeaderIndex))
+                                    )
+                                ),
+                                handlerException
                             ),
                             Ast.Call(AstMethods.RestoreCurrentExceptionState, previousException)
                         );
@@ -412,9 +444,9 @@ namespace IronPython.Compiler.Ast {
 
             IList<MSAst.ParameterExpression> args;
             if (converted != null) {
-                args = new ReadOnlyCollectionBuilder<MSAst.ParameterExpression> { converted, extracted };
+                args = new ReadOnlyCollectionBuilder<MSAst.ParameterExpression> { converted, extracted, handlerException };
             } else {
-                args = new ReadOnlyCollectionBuilder<MSAst.ParameterExpression> { extracted };
+                args = new ReadOnlyCollectionBuilder<MSAst.ParameterExpression> { extracted, handlerException };
             }
 
             // Codegen becomes:
@@ -437,6 +469,18 @@ namespace IronPython.Compiler.Ast {
             );
         }
 
+        private MSAst.Expression CaptureHandlerExceptionContext(
+            MSAst.Expression body,
+            MSAst.ParameterExpression handlerException) {
+            return AstUtils.Try(body).Catch(
+                handlerException,
+                Ast.Block(
+                    Ast.Call(
+                        AstMethods.CaptureExceptionContext,
+                        handlerException),
+                    Expression.Rethrow()));
+        }
+
         private MSAst.Expression TransformStarHandlers(
             MSAst.ParameterExpression exception,
             MSAst.ParameterExpression previousException) {
@@ -450,6 +494,8 @@ namespace IronPython.Compiler.Ast {
                 Ast.Variable(typeof(object[]), "$exceptionSplit");
             MSAst.ParameterExpression match =
                 Ast.Variable(typeof(object), "$matchingExceptions");
+            MSAst.ParameterExpression handlerException =
+                Ast.Variable(typeof(Exception), "$handlerException");
 
             List<MSAst.Expression> expressions = new() {
                 Parent.GetSaveLineNumberExpression(exception, false),
@@ -474,6 +520,10 @@ namespace IronPython.Compiler.Ast {
                     new SourceSpan(
                         GlobalParent.IndexToLocation(handler.StartIndex),
                         GlobalParent.IndexToLocation(handler.HeaderIndex)));
+                handlerBody = Ast.Block(
+                    UpdateLineNumber(
+                        GlobalParent.IndexToLocation(handler.Body.StartIndex).Line),
+                    handlerBody);
                 handlerBody = Ast.Block(
                     Ast.Call(
                         AstMethods.SetCurrentException,
@@ -511,7 +561,11 @@ namespace IronPython.Compiler.Ast {
                             Ast.Assign(remaining, AstUtils.Constant(null)),
                             AstUtils.IfThen(
                                 Ast.NotEqual(match, AstUtils.Constant(null)),
-                                Ast.TryFinally(handlerBody, cleanup))));
+                                Ast.TryFinally(
+                                    CaptureHandlerExceptionContext(
+                                        handlerBody,
+                                        handlerException),
+                                    cleanup))));
                 } else {
                     expressions.Add(
                         Ast.Block(
@@ -534,7 +588,11 @@ namespace IronPython.Compiler.Ast {
                                     typeof(object))),
                             AstUtils.IfThen(
                                 Ast.NotEqual(match, AstUtils.Constant(null)),
-                                Ast.TryFinally(handlerBody, cleanup))));
+                                Ast.TryFinally(
+                                    CaptureHandlerExceptionContext(
+                                        handlerBody,
+                                        handlerException),
+                                    cleanup))));
                 }
             }
 
@@ -549,7 +607,7 @@ namespace IronPython.Compiler.Ast {
             expressions.Add(AstUtils.Empty());
 
             return Ast.Block(
-                new[] { extracted, group, remaining, split, match },
+                new[] { extracted, group, remaining, split, match, handlerException },
                 expressions);
         }
 
