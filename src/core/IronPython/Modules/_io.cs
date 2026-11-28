@@ -528,7 +528,27 @@ namespace IronPython.Modules {
                 }
 
                 ByteArray arr = new ByteArray(new byte[sizeInt]);
-                sizeInt = (int)readinto(context, arr);
+                object readResult = readinto(context, arr);
+                if (readResult is null) {
+                    return null;
+                }
+                if (!TryGetInt(readResult, out int readCount)) {
+                    if (readResult is BigInteger largeReadCount) {
+                        throw PythonOps.ValueError(
+                            "readinto returned {0} outside buffer size {1}",
+                            largeReadCount,
+                            sizeInt);
+                    }
+                    throw PythonOps.TypeError(
+                        "readinto() should return int or None");
+                }
+                if (readCount < 0 || readCount > sizeInt) {
+                    throw PythonOps.ValueError(
+                        "readinto returned {0} outside buffer size {1}",
+                        readCount,
+                        sizeInt);
+                }
+                sizeInt = readCount;
 
                 // cannot use arr.UnsafeByteList.RemoveRange(sizeInt, res.Count - sizeInt)
                 // because HTTPResponse.client.readinto may wrap `arr` in `memoryview`
@@ -602,6 +622,23 @@ namespace IronPython.Modules {
                 Bytes data = GetBytes(dataObj, "read()");
                 int count = Math.Min(data.Count, length);
                 data.UnsafeByteArray.AsSpan(0, count).CopyTo(target.AsSpan());
+                GC.KeepAlive(this);
+                return count;
+            }
+
+            public virtual BigInteger readinto1(
+                CodeContext/*!*/ context,
+                object buf) {
+                using IPythonBuffer target =
+                    Converter.Convert<IBufferProtocol>(buf).GetBuffer();
+                int length = target.AsSpan().Length;
+                object dataObj = read1(context, length);
+                if (dataObj is not Bytes data) {
+                    return BigInteger.Zero;
+                }
+                int count = Math.Min(data.Count, length);
+                data.UnsafeByteArray.AsSpan(0, count)
+                    .CopyTo(target.AsSpan());
                 GC.KeepAlive(this);
                 return count;
             }
@@ -994,7 +1031,7 @@ namespace IronPython.Modules {
                 }
             }
 
-            public BigInteger readinto1(CodeContext/*!*/ context, object buf) {
+            public override BigInteger readinto1(CodeContext/*!*/ context, object buf) {
                 _checkClosed();
                 using IPythonBuffer target = Converter.Convert<IBufferProtocol>(buf).GetBuffer();
                 Span<byte> span = target.AsSpan();
@@ -1788,7 +1825,7 @@ namespace IronPython.Modules {
                 }
             }
 
-            public BigInteger readinto1(CodeContext/*!*/ context, object buf) {
+            public override BigInteger readinto1(CodeContext/*!*/ context, object buf) {
                 flush(context);
                 using IPythonBuffer target = Converter.Convert<IBufferProtocol>(buf).GetBuffer();
                 Span<byte> span = target.AsSpan();
@@ -2052,7 +2089,7 @@ namespace IronPython.Modules {
                 return res;
             }
 
-            public BigInteger readinto1(CodeContext/*!*/ context, object buf) {
+            public override BigInteger readinto1(CodeContext/*!*/ context, object buf) {
                 CheckInitialized();
                 var res = _reader.readinto1(context, buf);
                 GC.KeepAlive(this);

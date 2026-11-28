@@ -342,6 +342,20 @@ namespace IronPython.Modules {
             [Documentation("True if the file is closed")]
             public override bool closed => _closed;
 
+            ~FileIO() {
+                if (_closed) {
+                    return;
+                }
+
+                try {
+                    _closed = true;
+                    if (_closefd) {
+                        _streams.CloseStreams(_context.RawFileManager);
+                    }
+                } catch {
+                }
+            }
+
 
             public bool closefd => _closefd;
 
