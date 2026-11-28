@@ -102,6 +102,20 @@ namespace IronPython.Modules {
 
             public FileIO(
                 CodeContext/*!*/ context,
+                [NotNone] object file,
+                [NotNone] string mode = "r",
+                bool closefd = true,
+                object? opener = null)
+                : this(
+                    context,
+                    ConvertFileDescriptorArgument(context, file),
+                    mode,
+                    closefd,
+                    opener) {
+            }
+
+            public FileIO(
+                CodeContext/*!*/ context,
                 bool fd,
                 [NotNone] string mode = "r",
                 bool closefd = true,
@@ -410,10 +424,7 @@ namespace IronPython.Modules {
             }
 #pragma warning restore IPY01
 
-            public int _blksize
-                => RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
-                    ? 128 * 1024
-                    : 4096;
+            public int _blksize => DEFAULT_BUFFER_SIZE;
 
 
             [Documentation("Return underlying file descriptor if one exists.")]
@@ -747,6 +758,23 @@ namespace IronPython.Modules {
             private static void AddFilename(CodeContext context, string name, Exception ioe) {
                 var pyExcep = PythonExceptions.ToPython(ioe);
                 PythonOps.SetAttr(context, pyExcep, "filename", name);
+            }
+
+            private static int ConvertFileDescriptorArgument(
+                CodeContext context,
+                object file) {
+                if (file is bool value) {
+                    PythonOps.WarnWithStackLevel(
+                        context,
+                        PythonExceptions.RuntimeWarning,
+                        1,
+                        "bool is used as a file descriptor");
+                    return value ? 1 : 0;
+                }
+
+                throw PythonOps.TypeError(
+                    "FileIO() argument 1 must be a file descriptor, not {0}",
+                    PythonOps.GetPythonTypeName(file));
             }
 
 
