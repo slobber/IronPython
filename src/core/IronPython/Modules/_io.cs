@@ -2505,15 +2505,19 @@ namespace IronPython.Modules {
                 string newline = null,
                 bool line_buffering = false,
                 bool write_through = false
-            ) => Initialize(
-                context,
-                buffer,
-                encoding,
-                errors,
-                newline,
-                line_buffering,
-                write_through,
-                validateEncodingArguments: true);
+            ) {
+                _buffer = null;
+                _bufferTyped = null;
+                Initialize(
+                    context,
+                    buffer,
+                    encoding,
+                    errors,
+                    newline,
+                    line_buffering,
+                    write_through,
+                    validateEncodingArguments: true);
+            }
 
             private void Initialize(
                 CodeContext/*!*/ context,
@@ -2576,8 +2580,7 @@ namespace IronPython.Modules {
                         PythonOps.LookupEncodingError(context, errors));
                 }
 
-                if (validateEncodingArguments
-                    && context.LanguageContext.PythonOptions.DevMode) {
+                if (validateEncodingArguments) {
                     PythonOps.LookupTextEncoding(context, encoding, "codecs.lookup()");
                 }
 
@@ -2602,7 +2605,12 @@ namespace IronPython.Modules {
 
             #region Public API
 
-            public object buffer => _buffer;
+            public object buffer {
+                get {
+                    _checkBufferAttached();
+                    return _buffer;
+                }
+            }
 
             public void reconfigure(
                 CodeContext/*!*/ context,
@@ -2779,13 +2787,15 @@ namespace IronPython.Modules {
 
             public override void close(CodeContext/*!*/ context) {
                 if (!closed) {
+                    object buffer = _buffer;
+                    _BufferedIOBase bufferTyped = _bufferTyped;
                     CloseBuffered(
                         () => InvokeFlush(context),
                         () => {
-                        if (_bufferTyped != null) {
-                            _bufferTyped.close(context);
+                        if (bufferTyped != null) {
+                            PythonOps.Invoke(context, bufferTyped, "close");
                         } else {
-                            PythonOps.Invoke(context, _buffer, "close");
+                            PythonOps.Invoke(context, buffer, "close");
                         }
                         });
                 }
@@ -2793,6 +2803,9 @@ namespace IronPython.Modules {
 
             public override bool closed {
                 get {
+                    if (_buffer is null) {
+                        return true;
+                    }
                     return _bufferTyped != null ?
                         _bufferTyped.closed :
                         PythonOps.IsTrue(
@@ -2858,7 +2871,7 @@ namespace IronPython.Modules {
                     PythonOps.Invoke(context, _buffer, "write", bytes);
                 }
 
-                if (_write_through || _line_buffering && (hasLF || str.Contains("\r"))) {
+                if (_line_buffering && (hasLF || str.Contains("\r"))) {
                     flush(context);
                 }
 
@@ -3154,6 +3167,7 @@ namespace IronPython.Modules {
             }
 
             public override object read(CodeContext/*!*/ context, object length = null) {
+                _checkBufferAttached();
                 _checkClosed();
                 if (!readable(context)) {
                     throw UnsupportedOperationWithMessage(context, "not readable");
@@ -3169,11 +3183,17 @@ namespace IronPython.Modules {
                     object next = _bufferTyped != null ?
                         _bufferTyped.read(context, -1) :
                         PythonOps.Invoke(context, _buffer, "read", -1);
+                    if (next is string) {
+                        throw PythonOps.TypeError("read() should have returned bytes");
+                    }
+                    Bytes nextBytes = next != null
+                        ? GetBytes(next, "read()")
+                        : Bytes.Empty;
                     object decodeFunc = PythonOps.GetBoundAttr(context, decoder, "decode");
                     string decoded = (string)PythonCalls.CallWithKeywordArgs(
                         context,
                         decodeFunc,
-                        new object[] { next, true },
+                        new object[] { nextBytes, true },
                         new string[] { "final" }
                     );
                     SetDecodedChars(string.Empty);
@@ -3205,6 +3225,7 @@ namespace IronPython.Modules {
             }
 
             public override object readline(CodeContext/*!*/ context, int limit = -1) {
+                _checkBufferAttached();
                 _checkClosed("read from closed file");
                 if (!readable(context)) {
                     throw UnsupportedOperationWithMessage(context, "not readable");
@@ -3349,6 +3370,9 @@ namespace IronPython.Modules {
 
 #nullable enable
             public string __repr__(CodeContext/*!*/ context) {
+                if (_buffer is null) {
+                    throw PythonOps.ValueError("I/O operation on uninitialized object");
+                }
                 List<object>? infinite = PythonOps.GetAndCheckInfinite(this);
                 if (infinite is null) {
                     throw PythonOps.RuntimeError("maximum recursion depth exceeded");
@@ -3383,6 +3407,12 @@ namespace IronPython.Modules {
             #endregion
 
             #region Private implementation details
+
+            private void _checkBufferAttached() {
+                if (_buffer is null) {
+                    throw PythonOps.ValueError("underlying buffer has been detached");
+                }
+            }
 
             private static bool ContainsSurrogate(string value) {
                 for (int i = 0; i < value.Length; i++) {
@@ -3504,18 +3534,18 @@ namespace IronPython.Modules {
                 object chunkObj;
                 string callName;
                 if (_bufferTyped != null) {
-                    chunkObj = _bufferTyped.read1(context, _chunkSize);
+                    chunkObj = PythonOps.Invoke(context, _buffer, "read1", _chunkSize);
                     callName = "read1()";
                 } else {
-                    if (PythonOps.TryGetBoundAttr(_buffer, "read1", out object read1)) {
-                        chunkObj = PythonCalls.Call(context, read1, _chunkSize);
-                        callName = "read1()";
-                    } else {
-                        chunkObj = PythonOps.Invoke(context, _buffer, "read", _chunkSize);
-                        callName = "read()";
-                    }
+                    chunkObj = PythonOps.Invoke(context, _buffer, "read", _chunkSize);
+                    callName = "read()";
                 }
 
+                if (chunkObj is string) {
+                    throw PythonOps.TypeError(
+                        "{0} should have returned bytes",
+                        callName);
+                }
                 Bytes chunk = chunkObj != null ? GetBytes(chunkObj, callName) : Bytes.Empty;
                 bool eof = chunkObj == null || chunk.Count == 0;
 
@@ -3948,6 +3978,11 @@ namespace IronPython.Modules {
             if (o is Bytes bytes) {
                 return bytes;
             }
+
+                if (o is IBufferProtocol bufferProtocol) {
+                    using IPythonBuffer buffer = bufferProtocol.GetBuffer();
+                    return Bytes.Make(buffer.AsReadOnlySpan().ToArray());
+                }
 
             string? s = o as string;
             if (s == null) {

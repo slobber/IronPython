@@ -2139,6 +2139,7 @@ namespace IronPython.Runtime.Operations {
 
                 // "euc-jp" is ambiguous between cp20932 and cp51932
                 d["euc_jp"] = d["cp51932"] = makeEncodingProxy(() => Encoding.GetEncoding(51932));
+                d["euc_jis_2004"] = d["euc_jisx0213"] = makeEncodingProxy(() => Encoding.GetEncoding(51932));
 
                 // set up rule breakers
 

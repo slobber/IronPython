@@ -123,8 +123,11 @@ namespace IronPython.Modules {
                 + "Return an empty string at EOF."
                 )]
             public override object read(CodeContext/*!*/ context, object size = null) {
+                return ReadCore(context, GetInt(size, -1));
+            }
+
+            private Bytes ReadCore(CodeContext/*!*/ context, int sz) {
                 _checkClosed();
-                int sz = GetInt(size, -1);
 
                 int len = _pos >= _data.Count ? 0 : _data.Count - (int)_pos;
                 if (sz >= 0) {
@@ -145,7 +148,7 @@ namespace IronPython.Modules {
                 + "Return an empty string at EOF."
                 )]
             public override Bytes read1(CodeContext/*!*/ context, int size = -1) {
-                return (Bytes)read(context, size);
+                return ReadCore(context, size);
             }
 
             public override bool readable(CodeContext/*!*/ context) {
