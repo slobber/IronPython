@@ -9,6 +9,7 @@ using System.Dynamic;
 using System.IO;
 using System.Linq.Expressions;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -52,10 +53,16 @@ namespace IronPython.Modules {
 
             private readonly StreamBox _streams;
             private bool _closed, _closefd;
+            private bool _isFinalizing;
             private WeakRefTracker? _tracker;
             private readonly PythonContext _context;
 
-            public object? name;
+            private object? _name;
+
+            public object? name {
+                get => _name;
+                set => _name = value;
+            }
 
 
             internal FileIO(CodeContext/*!*/ context, Stream stream)
@@ -89,6 +96,15 @@ namespace IronPython.Modules {
                 _closefd = closefd && !_streams.IsConsoleStream();
             }
 
+            public FileIO(
+                CodeContext/*!*/ context,
+                [NotNone] Bytes path,
+                [NotNone] string mode = "r",
+                bool closefd = true,
+                object? opener = null)
+                : this(context, path.MakeString(), mode, closefd, opener) {
+            }
+
 
             public FileIO(CodeContext/*!*/ context, [NotNone] string name, [NotNone] string mode = "r", bool closefd = true, object? opener = null)
                 : base(context) {
@@ -99,7 +115,7 @@ namespace IronPython.Modules {
                     throw PythonOps.ValueError("Cannot use closefd=False with file name");
                 }
 
-                this.name = name;
+                _name = name;
                 PlatformAdaptationLayer pal = context.LanguageContext.DomainManager.Platform;
 
                 _context = context.LanguageContext;
@@ -328,6 +344,23 @@ namespace IronPython.Modules {
 
 
             public bool closefd => _closefd;
+
+            public object _finalizing {
+                get => _isFinalizing;
+                set {
+                    if (value is null) {
+                        throw PythonOps.TypeError(
+                            "attribute value type must be bool");
+                    }
+                    if (value is not bool finalizing) {
+                        throw PythonOps.TypeError(
+                            "attribute value type must be bool");
+                    }
+                    _isFinalizing = finalizing;
+                }
+            }
+
+            public int _blksize => 8192;
 
 
             [Documentation("Return underlying file descriptor if one exists.")]
@@ -559,17 +592,50 @@ namespace IronPython.Modules {
 
             public string __repr__(CodeContext/*!*/ context) {
                 var infinite = PythonOps.GetAndCheckInfinite(this);
-                if (infinite is null) return "...";
+                if (infinite is null) {
+                    throw PythonOps.RuntimeError(
+                        "maximum recursion depth exceeded");
+                }
                 int index = infinite.Count;
                 infinite.Add(this);
                 try {
+                    string typeName = PythonOps.GetPythonTypeName(this);
+                    if (typeName == "FileIO") {
+                        typeName = "_io.FileIO";
+                    }
+                    if (_closed) {
+                        return $"<{typeName} [closed]>";
+                    }
+                    string name = _name is null
+                        ? $"fd={fileno(context)}"
+                        : $"name={PythonOps.Repr(context, _name)}";
                     return string.Format(
-                        "<_io.FileIO name={0} mode='{1}'>",
-                        PythonOps.Repr(context, name),
-                        mode);
+                        "<{0} {1} mode='{2}' closefd={3}>",
+                        typeName,
+                        name,
+                        mode,
+                        _closefd ? "True" : "False");
                 } finally {
                     infinite.RemoveAt(index);
                 }
+            }
+
+            [SpecialName]
+            public void DeleteMember(
+                CodeContext/*!*/ context,
+                [NotNone] string member) {
+                if (member == nameof(name)) {
+                    _name = null;
+                    return;
+                }
+                if (member == "_finalizing") {
+                    throw PythonOps.TypeError(
+                        "can't delete numeric/char attribute");
+                }
+                throw PythonOps.AttributeError(
+                    "'{0}' object has no attribute '{1}'",
+                    PythonOps.GetPythonTypeName(this),
+                    member);
             }
 
             #endregion
@@ -628,12 +694,20 @@ namespace IronPython.Modules {
             }
 
             private void EnsureReadable() {
+                if (_isFinalizing) {
+                    throw PythonOps.TypeError(
+                        "I/O operation on closed file");
+                }
                 _checkClosed();
                 _checkReadable("File not open for reading");
             }
 
 
             private void EnsureWritable() {
+                if (_isFinalizing) {
+                    throw PythonOps.TypeError(
+                        "I/O operation on closed file");
+                }
                 _checkClosed();
                 _checkWritable("File not open for writing");
             }
