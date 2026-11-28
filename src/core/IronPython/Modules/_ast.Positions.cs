@@ -662,9 +662,9 @@ namespace IronPython.Modules {
                     && expression.Values[i] is IronPython.Compiler.Ast.ConstantExpression constant
                     && constant.Value is string literal) {
                     text.SetSourceSpan(
-                        cursor,
-                        cursor + literal.Length);
-                    cursor += literal.Length;
+                        constant.StartIndex,
+                        constant.EndIndex);
+                    cursor = constant.EndIndex;
                     continue;
                 }
 
@@ -673,7 +673,7 @@ namespace IronPython.Modules {
                     continue;
                 }
 
-                int braceStart = contentStart + formatted.ValueOffset - 1;
+                int braceStart = formatted.ValueOffset - 1;
                 int braceEnd = FindClosingBrace(
                     expression,
                     braceStart);
@@ -682,8 +682,6 @@ namespace IronPython.Modules {
                 }
                 value.SetSourceSpan(braceStart, braceEnd);
                 cursor = braceEnd;
-                var valueLocation = _conversionGlobalParent!
-                    .IndexToLocation(contentStart + formatted.ValueOffset);
                 bool multiline =
                     _conversionGlobalParent
                         .IndexToLocation(braceStart)
@@ -703,20 +701,6 @@ namespace IronPython.Modules {
                         _conversionSource[expressionEnd - 1])) {
                     expressionEnd--;
                 }
-                if (multiline) {
-                    SourceLocation expressionLocation =
-                        _conversionGlobalParent
-                            .IndexToLocation(expressionStart);
-                    ShiftLocations(
-                        value.value,
-                        expressionLocation.Line - 1,
-                        expressionLocation.Column - 4);
-                } else {
-                    ShiftLocations(
-                        value.value,
-                        valueLocation.Line - 1,
-                        valueLocation.Column - 3);
-                }
                 if (multiline
                     && expressionStart < expressionEnd) {
                     value.value.SetSourceSpan(
@@ -733,7 +717,7 @@ namespace IronPython.Modules {
                     && i > 0
                     && converted.values[i - 1] is Constant debug) {
                     int debugStart =
-                        contentStart + formatted.ValueOffset;
+                        formatted.ValueOffset;
                     debug.SetSourceSpan(
                         debugStart,
                         debugStart + formatted.DebugText.Length);
@@ -742,16 +726,9 @@ namespace IronPython.Modules {
                 if (formatted.FormatOffset >= 0
                     && value.format_spec is JoinedStr formatSpec) {
                     int formatStart =
-                        contentStart + formatted.FormatOffset - 1;
+                        formatted.FormatOffset - 1;
                     int formatEnd =
-                        contentStart + formatted.FormatEndOffset;
-                    var formatLocation = _conversionGlobalParent!
-                        .IndexToLocation(
-                            contentStart + formatted.FormatOffset);
-                    ShiftLocations(
-                        formatSpec,
-                        formatLocation.Line - 1,
-                        formatLocation.Column - 3);
+                        formatted.FormatEndOffset;
                     formatSpec.SetSourceSpan(formatStart, formatEnd);
                     if (formatSpec.values.Count > 0
                         && formatSpec.values[0] is Constant formatText) {

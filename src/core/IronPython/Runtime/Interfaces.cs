@@ -64,6 +64,10 @@ namespace IronPython.Runtime {
         IEnumerator __reversed__();
     }
 
+    internal interface IDictionaryUnionRhs {
+        object UnionFromLeft(CodeContext context, object left);
+    }
+
     /// <summary>
     /// Provides a list of all the members of an instance.  ie. all the keys in the 
     /// dictionary of the object. Note that it can contain objects that are not strings. 

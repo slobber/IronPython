@@ -175,7 +175,8 @@ namespace IronPython.Modules {
             string mode,
             bool typeComments = false,
             int optimize = 0,
-            string moduleName = null) {
+            string moduleName = null,
+            bool optimizedAst = false) {
             using (Parser parser = Parser.CreateParser(
                 new CompilerContext(sourceUnit, opts, ThrowingErrorSink.Default),
                 (PythonOptions)context.LanguageContext.Options)) {
@@ -200,10 +201,11 @@ namespace IronPython.Modules {
                         module.type_ignores = ParseTypeIgnores(
                             sourceUnit.GetCode());
                     }
-                    if (optimize > 0) {
+                    if (optimize > 0 || optimizedAst) {
                         AstOptimizer.Optimize(
                             result,
-                            optimize);
+                            optimize,
+                            optimizedAst);
                     }
                     return result;
                 } finally {
@@ -215,11 +217,13 @@ namespace IronPython.Modules {
 
         internal static AST OptimizeAst(
             AST source,
-            int optimizeLevel) {
-            if (optimizeLevel > 0) {
+            int optimizeLevel,
+            bool optimizedAst = false) {
+            if (optimizeLevel > 0 || optimizedAst) {
                 AstOptimizer.Optimize(
                     source,
-                    optimizeLevel);
+                    optimizeLevel,
+                    optimizedAst);
             }
             return source;
         }

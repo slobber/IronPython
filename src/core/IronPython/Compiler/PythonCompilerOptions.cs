@@ -18,6 +18,7 @@ namespace IronPython.Compiler {
         private CompilationMode _compilationMode;
         private int _featureVersion = -1;
         private bool _futureAnnotations;
+        private bool _allowTopLevelAwait;
 
         /// <summary>
         /// Creates a new PythonCompilerOptions with the default language features enabled.
@@ -123,6 +124,11 @@ namespace IronPython.Compiler {
         internal bool FutureAnnotations {
             get => _futureAnnotations;
             set => _futureAnnotations = value;
+        }
+
+        internal bool AllowTopLevelAwait {
+            get => _allowTopLevelAwait;
+            set => _allowTopLevelAwait = value;
         }
 
         internal int FeatureVersion {

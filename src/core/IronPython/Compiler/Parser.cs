@@ -59,6 +59,8 @@ namespace IronPython.Compiler {
         private readonly Queue<TokenWithSpan> _bufferedLookahead = new();
         private Stack<FunctionDefinition> _functions;
         private Stack<ClassDefinition> _classes;
+        private Dictionary<FunctionDefinition, int> _functionClassDepth;
+        private bool _inAnnotationScope;
         private Stack<QualifiedScope> _qualifiedScopes;
         private bool _fromFutureAllowed;
         private string _privatePrefix;
@@ -90,6 +92,9 @@ namespace IronPython.Compiler {
             ErrorSink = errorSink;
             ParserSink = parserSink;
             _context = context;
+            AllowTopLevelAwait =
+                (context.Options as PythonCompilerOptions)?.AllowTopLevelAwait
+                ?? false;
             _featureVersion =
                 (context.Options as PythonCompilerOptions)?.FeatureVersion
                 ?? -1;
@@ -150,10 +155,28 @@ namespace IronPython.Compiler {
 #nullable enable
 
         internal bool TryParseExpression(string code, [NotNullWhen(true)] out Expression? expression) {
-            var sourceUnit = DefaultContext.DefaultPythonContext.CreateSnippet("(" + code + ")", "<string>", SourceCodeKind.Expression);
-            var context = new CompilerContext(sourceUnit, _context.Options, _context.Errors, _context.ParserSink);
+            var sourceUnit = DefaultContext.DefaultPythonContext.CreateSnippet(
+                "(" + code + ")",
+                _context.SourceUnit.Path,
+                SourceCodeKind.Expression);
+            var context = new CompilerContext(
+                sourceUnit,
+                _context.Options,
+                ThrowingErrorSink.Default,
+                _context.ParserSink);
             using var parser = CreateParser(context, new PythonOptions());
-            var ast = parser.ParseSingleStatement();
+            PythonAst ast;
+            try {
+                ast = parser.ParseSingleStatement();
+            } catch (SyntaxErrorException error) {
+                if (error.Message.StartsWith(
+                    "f-string: valid expression required",
+                    StringComparison.Ordinal)) {
+                    throw;
+                }
+                expression = null;
+                return false;
+            }
             _hasNamedExpressions |= !ast.SkipNamedExpressionCheck;
             _hasStarExpressions |= !ast.SkipStarredExpressionCheck;
             ExpressionStatement? statement = null;
@@ -170,6 +193,30 @@ namespace IronPython.Compiler {
 
         internal void AttachExpression(Expression expression) {
             expression.SetLoc(_globalParent, expression.IndexSpan);
+        }
+
+        internal PythonAst GlobalParent => _globalParent;
+
+        internal void AttachExpression(
+            Expression expression,
+            int start,
+            int end) {
+            expression.SetLoc(_globalParent, start, end);
+        }
+
+        internal SyntaxErrorException SyntaxErrorAt(
+            string message,
+            int start,
+            int end,
+            int errorCode = ErrorCodes.SyntaxError) {
+            return new SyntaxErrorException(
+                message,
+                _context.SourceUnit,
+                new SourceSpan(
+                    _tokenizer.IndexToLocation(start),
+                    _tokenizer.IndexToLocation(end)),
+                errorCode,
+                Severity.FatalError);
         }
 
 #nullable restore
@@ -1259,6 +1306,7 @@ namespace IronPython.Compiler {
                 isAsync,
                 typeParameters);
             ret.QualName = GetQualifiedName(name);
+            RecordFunctionClassDepth(ret);
             PushQualifiedScope(ret.QualName, isFunction: true);
             PushFunction(ret);
 
@@ -1428,11 +1476,12 @@ namespace IronPython.Compiler {
         private Expression ParseAnnotationExpression() {
             // Pyright: _parseTypeAnnotation(allowUnpack = true).
             if (!MaybeEat(TokenKind.Multiply)) {
-                return DeferAnnotation(ParseTest());
+                return ParseInAnnotationScope(() => DeferAnnotation(ParseTest()));
             }
 
             int start = GetStart();
-            var starred = new StarredExpression(ParseTest());
+            var starred = new StarredExpression(
+                ParseInAnnotationScope(ParseTest));
             starred.SetLoc(_globalParent, start, GetEnd());
             return DeferAnnotation(starred);
         }
@@ -1471,6 +1520,7 @@ namespace IronPython.Compiler {
             func.QualName = GetQualifiedName(func.Name);
             func.HeaderIndex = mid;
             func.StartIndex = start;
+            RecordFunctionClassDepth(func);
 
             // Push the lambda function on the stack so that it's available for any yield expressions to mark it as a generator.
             PushQualifiedScope(func.QualName, isFunction: true);
@@ -1632,7 +1682,7 @@ namespace IronPython.Compiler {
 
         private AsyncWithStatement ParseAsyncWithStmt(int asyncStart) {
             FunctionDefinition current = CurrentFunction;
-            if (current == null || !current.IsAsync) {
+            if (!CanAwaitHere(current)) {
                 ReportSyntaxError("'async with' outside async function");
             }
 
@@ -1663,7 +1713,7 @@ namespace IronPython.Compiler {
 
         private AsyncForStatement ParseAsyncForStmt(int asyncStart) {
             FunctionDefinition current = CurrentFunction;
-            if (current == null || !current.IsAsync) {
+            if (!CanAwaitHere(current)) {
                 ReportSyntaxError("'async for' outside async function");
             }
 
@@ -2200,9 +2250,8 @@ namespace IronPython.Compiler {
             var isAsync = MaybeEat(TokenKind.KeywordAwait);
             if (isAsync) {
                 FunctionDefinition current = CurrentFunction;
-                if (!AllowTopLevelAwait
-                    && _generatorExpressionDepth == 0
-                    && (current is null || !current.IsAsync)) {
+                if (_generatorExpressionDepth == 0
+                    && !CanAwaitHere(current)) {
                     ReportSyntaxError("'await' outside async function");
                 }
                 if (_generatorExpressionDepth > 0) {
@@ -2261,11 +2310,6 @@ namespace IronPython.Compiler {
                     object cv = t.Value;
                     if (cv is string) {
                         ret = FinishJoinedString(t);
-                        if (ret is JoinedStringExpression jse) {
-                            foreach (var expr in jse.Values) {
-                                expr.SetLoc(_globalParent, start, GetEnd());
-                            }
-                        }
                     } else if (cv is Bytes bytes) {
                         ret = new ConstantExpression(FinishBytesPlus(bytes));
                     } else {
@@ -2291,7 +2335,12 @@ namespace IronPython.Compiler {
                 expressions.Add(new ConstantExpression(s));
             }
 
-            expressions.AddRange(this.DoParseFString(t.Image.AsSpan(), t.isRaw).Values);
+            expressions.AddRange(
+                this.DoParseFString(
+                    t.Image.AsSpan(),
+                    t.isRaw,
+                    t.ContentStart,
+                    t.IsTriple).Values);
 
             return string.Empty;
         }
@@ -2399,7 +2448,32 @@ namespace IronPython.Compiler {
                 expressions.Add(new ConstantExpression(s));
             }
 
-            return new JoinedStringExpression(expressions);
+            return new JoinedStringExpression(
+                MergeFStringConstants(expressions));
+        }
+
+        private List<Expression> MergeFStringConstants(
+            List<Expression> expressions) {
+            List<Expression> merged = new(expressions.Count);
+            foreach (Expression expression in expressions) {
+                if (expression is ConstantExpression {
+                        Value: string current
+                    } currentConstant
+                    && merged.Count > 0
+                    && merged[^1] is ConstantExpression {
+                        Value: string previous
+                    } previousConstant) {
+                    ConstantExpression combined = new(previous + current);
+                    combined.SetLoc(
+                        _globalParent,
+                        previousConstant.StartIndex,
+                        currentConstant.EndIndex);
+                    merged[^1] = combined;
+                } else {
+                    merged.Add(expression);
+                }
+            }
+            return merged;
         }
 
         private string FinishStringPlus(string s) {
@@ -2951,7 +3025,11 @@ namespace IronPython.Compiler {
         private Expression ParseGeneratorExpression(Expression expr) {
             int previousDepth = _generatorExpressionDepth++;
             bool previousAsync = _generatorExpressionIsAsync;
-            _generatorExpressionIsAsync = false;
+            // The element expression has already been parsed and may have set
+            // this flag for an await; preserve it for the implicit function.
+            _generatorExpressionIsAsync =
+                previousAsync
+                || TopLevelAwaitDetector.Contains(expr);
             Statement root = ParseGenExprFor();
             Statement current = root;
 
@@ -3267,7 +3345,7 @@ namespace IronPython.Compiler {
             bool isAsync = PeekToken(TokenKind.KeywordAsync);
             if (isAsync) {
                 FunctionDefinition current = CurrentFunction;
-                if (current == null || !current.IsAsync) {
+                if (!CanAwaitHere(current)) {
                     ReportSyntaxError(
                         "'async for' outside async function");
                 }
@@ -3451,6 +3529,38 @@ namespace IronPython.Compiler {
                 _classes = new Stack<ClassDefinition>();
             }
             _classes.Push(clazz);
+        }
+
+        private int CurrentClassDepth => _classes?.Count ?? 0;
+
+        private void RecordFunctionClassDepth(FunctionDefinition function) {
+            _functionClassDepth ??= new Dictionary<FunctionDefinition, int>();
+            _functionClassDepth[function] = CurrentClassDepth;
+        }
+
+        private bool CanAwaitHere(FunctionDefinition function) {
+            if (_inAnnotationScope) {
+                return false;
+            }
+
+            if (function is null) {
+                return AllowTopLevelAwait && CurrentClassDepth == 0;
+            }
+
+            return function.IsAsync
+                && _functionClassDepth is not null
+                && _functionClassDepth.TryGetValue(function, out int classDepth)
+                && classDepth == CurrentClassDepth;
+        }
+
+        private T ParseInAnnotationScope<T>(Func<T> parse) {
+            bool previous = _inAnnotationScope;
+            _inAnnotationScope = true;
+            try {
+                return parse();
+            } finally {
+                _inAnnotationScope = previous;
+            }
         }
 
         private FunctionDefinition CurrentFunction {
@@ -3641,6 +3751,18 @@ namespace IronPython.Compiler {
                 isEmptyStmt = false;
                 parsingMultiLineCmpdStmt = false;
 
+                while (MaybeEatNewLine()) {
+                }
+                if (PeekToken().Kind == TokenKind.EndOfFile) {
+                    if (_tokenizer.EndContinues) {
+                        parsingMultiLineCmpdStmt = true;
+                        _errorCode = ErrorCodes.IncompleteStatement;
+                    } else {
+                        isEmptyStmt = true;
+                    }
+                    return null;
+                }
+
                 switch (PeekToken().Kind) {
                     case TokenKind.NewLine:
                         MaybeEatNewLine();
@@ -3655,7 +3777,7 @@ namespace IronPython.Compiler {
 
                     case TokenKind.KeywordAsync:
                         parsingMultiLineCmpdStmt = true;
-                        s = ParseAsyncStmt(onlyAllowDef: true);
+                        s = ParseAsyncStmt(onlyAllowDef: !AllowTopLevelAwait);
                         EatEndOfInput();
                         break;
 

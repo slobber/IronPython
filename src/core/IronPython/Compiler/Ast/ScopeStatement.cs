@@ -453,6 +453,13 @@ namespace IronPython.Compiler.Ast {
         private MSAst.SymbolDocumentInfo Document => GlobalParent.Document;
 
         internal MSAst.Expression/*!*/ AddDebugInfo(MSAst.Expression/*!*/ expression, SourceLocation start, SourceLocation end) {
+            if (PyContext.PythonOptions.Frames && start.Line > 0) {
+                expression = Ast.Block(
+                    Ast.Call(AstMethods.UpdateCurrentLine, Ast.Constant(start.Line)),
+                    expression
+                );
+            }
+
             if (PyContext.PythonOptions.GCStress is not null) {
                 expression = Ast.Block(
                     Ast.Call(

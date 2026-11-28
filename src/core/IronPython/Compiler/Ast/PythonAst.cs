@@ -47,6 +47,7 @@ namespace IronPython.Compiler.Ast {
         private Dictionary<PythonVariable, MSAst.Expression> _globalVariables = new Dictionary<PythonVariable, MSAst.Expression>();
         internal readonly Profiler _profiler;                            // captures timing data if profiling
         private bool? _adaptiveCompilationDisabled;                      // whether -X NoAdaptiveCompilation applies to this source, once known
+        private bool _hasTopLevelAwait;
 
         internal const string GlobalContextName = "$globalContext";
         internal static MSAst.ParameterExpression _functionCode = Ast.Variable(typeof(FunctionCode), "$functionCode");
@@ -156,6 +157,9 @@ namespace IronPython.Compiler.Ast {
             if (!SkipNamedExpressionCheck) NamedExpressionChecker.Check(this, _compilerContext);
             PythonNameBinder.BindAst(this, _compilerContext);
             if (!SkipStarredExpressionCheck) StarredExpressionChecker.Check(this, _compilerContext);
+            _hasTopLevelAwait =
+                ((PythonCompilerOptions)_compilerContext.Options).AllowTopLevelAwait
+                && TopLevelAwaitDetector.Contains(_body);
         }
 
         /// <summary>
@@ -439,7 +443,44 @@ namespace IronPython.Compiler.Ast {
                 body = Ast.Block(body, Ast.Constant(null));
             }
 
+            if (_hasTopLevelAwait) {
+                body = WrapTopLevelAwait(body);
+            }
+
             return body;
+        }
+
+        /// <summary>
+        /// Lowers module code containing top-level await into a lazily-started
+        /// coroutine, matching the code object returned by
+        /// <c>compile(..., flags=PyCF_ALLOW_TOP_LEVEL_AWAIT)</c>.
+        /// </summary>
+        private MSAst.Expression WrapTopLevelAwait(MSAst.Expression body) {
+#if FEATURE_NET_ASYNC
+            var interrupts = Ast.Variable(typeof(AsyncInterruptSource), "$interrupts");
+            var coordinator = Ast.Variable(typeof(AsyncSuspensionCoordinator), "$asyncCoordinator");
+            MSAst.Expression asyncBody = AstUtils.Async(
+                _name,
+                body,
+                interrupts,
+                coordinator: coordinator);
+
+            return Ast.Block(
+                [interrupts, coordinator],
+                Ast.Assign(interrupts, Ast.New(typeof(AsyncInterruptSource))),
+                Ast.Assign(coordinator, Ast.New(typeof(AsyncSuspensionCoordinator))),
+                Ast.Call(
+                    AstMethods.MakeTopLevelAsyncCoroutine,
+                    Ast.Constant(_name),
+                    MSAst.Expression.Lambda<Func<System.Threading.Tasks.Task<object>>>(asyncBody),
+                    FuncCodeExpr,
+                    LocalContext,
+                    interrupts,
+                    coordinator));
+#else
+            throw new NotSupportedException(
+                "Top-level await requires the .NET async compiler.");
+#endif
         }
 
         /// <summary>
@@ -542,7 +583,9 @@ namespace IronPython.Compiler.Ast {
 
         internal override FunctionAttributes Flags {
             get {
-                return FunctionAttributes.None;
+                return _hasTopLevelAwait
+                    ? FunctionAttributes.Coroutine
+                    : FunctionAttributes.None;
             }
         }
 
@@ -830,7 +873,12 @@ namespace IronPython.Compiler.Ast {
                 }
 
                 if (node is GeneratorExpression generator) {
-                    return base.VisitExtension(new GeneratorExpression((FunctionDefinition)VisitScope(generator.Function), generator.Iterable));
+                    var rewritten = new GeneratorExpression(
+                        (FunctionDefinition)VisitScope(generator.Function),
+                        generator.Iterable);
+                    rewritten.IndexSpan = generator.IndexSpan;
+                    rewritten.Parent = generator.Parent;
+                    return base.VisitExtension(rewritten);
                 }
 
                 if (node is Comprehension comprehension) {

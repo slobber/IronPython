@@ -12,13 +12,23 @@ using IronPython.Runtime.Operations;
 
 namespace IronPython.Modules {
     internal static class AstOptimizer {
+        [ThreadStatic]
+        private static bool _optimizedAst;
+
         internal static void Optimize(
             _ast.AST root,
-            int optimizeLevel) {
-            Visit(
-                root,
-                DefaultContext.Default,
-                optimizeLevel);
+            int optimizeLevel,
+            bool optimizedAst = false) {
+            bool previous = _optimizedAst;
+            _optimizedAst = optimizedAst;
+            try {
+                Visit(
+                    root,
+                    DefaultContext.Default,
+                    optimizeLevel);
+            } finally {
+                _optimizedAst = previous;
+            }
         }
 
         private static void Visit(
@@ -183,11 +193,15 @@ namespace IronPython.Modules {
             _ast.expr expression,
             CodeContext context,
             int optimizeLevel) {
-            if (optimizeLevel >= 1
+            if ((optimizeLevel >= 1 || _optimizedAst)
                 && expression is _ast.Name {
                     id: "__debug__"
                 }) {
-                return CreateConstant(false, expression);
+                return CreateConstant(
+                    optimizeLevel >= 1
+                        ? false
+                        : !context.LanguageContext.PythonOptions.Optimize,
+                    expression);
             }
 
             if (expression is _ast.BinOp { op: _ast.Mod } formatOperation) {

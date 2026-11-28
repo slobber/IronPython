@@ -2325,7 +2325,18 @@ namespace IronPython.Runtime {
                 }
             }
 
-            site.Target(site, o);
+            try {
+                site.Target(site, o);
+            } catch (AttributeErrorException error)
+                when (o is not PythonType
+                    && error.Message.StartsWith(
+                        "type object '",
+                        StringComparison.Ordinal)) {
+                throw new AttributeErrorException(
+                    $"'{PythonOps.GetPythonTypeName(o)}' object has no attribute '{name}'",
+                    name,
+                    o);
+            }
         }
 
         internal CallSite<Func<CallSite, CodeContext, object, string, PythonTuple, object, PythonDictionary, object>> MetaClassCallSite {

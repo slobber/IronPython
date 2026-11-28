@@ -36,7 +36,7 @@ namespace IronPython.Compiler {
                     : System.Array.Empty<TypeParameterExpression>();
 
             Eat(TokenKind.Assign);
-            Expression value = ParseTest();
+            Expression value = ParseInAnnotationScope(ParseTest);
 
             TypeAliasStatement result = new(
                 name ?? string.Empty,
@@ -49,7 +49,10 @@ namespace IronPython.Compiler {
         }
 
         // type_param_seq: "[" (type_param ",")+ "]"
-        private IReadOnlyList<TypeParameterExpression> ParseTypeParameterList() {
+        private IReadOnlyList<TypeParameterExpression> ParseTypeParameterList()
+            => ParseInAnnotationScope(ParseTypeParameterListCore);
+
+        private IReadOnlyList<TypeParameterExpression> ParseTypeParameterListCore() {
             RequireFeatureVersion(12, "type parameter syntax");
             Eat(TokenKind.LeftBracket);
             List<TypeParameterExpression> result = new();

@@ -20,7 +20,7 @@ using IronPython.Runtime.Types;
 namespace IronPython.Runtime {
 #nullable enable
 #pragma warning disable IPY01
-    public abstract class MethodDescriptorBase : PythonTypeSlot, IDynamicMetaObjectProvider, IPythonExpandable {
+    public abstract class MethodDescriptorBase : PythonTypeSlot, IDynamicMetaObjectProvider, IPythonExpandable, ICodeFormattable {
         private readonly PythonDictionary _customAttributes = new();
 
         protected MethodDescriptorBase(CodeContext context, object func) {
@@ -114,6 +114,10 @@ namespace IronPython.Runtime {
         }
 
         protected abstract DynamicMetaObject GetMetaObjectCore(Expression parameter);
+
+        public string __repr__(CodeContext context) {
+            return $"<{PythonOps.GetPythonTypeName(this)}({PythonOps.Repr(context, _func)})>";
+        }
     }
 
     [PythonType]

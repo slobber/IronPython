@@ -62,6 +62,7 @@ namespace IronPython.Runtime {
         ///   Returns an awaitable yielding the next produced value or raising StopAsyncIteration.
         /// </summary>
         public object __anext__() {
+            _started = true;
             _sendSlot.Value = null;
             return new AsyncEnumeratorAwaitable<object?>(_enumerator);
         }
@@ -74,11 +75,11 @@ namespace IronPython.Runtime {
         /// </summary>
         public object asend(object? value) {
             if (!_started) {
-                _started = true;
                 if (value is not null) {
                     throw PythonOps.TypeError("can't send non-None value to a just-started async generator");
                 }
             }
+            _started = true;
             _sendSlot.Value = value;
             return new AsyncEnumeratorAwaitable<object?>(_enumerator);
         }

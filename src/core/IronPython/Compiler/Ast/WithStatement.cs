@@ -10,6 +10,7 @@ using Microsoft.Scripting;
 using Microsoft.Scripting.Actions;
 
 using IronPython.Runtime.Binding;
+using IronPython.Runtime.Operations;
 
 using MSAst = System.Linq.Expressions;
 
@@ -101,10 +102,10 @@ namespace IronPython.Compiler.Ast {
             statements.Add(
                 MakeAssignment(
                     exit,
-                    GlobalParent.Get(
-                        "__exit__",
-                        manager
-                    )
+                    Ast.Call(
+                        typeof(PythonOps).GetMethod(nameof(PythonOps.GetContextManagerExit)),
+                        Parent.LocalContext,
+                        manager)
                 )
             );
 
@@ -120,10 +121,10 @@ namespace IronPython.Compiler.Ast {
                         Parent.Invoke(
                             new CallSignature(0),
                             Parent.LocalContext,
-                            GlobalParent.Get(
-                                "__enter__",
-                                manager
-                            )
+                            Ast.Call(
+                                typeof(PythonOps).GetMethod(nameof(PythonOps.GetContextManagerEnter)),
+                                Parent.LocalContext,
+                                manager)
                         )
                     ),
                     new SourceSpan(GlobalParent.IndexToLocation(StartIndex), GlobalParent.IndexToLocation(_headerIndex))
@@ -202,7 +203,10 @@ namespace IronPython.Compiler.Ast {
                                             GlobalParent.Operation(
                                                 typeof(bool),
                                                 PythonOperationKind.IsFalse,
-                                                MakeExitCall(exit, exception)
+                                                Ast.Block(
+                                                    UpdateLineNumber(GlobalParent.IndexToLocation(StartIndex).Line),
+                                                    MakeExitCall(exit, exception)
+                                                )
                                             )
                                         ),
                                         UpdateLineUpdated(true),
@@ -214,7 +218,9 @@ namespace IronPython.Compiler.Ast {
                                         )
                                     )
                                 ),
-                                _body.Span
+                                new SourceSpan(
+                                    GlobalParent.IndexToLocation(StartIndex),
+                                    GlobalParent.IndexToLocation(_headerIndex))
                             )
                         ),
                         PopLineUpdated(lineUpdated),

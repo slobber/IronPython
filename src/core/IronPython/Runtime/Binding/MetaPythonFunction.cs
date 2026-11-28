@@ -1033,6 +1033,13 @@ namespace IronPython.Runtime.Binding {
             /// Creates the code to invoke the target delegate function w/ the specified arguments.
             /// </summary>
             private Expression/*!*/ MakeFunctionInvoke(Expression[] invokeArgs) {
+                if (_func.Value.__code__.IsModule) {
+                    return Ast.Call(
+                        typeof(PythonOps).GetMethod(
+                            nameof(PythonOps.CallModuleFunction)),
+                        GetFunctionParam());
+                }
+
                 Type targetType = _func.Value.__code__.Target.GetType();
                 MethodInfo method = targetType.GetMethod("Invoke");
 

@@ -188,6 +188,13 @@ namespace IronPython.Modules {
 
                 }
 
+                // The bundled Unicode 6.3 name tables predate control-character
+                // aliases such as RS that are required by current CPython.
+                if (name.Equals("RS", StringComparison.OrdinalIgnoreCase)) {
+                    code = 0x1E;
+                    return true;
+                }
+
                 return nameLookup.TryGetValue(name, out code);
             }
 

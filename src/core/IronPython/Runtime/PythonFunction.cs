@@ -46,6 +46,7 @@ namespace IronPython.Runtime {
         private object _doc;                            // the current documentation string
         private PythonDictionary _annotations;          // annotations for the function
         private object _annotate;                       // lazy annotation evaluator
+        private bool _annotationsEvaluated;
 
         private static int[] _depth_fast = new int[20]; // hi-perf thread static data to avoid hitting a real thread static
         [ThreadStatic] private static int DepthSlow;    // current depth stored in a real thread static with fast depth runs out
@@ -101,6 +102,7 @@ namespace IronPython.Runtime {
             _name = name ?? code.PythonCode.Name;
             _qualname = _name;
             _annotations = new PythonDictionary();
+            _annotationsEvaluated = true;
 
             var scopeStatement = _code.PythonCode;
             int closureCellCount = Math.Max(
@@ -112,7 +114,30 @@ namespace IronPython.Runtime {
                 var closureCells = new List<object>(
                     closureCellCount);
                 if (closureTuple is not null) {
-                    closureCells.AddRange(closureTuple);
+                    var publicCells = new Dictionary<string, object>(
+                        StringComparer.Ordinal);
+                    PythonTuple publicNames = _code.co_freevars;
+                    for (int i = 0;
+                        i < publicNames.Count
+                            && i < closureTuple.Count;
+                        i++) {
+                        if (publicNames[i] is string publicName) {
+                            publicCells[publicName] = closureTuple[i];
+                        }
+                    }
+                    int internalFreeVarCount = Math.Min(
+                        scopeStatement.FreeVariables?.Count ?? 0,
+                        closureTuple.Count);
+                    for (int i = 0; i < internalFreeVarCount; i++) {
+                        string internalName =
+                            scopeStatement.FreeVariables![i].Name;
+                        closureCells.Add(
+                            publicCells.TryGetValue(
+                                internalName,
+                                out object cell)
+                                ? cell
+                                : closureTuple[i]);
+                    }
                 }
                 while (closureCells.Count < closureCellCount) {
                     closureCells.Add(new ClosureCell());
@@ -176,6 +201,7 @@ namespace IronPython.Runtime {
             _qualname = _name;
             _annotations = annotations ?? new PythonDictionary();
             _annotate = annotate;
+            _annotationsEvaluated = annotate is null;
 
             Debug.Assert(_defaults.Length <= _code.co_argcount);
             Debug.Assert((__kwdefaults__?.Count ?? 0) <= _code.co_kwonlyargcount);
@@ -203,7 +229,7 @@ namespace IronPython.Runtime {
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Usage", "CA2227:CollectionPropertiesShouldBeReadOnly")]
         public PythonDictionary __annotations__ {
             get {
-                if (_annotate is not null) {
+                if (_annotate is not null && !_annotationsEvaluated) {
                     object result;
                     try {
                         result = PythonCalls.Call(
@@ -221,12 +247,14 @@ namespace IronPython.Runtime {
                             PythonOps.GetPythonTypeName(result));
                     }
                     _annotations = annotations;
+                    _annotationsEvaluated = true;
                 }
                 return _annotations;
             }
             set {
                 _annotations = value ?? new PythonDictionary();
                 _annotate = null;
+                _annotationsEvaluated = true;
             }
         }
 
@@ -241,6 +269,9 @@ namespace IronPython.Runtime {
                 _annotate = value;
                 if (value is not null) {
                     _annotations = new PythonDictionary();
+                    _annotationsEvaluated = false;
+                } else {
+                    _annotationsEvaluated = true;
                 }
             }
         }
@@ -249,6 +280,7 @@ namespace IronPython.Runtime {
         public void Delete__annotations__() {
             _annotations = new PythonDictionary();
             _annotate = null;
+            _annotationsEvaluated = true;
         }
 
         [SpecialName, PropertyMethod]

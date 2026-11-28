@@ -859,6 +859,28 @@ namespace IronPython.Runtime.Operations {
             if (z is null) {
                 return context.LanguageContext.Operation(PythonOperationKind.Power, x, y);
             }
+            if ((x is int || x is BigInteger)
+                && (y is int || y is BigInteger)
+                && (z is int || z is BigInteger)) {
+                BigInteger exponent = y is int yi
+                    ? yi
+                    : (BigInteger)y;
+                if (exponent < 0) {
+                    BigInteger modulus = BigInteger.Abs(
+                        z is int zi ? zi : (BigInteger)z);
+                    if (modulus.IsOne) return 0;
+                    BigInteger baseValue = x is int xi ? xi : (BigInteger)x;
+                    baseValue = ((baseValue % modulus) + modulus) % modulus;
+                    if (!TryModularInverse(baseValue, modulus, out BigInteger inverse)) {
+                        throw PythonOps.ValueError(
+                            "base is not invertible for the given modulus");
+                    }
+                    return BigInteger.ModPow(
+                        inverse,
+                        BigInteger.Negate(exponent),
+                        modulus);
+                }
+            }
             if (x is int ix && y is int iy && z is int iz) {
                 ret = Int32Ops.Power(ix, iy, iz);
                 if (ret != NotImplementedType.Value) return ret;
@@ -881,6 +903,27 @@ namespace IronPython.Runtime.Operations {
             }
 
             throw PythonOps.TypeError("unsupported operand type(s) for pow(): '{0}', '{1}', '{2}'", GetPythonTypeName(x), GetPythonTypeName(y), GetPythonTypeName(y));
+
+            static bool TryModularInverse(
+                BigInteger value,
+                BigInteger modulus,
+                out BigInteger inverse) {
+                BigInteger oldR = value;
+                BigInteger r = modulus;
+                BigInteger oldS = BigInteger.One;
+                BigInteger s = BigInteger.Zero;
+                while (!r.IsZero) {
+                    BigInteger quotient = oldR / r;
+                    (oldR, r) = (r, oldR - quotient * r);
+                    (oldS, s) = (s, oldS - quotient * s);
+                }
+                if (!oldR.IsOne) {
+                    inverse = BigInteger.Zero;
+                    return false;
+                }
+                inverse = ((oldS % modulus) + modulus) % modulus;
+                return true;
+            }
         }
 
         public static long Id(object? o) {
@@ -907,6 +950,11 @@ namespace IronPython.Runtime.Operations {
         // ops classes which do the appropriate hashing.
         public static int Hash(CodeContext/*!*/ context, object o) {
             return PythonContext.Hash(o);
+        }
+
+        public static int HashResultToInt(CodeContext context, object result) {
+            object index = Index(result)!;
+            return BigIntegerOps.__hash__(Converter.ConvertToBigInteger(index));
         }
 
         public static object Index(object? o) {
@@ -1215,7 +1263,37 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static void DeleteAttr(CodeContext/*!*/ context, object? o, string name) {
+            if (o is SentinelObject sentinel) {
+                sentinel.__delattr__(context, name);
+                return;
+            }
             context.LanguageContext.DeleteAttr(context, o, name);
+        }
+
+        public static object GetContextManagerEnter(
+            CodeContext context,
+            object manager) {
+            return GetContextManagerMethod(context, manager, "__enter__");
+        }
+
+        public static object GetContextManagerExit(
+            CodeContext context,
+            object manager) {
+            return GetContextManagerMethod(context, manager, "__exit__");
+        }
+
+        private static object GetContextManagerMethod(
+            CodeContext context,
+            object manager,
+            string methodName) {
+            if (TryGetBoundAttr(context, manager, methodName, out object? method)) {
+                return method!;
+            }
+
+            throw TypeError(
+                "'{0}' object does not support the context manager protocol (missed {1} method)",
+                GetPythonTypeName(manager),
+                methodName);
         }
 
         public static bool HasAttr(CodeContext/*!*/ context, object? o, string name) {
@@ -1238,7 +1316,7 @@ namespace IronPython.Runtime.Operations {
 
         public static void ObjectSetAttribute(CodeContext/*!*/ context, object o, string name, object value) {
             if (!DynamicHelpers.GetPythonType(o).TrySetNonCustomMember(context, o, name, value))
-                throw AttributeErrorForMissingOrReadonly(context, DynamicHelpers.GetPythonType(o), name);
+                throw AttributeErrorForObjectSetMissingAttribute(o, name);
         }
 
         public static void ObjectDeleteAttribute(CodeContext/*!*/ context, object o, string name) {
@@ -1412,7 +1490,10 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static bool IsMappingType(CodeContext/*!*/ context, object? o) {
-            if (o is IDictionary || o is PythonDictionary || o is IDictionary<object, object>) {
+            if (o is IDictionary
+                || o is PythonDictionary
+                || o is IDictionary<object, object>
+                || o is MappingProxy) {
                 return true;
             }
 
@@ -1636,6 +1717,14 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static object? MakeClass(FunctionCode funcCode, Func<CodeContext, PythonTuple, CodeContext> body, CodeContext/*!*/ parentContext, string name, PythonTuple bases, PythonDictionary? keywords, string selfNames, PythonTuple? typeParameters) {
+            if (!parentContext.TryLookupBuiltin(
+                    "__build_class__",
+                    out object? buildClass)
+                || buildClass is null) {
+                throw new UnboundNameException(
+                    "__build_class__ not found",
+                    "__build_class__");
+            }
             Func<CodeContext, PythonTuple, CodeContext> func = GetClassCode(parentContext, funcCode, body);
             PythonTuple originalBases = bases;
 
@@ -4577,6 +4666,46 @@ namespace IronPython.Runtime.Operations {
             return new PythonCoroutine(taskFactory, function.__name__, function.__code__, interrupts, function.Context, coordinator);
         }
 
+        /// <summary>
+        /// Wraps module code compiled with <c>PyCF_ALLOW_TOP_LEVEL_AWAIT</c>.
+        /// </summary>
+        public static PythonCoroutine MakeTopLevelAsyncCoroutine(
+            string name,
+            Func<Task<object?>> taskFactory,
+            FunctionCode code,
+            CodeContext context,
+            AsyncInterruptSource interrupts,
+            AsyncSuspensionCoordinator coordinator) {
+            return new PythonCoroutine(
+                taskFactory,
+                name,
+                code,
+                interrupts,
+                context,
+                coordinator);
+        }
+
+        /// <summary>
+        /// Executes module code wrapped in a function object, as used by
+        /// <c>types.FunctionType(code, globals)</c>.
+        /// </summary>
+        public static object CallModuleFunction(PythonFunction function) {
+            if (function.__code__.co_freevars.Count != 0) {
+                return function.__code__.Call(
+                    function.Context,
+                    allowFreeVariables: true);
+            }
+            CodeContext evalContext = Builtin.GetExecEvalScope(
+                function.Context,
+                function.Context.GlobalDict,
+                null,
+                copyModule: false,
+                setBuiltinsToModule: false);
+            return function.__code__.Call(
+                evalContext,
+                allowFreeVariables: true);
+        }
+
 
         /// <summary>
         ///   Wraps an async-generator's <see cref="IAsyncEnumerable{T}"/> (from
@@ -4594,9 +4723,12 @@ namespace IronPython.Runtime.Operations {
         }
 #endif
 
-        public static object MakeGeneratorExpression(object function, object input) {
+        public static object MakeGeneratorExpression(
+            CodeContext context,
+            object function,
+            object input) {
             PythonFunction func = (PythonFunction)function;
-            return ((Func<PythonFunction, object, object>)func.__code__.Target)(func, input);
+            return PythonCalls.Call(context, func, input)!;
         }
 
         public static object MakeInterpolation(
@@ -5546,9 +5678,21 @@ namespace IronPython.Runtime.Operations {
             throw PythonOps.AttributeErrorForMissingAttribute(dt.Name, name);
         }
 
+        public static Exception AttributeErrorForSetMissingAttribute(
+            string typeName,
+            string attributeName,
+            bool hasDictionary) {
+            return PythonOps.AttributeError(
+                hasDictionary
+                    ? "'{0}' object has no attribute '{1}'"
+                    : "'{0}' object has no attribute '{1}' and no __dict__ for setting new attributes",
+                typeName,
+                attributeName);
+        }
+
         public static Exception AttributeErrorForMissingAttribute(object o, string name) {
             if (o is PythonType dt) {
-                return PythonOps.AttributeErrorForMissingAttribute(dt.Name, name);
+                return PythonOps.AttributeErrorForMissingTypeAttribute(dt.Name, name);
             } else if (o is NamespaceTracker) {
                 return PythonOps.AttributeErrorForMissingAttribute(PythonOps.GetPythonTypeName(o), name);
             }
@@ -5676,6 +5820,15 @@ namespace IronPython.Runtime.Operations {
 
             object? warnings = pc.GetWarningsModule();
             string filename = sourceUnit.Path ?? "<unknown>";
+            string warningMessage = message;
+            if (message == "invalid escape sequence"
+                && moduleName is not null) {
+                string? sourceLine = sourceUnit.GetCodeLine(
+                    span.Start.Line)?.TrimEnd('\r', '\n');
+                if (!string.IsNullOrEmpty(sourceLine)) {
+                    warningMessage += "\n" + sourceLine;
+                }
+            }
             if (warnings is not null
                 && TryGetBoundAttr(
                     context,
@@ -5687,7 +5840,7 @@ namespace IronPython.Runtime.Operations {
                     PythonCalls.Call(
                         context,
                         warnExplicit,
-                        message,
+                        warningMessage,
                         PythonExceptions.SyntaxWarning,
                         filename,
                         span.Start.Line,
@@ -5852,7 +6005,7 @@ namespace IronPython.Runtime.Operations {
 
         public static Exception TypeErrorForNonIterableObject(object? o) {
             return PythonOps.TypeError(
-                "argument of type '{0}' is not iterable",
+                "argument of type '{0}' is not a container or iterable",
                 PythonOps.GetPythonTypeName(o)
             );
         }
@@ -5878,6 +6031,11 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static Exception AttributeErrorForObjectMissingAttribute(object obj, string attributeName) {
+            if (obj is PythonType pythonType) {
+                return PythonOps.AttributeErrorForMissingTypeAttribute(
+                    pythonType.Name,
+                    attributeName);
+            }
             return new AttributeErrorException(
                 string.Format(
                     "'{0}' object has no attribute '{1}'",
@@ -5887,8 +6045,36 @@ namespace IronPython.Runtime.Operations {
                 obj);
         }
 
+        private static Exception AttributeErrorForObjectSetMissingAttribute(
+            object obj,
+            string attributeName) {
+            PythonType type = DynamicHelpers.GetPythonType(obj);
+            string message = type.HasDictionary
+                ? string.Format(
+                    "'{0}' object has no attribute '{1}'",
+                    PythonOps.GetPythonTypeName(obj),
+                    attributeName)
+                : string.Format(
+                    "'{0}' object has no attribute '{1}' and no __dict__ for setting new attributes",
+                    PythonOps.GetPythonTypeName(obj),
+                    attributeName);
+            return new AttributeErrorException(
+                message,
+                attributeName,
+                obj);
+        }
+
         public static Exception AttributeErrorForMissingAttribute(string typeName, string attributeName) {
             return PythonOps.AttributeError("'{0}' object has no attribute '{1}'", typeName, attributeName);
+        }
+
+        public static Exception AttributeErrorForMissingTypeAttribute(
+            string typeName,
+            string attributeName) {
+            return PythonOps.AttributeError(
+                "type object '{0}' has no attribute '{1}'",
+                typeName,
+                attributeName);
         }
 
         public static Exception AttributeErrorForOldInstanceMissingAttribute(string typeName, string attributeName) {

@@ -66,7 +66,14 @@ namespace IronPython.Compiler.Ast {
 
             // all list arguments and all simple arguments after the first list will be collated into a single list for the actual call
             // all dictionary arguments will be merged into a single dictionary for the actual call
-            Argument[] kinds = new Argument[firstListPos + Math.Min(numList, 1) + (Kwargs.Count - numDict) + Math.Min(numDict, 1)];
+            int namedArgumentCount = numDict == 0
+                ? Kwargs.Count
+                : 0;
+            Argument[] kinds = new Argument[
+                firstListPos
+                + Math.Min(numList, 1)
+                + namedArgumentCount
+                + Math.Min(numDict, 1)];
             MSAst.Expression[] values = new MSAst.Expression[2 + kinds.Length];
 
             values[0] = Parent.LocalContext;
@@ -93,20 +100,22 @@ namespace IronPython.Compiler.Ast {
             }
 
             // add named arguments
-            if (Kwargs.Count != numDict) {
+            if (numDict == 0) {
                 foreach (var arg in Kwargs) {
-                    if (arg.Name is not null) {
-                        kinds[i] = new Argument(arg.Name);
-                        values[i + 2] = arg.Expression;
-                        i++;
-                    }
+                    kinds[i] = new Argument(arg.Name!);
+                    values[i + 2] = arg.Expression;
+                    i++;
                 }
             }
 
             // unpack dict arguments
             if (numDict > 0) {
                 kinds[i] = _dictTypeArgument;
-                values[i + 2] = UnpackDictHelper(Parent.LocalContext, kwargs.Slice(firstDictPos), numDict);
+                values[i + 2] = UnpackDictHelper(
+                    Parent.LocalContext,
+                    kwargs,
+                    numDict);
+                i++;
             }
 
             return Parent.Invoke(
@@ -158,16 +167,27 @@ namespace IronPython.Compiler.Ast {
             static MSAst.Expression UnpackDictHelper(MSAst.Expression context, ReadOnlySpan<Keyword> kwargs, int numDict) {
                 Debug.Assert(kwargs.Length > 0);
                 Debug.Assert(0 < numDict && numDict <= kwargs.Length);
-                Debug.Assert(kwargs[0].Name is null);
 
-                if (numDict == 1) return kwargs[0].Expression;
+                if (kwargs.Length == 1
+                    && kwargs[0].Name is null) {
+                    return kwargs[0].Expression;
+                }
 
-                var expressions = new ReadOnlyCollectionBuilder<MSAst.Expression>(numDict + 2);
+                var expressions = new ReadOnlyCollectionBuilder<MSAst.Expression>(kwargs.Length + 2);
                 var varExpr = Expression.Variable(typeof(PythonDictionary), "$dict");
                 expressions.Add(Expression.Assign(varExpr, Expression.Call(AstMethods.MakeEmptyDict)));
                 foreach (var arg in kwargs) {
                     if (arg.Name is null) {
                         expressions.Add(Expression.Call(AstMethods.DictMerge, context, varExpr, AstUtils.Convert(arg.Expression, typeof(object))));
+                    } else {
+                        expressions.Add(Expression.Call(
+                            AstMethods.DictMergeOne,
+                            context,
+                            varExpr,
+                            AstUtils.Constant(arg.Name, typeof(object)),
+                            AstUtils.Convert(
+                                arg.Expression,
+                                typeof(object))));
                     }
                 }
                 expressions.Add(varExpr);

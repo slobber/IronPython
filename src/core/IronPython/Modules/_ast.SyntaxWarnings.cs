@@ -26,6 +26,133 @@ namespace IronPython.Modules {
                 moduleName);
         }
 
+        internal static void WarnCodeGenerationWarnings(
+            SourceUnit sourceUnit,
+            string source,
+            string? moduleName) {
+            WarnAssertTuple(
+                sourceUnit,
+                source,
+                moduleName);
+            WarnIsLiteral(
+                sourceUnit,
+                source,
+                moduleName);
+            WarnReturnInFinally(
+                sourceUnit,
+                source,
+                moduleName);
+        }
+
+        private static void WarnAssertTuple(
+            SourceUnit sourceUnit,
+            string source,
+            string? moduleName) {
+            string[] lines = source
+                .Replace("\r\n", "\n")
+                .Replace('\r', '\n')
+                .Split('\n');
+            for (int i = 0; i < lines.Length; i++) {
+                string text = lines[i].TrimStart();
+                if (text.StartsWith(
+                        "assert(",
+                        StringComparison.Ordinal)
+                    && text.Contains(',')) {
+                    ReportWarning(
+                        sourceUnit,
+                        GetLineStart(source, i),
+                        i + 1,
+                        "assertion is always true, perhaps remove parentheses?",
+                        moduleName);
+                }
+            }
+        }
+
+        private static void WarnIsLiteral(
+            SourceUnit sourceUnit,
+            string source,
+            string? moduleName) {
+            string[] lines = source
+                .Replace("\r\n", "\n")
+                .Replace('\r', '\n')
+                .Split('\n');
+            for (int i = 0; i < lines.Length; i++) {
+                int index = lines[i].IndexOf(
+                    " is ",
+                    StringComparison.Ordinal);
+                if (index < 0) {
+                    continue;
+                }
+                string right = lines[i]
+                    .Substring(index + 4)
+                    .TrimStart();
+                if (right.StartsWith("not ", StringComparison.Ordinal)) {
+                    continue;
+                }
+                if (right.Length == 0
+                    || !(char.IsDigit(right[0])
+                        || right[0] == '-'
+                            && right.Length > 1
+                            && char.IsDigit(right[1]))) {
+                    continue;
+                }
+                ReportWarning(
+                    sourceUnit,
+                    GetLineStart(source, i),
+                    i + 1,
+                    "'is' with a literal is always false or true",
+                    moduleName);
+            }
+        }
+
+        private static void WarnReturnInFinally(
+            SourceUnit sourceUnit,
+            string source,
+            string? moduleName) {
+            string[] lines = source
+                .Replace("\r\n", "\n")
+                .Replace('\r', '\n')
+                .Split('\n');
+            var finallyIndents = new System.Collections.Generic.Stack<int>();
+            for (int i = 0; i < lines.Length; i++) {
+                string line = lines[i];
+                string text = line.TrimStart();
+                int indent = line.Length - text.Length;
+
+                while (finallyIndents.Count > 0
+                    && indent <= finallyIndents.Peek()
+                    && !(text.StartsWith("finally:", StringComparison.Ordinal)
+                        && indent == finallyIndents.Peek())) {
+                    finallyIndents.Pop();
+                }
+
+                if (text.StartsWith("finally:", StringComparison.Ordinal)) {
+                    finallyIndents.Push(indent);
+                } else if (finallyIndents.Count > 0
+                    && indent > finallyIndents.Peek()
+                    && text.StartsWith("return", StringComparison.Ordinal)) {
+                    ReportWarning(
+                        sourceUnit,
+                        GetLineStart(source, i) + indent,
+                        i + 1,
+                        "'return' in a 'finally' block",
+                        moduleName);
+                }
+            }
+        }
+
+        private static int GetLineStart(string source, int lineIndex) {
+            int index = 0;
+            for (int i = 0; i < lineIndex; i++) {
+                int newline = source.IndexOf('\n', index);
+                if (newline < 0) {
+                    return source.Length;
+                }
+                index = newline + 1;
+            }
+            return index;
+        }
+
         private static void WarnImplicitWord(
             SourceUnit sourceUnit,
             string source,

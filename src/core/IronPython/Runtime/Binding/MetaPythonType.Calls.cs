@@ -634,7 +634,7 @@ namespace IronPython.Runtime.Binding {
                     message = InstanceOps.ObjectNewNoParameters;
                 }
             } else {
-                message = InstanceOps.ObjectNewNoParameters;
+                message = $"{Value.Name}() takes no arguments";
             }
 
             return BindingHelpers.AddDynamicTestAndDefer(

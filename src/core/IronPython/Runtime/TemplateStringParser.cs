@@ -83,6 +83,7 @@ namespace IronPython.Runtime {
                     if (!TryReadFStringValue(
                         parser,
                         data.Slice(i),
+                        baseOffset + i,
                         out int valueConsumed,
                         out Expression? expression,
                         out string? debugText,
@@ -144,6 +145,7 @@ namespace IronPython.Runtime {
                             isRaw,
                             depth: depth + 1,
                             baseOffset: baseOffset + i,
+                            allowNewlines: true,
                             out int formatConsumed,
                             out formatSpec,
                             out error)) {

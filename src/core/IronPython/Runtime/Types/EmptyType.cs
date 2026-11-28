@@ -81,6 +81,10 @@ namespace IronPython.Runtime.Types {
             return 0x1e1a1e98;
         }
 
+        public bool __bool__()
+            => throw PythonOps.TypeError(
+                "NotImplemented should not be used in a boolean context");
+
         public string __reduce__() => "NotImplemented";
 
         #endregion

@@ -514,10 +514,14 @@ namespace IronPython.Runtime.Exceptions {
 
             internal BaseException? Context {
                 get => _context ?? Cause;
-                set => _context = value;
+                set {
+                    _context = value;
+                    ContextWasSet = true;
+                }
             }
 
             internal BaseException? RawContext => _context;
+            internal bool ContextWasSet { get; private set; }
 
             internal bool SuppressContext { get; set; }
 
@@ -666,7 +670,7 @@ namespace IronPython.Runtime.Exceptions {
 
             internal Exception CreateClrExceptionWithCause(BaseException? cause, BaseException? context, bool suppressContext) {
                 _cause = cause;
-                _context = context;
+                Context = context;
                 SuppressContext = suppressContext;
                 _traceback = null;
                 _tracebackSet = false;

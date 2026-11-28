@@ -27,6 +27,10 @@ namespace IronPython.Runtime {
         /// </summary>
         Coroutine = 0x80,
         /// <summary>
+        /// Set if the function is an asynchronous generator.
+        /// </summary>
+        AsyncGenerator = 0x200,
+        /// <summary>
         /// IronPython specific: Set if the function includes nested exception handling and therefore can alter
         /// sys.exc_info().
         /// </summary>

@@ -378,11 +378,13 @@ namespace IronPython.Modules {
             }
 
             public static array operator *([NotNone] array array, BigInteger value) {
+                if (value * array.__len__() * array.itemsize > SysModule.maxsize) {
+                    throw PythonOps.MemoryError("");
+                }
+
                 int intValue;
                 if (!value.AsInt32(out intValue)) {
                     throw PythonOps.OverflowError("cannot fit 'long' into an index-sized integer");
-                } else if (value * array.__len__() * array.itemsize > SysModule.maxsize) {
-                    throw PythonOps.MemoryError("");
                 }
 
                 return array * intValue;

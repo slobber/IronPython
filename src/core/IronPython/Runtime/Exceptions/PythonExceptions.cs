@@ -945,7 +945,7 @@ for k, v in toError.items():
                 clrException.SetPythonException(res);
             }
 
-            if (res.RawContext is null) {
+            if (res.RawContext is null && !res.ContextWasSet) {
                 PythonExceptions.BaseException? context =
                     PythonOps.GetRawContextException();
                 if (context is not null && !ReferenceEquals(res, context)) {
@@ -1098,6 +1098,10 @@ for k, v in toError.items():
             }
 
             string sourceLine = PythonContext.GetSourceLine(e);
+            if (e.Message == "unterminated triple-quoted f-string literal"
+                && sourceLine is not null) {
+                sourceLine = sourceLine.TrimEnd('\r', '\n');
+            }
             string fileName = e.GetSymbolDocumentName();
             int column = e.Data[PythonContext._syntaxErrorNoCaret] is not null ? 0 : e.Column;
 

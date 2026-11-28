@@ -731,6 +731,18 @@ namespace IronPython.Runtime.Binding {
         }
 
         private static Expression/*!*/ GetFailureExpression(Type/*!*/ limitType, DynamicMetaObject self, string name, bool isNoThrow, DynamicMetaObjectBinder action) {
+            if (!isNoThrow
+                && typeof(PythonType).IsAssignableFrom(limitType)
+                && self.Value is PythonType pythonType) {
+                return action.Throw(
+                    Ast.Call(
+                        typeof(PythonOps).GetMethod(
+                            nameof(PythonOps.AttributeErrorForMissingTypeAttribute),
+                            new[] { typeof(string), typeof(string) }),
+                        AstUtils.Constant(pythonType.Name),
+                        AstUtils.Constant(name)),
+                    typeof(object));
+            }
             return isNoThrow ?
                 Ast.Field(null, typeof(OperationFailed).GetField("Value")) :
                 DefaultBinder.MakeError(

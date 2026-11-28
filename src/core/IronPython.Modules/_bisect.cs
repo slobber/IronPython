@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections;
+using System.Numerics;
 using System.Reflection;
 
 using Microsoft.Scripting.Generation;
@@ -31,14 +32,14 @@ common approach.
 
         #region Private Implementation Details
 
-        private static int InternalBisectLeft(
+        private static BigInteger InternalBisectLeft(
             CodeContext/*!*/ context,
             PythonList list,
             object? item,
-            int lo,
-            int hi,
+            BigInteger lo,
+            BigInteger hi,
             object? key) {
-            int mid;
+            BigInteger mid;
             object? litem;
 
             if (lo < 0) {
@@ -51,7 +52,7 @@ common approach.
             IComparer comparer = context.LanguageContext.GetLtComparer(
                 key is null ? GetComparisonType(list) : typeof(object));
             while (lo < hi) {
-                mid = (int)(((long)lo + hi) / 2);
+                mid = (lo + hi) / 2;
                 litem = GetKey(context, key, list[mid]);
                 if (comparer.Compare(litem, item) < 0)
                     lo = mid + 1;
@@ -61,14 +62,14 @@ common approach.
             return lo;
         }
 
-        private static int InternalBisectLeft(
+        private static BigInteger InternalBisectLeft(
             CodeContext/*!*/ context,
             object? list,
             object? item,
-            int lo,
-            int hi,
+            BigInteger lo,
+            BigInteger hi,
             object? key) {
-            int mid;
+            BigInteger mid;
             object litem;
 
             if (lo < 0) {
@@ -76,13 +77,15 @@ common approach.
             }
 
             if (hi == -1) {
-                hi = PythonOps.Length(list);
+                hi = PythonOps.Length(list, out int intLength, out BigInteger bigLength)
+                    ? intLength
+                    : bigLength;
             }
 
             IComparer comparer = context.LanguageContext.GetLtComparer(
                 key is null ? GetComparisonType(context, list) : typeof(object));
             while (lo < hi) {
-                mid = (int)(((long)lo + hi) / 2);
+                mid = (lo + hi) / 2;
                 litem = GetKey(
                     context,
                     key,
@@ -95,15 +98,15 @@ common approach.
             return lo;
         }
 
-        private static int InternalBisectRight(
+        private static BigInteger InternalBisectRight(
             CodeContext/*!*/ context,
             PythonList list,
             object? item,
-            int lo,
-            int hi,
+            BigInteger lo,
+            BigInteger hi,
             object? key) {
             object? litem;
-            int mid;
+            BigInteger mid;
 
             if (lo < 0) {
                 throw PythonOps.ValueError("lo must be non-negative");
@@ -115,7 +118,7 @@ common approach.
             IComparer comparer = context.LanguageContext.GetLtComparer(
                 key is null ? GetComparisonType(list) : typeof(object));
             while (lo < hi) {
-                mid = (int)(((long)lo + hi) / 2);
+                mid = (lo + hi) / 2;
                 litem = GetKey(context, key, list[mid]);
                 if (comparer.Compare(item, litem) < 0)
                     hi = mid;
@@ -125,28 +128,30 @@ common approach.
             return lo;
         }
 
-        private static int InternalBisectRight(
+        private static BigInteger InternalBisectRight(
             CodeContext/*!*/ context,
             object list,
             object? item,
-            int lo,
-            int hi,
+            BigInteger lo,
+            BigInteger hi,
             object? key) {
             object litem;
-            int mid;
+            BigInteger mid;
 
             if (lo < 0) {
                 throw PythonOps.ValueError("lo must be non-negative");
             }
 
             if (hi == -1) {
-                hi = PythonOps.Length(list);
+                hi = PythonOps.Length(list, out int intLength, out BigInteger bigLength)
+                    ? intLength
+                    : bigLength;
             }
 
             IComparer comparer = context.LanguageContext.GetLtComparer(
                 key is null ? GetComparisonType(context, list) : typeof(object));
             while (lo < hi) {
-                mid = (int)(((long)lo + hi) / 2);
+                mid = (lo + hi) / 2;
                 litem = GetKey(
                     context,
                     key,
@@ -160,7 +165,10 @@ common approach.
         }
 
         private static Type GetComparisonType(CodeContext/*!*/ context, object? a) {
-            if (PythonOps.Length(a) > 0) {
+            bool hasItems = PythonOps.Length(a, out int length, out BigInteger bigLength)
+                ? length > 0
+                : bigLength > 0;
+            if (hasItems) {
                 // use the 1st index to determine the type - we're assuming lists are
                 // homogeneous
                 return CompilerHelpers.GetType(PythonOps.GetIndex(context, a, 0));
@@ -179,6 +187,9 @@ common approach.
 
         private static object? GetKey(CodeContext context, object? key, object? value)
             => key is null ? value : PythonCalls.Call(context, key, value);
+
+        private static BigInteger GetBisectIndex(object? value, int defaultValue)
+            => value is null ? defaultValue : Converter.ConvertToBigInteger(PythonOps.Index(value));
 
         #endregion Private Implementation Details
 
@@ -200,14 +211,16 @@ slice of a to be searched.
             CodeContext/*!*/ context,
             object a,
             object x,
-            int lo = 0,
-            int hi = -1,
+            object? lo = null,
+            object? hi = null,
             object? key = null) {
+            BigInteger loIndex = GetBisectIndex(lo, 0);
+            BigInteger hiIndex = GetBisectIndex(hi, -1);
             if (a is PythonList l && l.GetType() == typeof(PythonList)) {
-                return InternalBisectRight(context, l, x, lo, hi, key);
+                return InternalBisectRight(context, l, x, loIndex, hiIndex, key);
             }
 
-            return InternalBisectRight(context, a, x, lo, hi, key);
+            return InternalBisectRight(context, a, x, loIndex, hiIndex, key);
         }
 
         public static object bisect_right = BuiltinFunction.MakeFunction(
@@ -233,14 +246,16 @@ slice of a to be searched.
             CodeContext/*!*/ context,
             object? a,
             object? x,
-            int lo = 0,
-            int hi = -1,
+            object? lo = null,
+            object? hi = null,
             object? key = null) {
+            BigInteger loIndex = GetBisectIndex(lo, 0);
+            BigInteger hiIndex = GetBisectIndex(hi, -1);
             if (a is PythonList l && l.GetType() == typeof(PythonList)) {
-                return InternalBisectLeft(context, l, x, lo, hi, key);
+                return InternalBisectLeft(context, l, x, loIndex, hiIndex, key);
             }
 
-            return InternalBisectLeft(context, a, x, lo, hi, key);
+            return InternalBisectLeft(context, a, x, loIndex, hiIndex, key);
         }
 
         [PythonHidden]
@@ -257,14 +272,18 @@ slice of a to be searched.
             CodeContext/*!*/ context,
             object a,
             object x,
-            int lo = 0,
-            int hi = -1,
+            object? lo = null,
+            object? hi = null,
             object? key = null) {
+            BigInteger loIndex = GetBisectIndex(lo, 0);
+            BigInteger hiIndex = GetBisectIndex(hi, -1);
             object? keyedX = GetKey(context, key, x);
             if (a is PythonList l && l.GetType() == typeof(PythonList)) {
-                l.Insert(
-                    InternalBisectRight(context, l, keyedX, lo, hi, key),
-                    x);
+                BigInteger index = InternalBisectRight(context, l, keyedX, loIndex, hiIndex, key);
+                if (!index.AsInt32(out int intIndex)) {
+                    throw PythonOps.OverflowError("cannot fit 'int' into an index-sized integer");
+                }
+                l.Insert(intIndex, x);
                 return;
             }
 
@@ -272,7 +291,7 @@ slice of a to be searched.
                 context,
                 a,
                 "insert",
-                InternalBisectRight(context, a, keyedX, lo, hi, key),
+                InternalBisectRight(context, a, keyedX, loIndex, hiIndex, key),
                 x);
         }
 
@@ -297,14 +316,18 @@ slice of a to be searched.
             CodeContext/*!*/ context,
             object? a,
             object? x,
-            int lo = 0,
-            int hi = -1,
+            object? lo = null,
+            object? hi = null,
             object? key = null) {
+            BigInteger loIndex = GetBisectIndex(lo, 0);
+            BigInteger hiIndex = GetBisectIndex(hi, -1);
             object? keyedX = GetKey(context, key, x);
             if (a is PythonList l && l.GetType() == typeof(PythonList)) {
-                l.Insert(
-                    InternalBisectLeft(context, l, keyedX, lo, hi, key),
-                    x);
+                BigInteger index = InternalBisectLeft(context, l, keyedX, loIndex, hiIndex, key);
+                if (!index.AsInt32(out int intIndex)) {
+                    throw PythonOps.OverflowError("cannot fit 'int' into an index-sized integer");
+                }
+                l.Insert(intIndex, x);
                 return;
             }
 
@@ -312,7 +335,7 @@ slice of a to be searched.
                 context,
                 a,
                 "insert",
-                InternalBisectLeft(context, a, keyedX, lo, hi, key),
+                InternalBisectLeft(context, a, keyedX, loIndex, hiIndex, key),
                 x);
         }
 

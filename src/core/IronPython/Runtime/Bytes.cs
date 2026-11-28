@@ -579,6 +579,35 @@ namespace IronPython.Runtime {
             return new Bytes(_bytes.ToLower());
         }
 
+        public Bytes removeprefix([BytesLike, NotNone] IList<byte> prefix) {
+            if (prefix.Count > _bytes.Length) {
+                return AsBytes();
+            }
+
+            for (int i = 0; i < prefix.Count; i++) {
+                if (_bytes[i] != prefix[i]) {
+                    return AsBytes();
+                }
+            }
+
+            return new Bytes(_bytes.AsSpan(prefix.Count).ToArray());
+        }
+
+        public Bytes removesuffix([BytesLike, NotNone] IList<byte> suffix) {
+            int start = _bytes.Length - suffix.Count;
+            if (start < 0) {
+                return AsBytes();
+            }
+
+            for (int i = 0; i < suffix.Count; i++) {
+                if (_bytes[start + i] != suffix[i]) {
+                    return AsBytes();
+                }
+            }
+
+            return new Bytes(_bytes.AsSpan(0, start).ToArray());
+        }
+
         public Bytes lstrip() {
             var res = _bytes.LeftStrip();
             return res == null ? this.AsBytes() : new Bytes(res);

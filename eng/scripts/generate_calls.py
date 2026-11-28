@@ -117,7 +117,7 @@ public sealed class FunctionCaller<%(typeParams)s> : FunctionCaller {
     
     public object Call%(argCount)d(CallSite site, CodeContext context, object func, %(callParams)s) {
         if (func is PythonFunction pyfunc && pyfunc.FunctionCompatibility == _compat) {
-            return ((Func<%(genFuncArgs)s>)pyfunc.__code__.Target)(pyfunc, %(callArgs)s);
+            return ((Func<%(genFuncArgs)s>)pyfunc.__code__.GetPythonFunctionTarget(pyfunc))(pyfunc, %(callArgs)s);
         }
 
         return ((CallSite<Func<CallSite, CodeContext, object, %(typeParams)s, object>>)site).Update(site, context, func, %(callArgs)s);
@@ -127,7 +127,7 @@ defaults_template = """
     public object Default%(defaultCount)dCall%(argCount)d(CallSite site, CodeContext context, object func, %(callParams)s) {
         if (func is PythonFunction pyfunc && pyfunc.FunctionCompatibility == _compat) {
             int defaultIndex = pyfunc.Defaults.Length - pyfunc.NormalArgumentCount + %(argCount)d;
-            return ((Func<%(genFuncArgs)s>)pyfunc.__code__.Target)(pyfunc, %(callArgs)s, %(defaultArgs)s);
+            return ((Func<%(genFuncArgs)s>)pyfunc.__code__.GetPythonFunctionTarget(pyfunc))(pyfunc, %(callArgs)s, %(defaultArgs)s);
         }
 
         return ((CallSite<Func<CallSite, CodeContext, object, %(typeParams)s, object>>)site).Update(site, context, func, %(callArgs)s);
@@ -137,7 +137,7 @@ defaults_template_0 = """
 public object Default%(argCount)dCall0(CallSite site, CodeContext context, object func) {
     if (func is PythonFunction pyfunc && pyfunc.FunctionCompatibility == _compat) {
         int defaultIndex = pyfunc.Defaults.Length - pyfunc.NormalArgumentCount;
-        return ((Func<%(genFuncArgs)s>)pyfunc.__code__.Target)(pyfunc, %(defaultArgs)s);
+        return ((Func<%(genFuncArgs)s>)pyfunc.__code__.GetPythonFunctionTarget(pyfunc))(pyfunc, %(defaultArgs)s);
     }
 
     return ((CallSite<Func<CallSite, CodeContext, object, object>>)site).Update(site, context, func);

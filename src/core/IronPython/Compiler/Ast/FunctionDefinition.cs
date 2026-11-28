@@ -250,6 +250,9 @@ namespace IronPython.Compiler.Ast {
 
                 if (IsAsync) {
                     fa |= FunctionAttributes.Coroutine;
+                    if (IsGenerator) {
+                        fa |= FunctionAttributes.AsyncGenerator;
+                    }
                 }
 
                 if (GeneratorStop) {
@@ -864,6 +867,9 @@ namespace IronPython.Compiler.Ast {
 
 #if FEATURE_NET_ASYNC
             MSAst.ParameterExpression asyncFrame = null;
+            if (Body.CanThrow && IsAsync) {
+                asyncFrame = _asyncFrame;
+            }
 #endif
             if (Body.CanThrow && GlobalParent.PyContext.PythonOptions.Frames) {
                 MSAst.Expression codeObject = Ast.Property(_functionParam, typeof(PythonFunction).GetProperty(nameof(PythonFunction.__code__)));
@@ -871,7 +877,6 @@ namespace IronPython.Compiler.Ast {
                     body = AddGeneratorFrame(LocalContext, codeObject, body);
 #if FEATURE_NET_ASYNC
                 } else if (IsAsync) {
-                    asyncFrame = _asyncFrame;
                     body = AddAsyncFrame(LocalContext, asyncFrame, codeObject, body);
 #endif
                 } else {

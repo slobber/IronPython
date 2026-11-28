@@ -67,6 +67,7 @@ namespace IronPython.Runtime.Operations {
 
         [SpecialName]
         public static object FloorDivide(int x, int y) {
+            if (y == 0) throw PythonOps.ZeroDivisionError();
             if (y == -1 && x == Int32.MinValue) {
                 return -(BigInteger)Int32.MinValue;
             }
@@ -75,10 +76,12 @@ namespace IronPython.Runtime.Operations {
 
         [SpecialName]
         public static int Mod(int x, int y) {
+            if (y == 0) throw PythonOps.ZeroDivisionError();
             return MathUtils.FloorRemainder(x, y);
         }
 
         public static PythonTuple __divmod__(int x, int y) {
+            if (y == 0) throw PythonOps.ZeroDivisionError();
             return PythonTuple.MakeTuple(FloorDivide(x, y), Mod(x, y));
         }
 

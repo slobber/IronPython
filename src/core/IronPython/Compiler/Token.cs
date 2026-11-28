@@ -115,11 +115,15 @@ namespace IronPython.Compiler {
         public FormattedStringToken(
             string value,
             bool isRaw,
-            bool isTemplate = false)
+            bool isTemplate = false,
+            int contentStart = 0,
+            bool isTriple = false)
             : base(TokenKind.Constant) {
             _value = value;
             this.isRaw = isRaw;
             IsTemplate = isTemplate;
+            ContentStart = contentStart;
+            IsTriple = isTriple;
         }
 
         public override string Image => _value;
@@ -129,6 +133,10 @@ namespace IronPython.Compiler {
         public bool isRaw { get; }
 
         public bool IsTemplate { get; }
+
+        public int ContentStart { get; }
+
+        public bool IsTriple { get; }
     }
 
     public sealed class CommentToken : Token {

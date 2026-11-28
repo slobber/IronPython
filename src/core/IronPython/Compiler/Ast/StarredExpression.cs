@@ -159,7 +159,7 @@ namespace IronPython.Compiler.Ast {
         }
 
         public override bool Walk(StarredExpression node) {
-            ReportSyntaxError("cannot use starred expression here", node);
+            ReportSyntaxError("can't use starred expression here", node);
             return base.Walk(node);
         }
 

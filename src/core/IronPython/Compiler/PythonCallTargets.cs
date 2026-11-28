@@ -24,6 +24,9 @@ namespace IronPython.Compiler {
 
         public static object OriginalCallTarget0(PythonFunction function) {
             function.__code__.LazyCompileFirstTarget(function);
+            if (function.__code__.IsModule) {
+                return PythonOps.CallModuleFunction(function);
+            }
             return ((Func<PythonFunction, object>)function.__code__.Target)(function);
         }
 

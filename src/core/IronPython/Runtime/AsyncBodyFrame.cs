@@ -36,6 +36,8 @@ namespace IronPython.Runtime {
         // Whether the entry is on the frame stack of the thread running the body.
         private bool _onStack;
         private readonly AsyncFrameState _traceState = new();
+        private readonly ExceptionState _exceptionState = new();
+        private ExceptionState? _callerExceptionState;
 
         /// <summary>
         ///   Called by the body when it starts, to push its entry on the current thread's frame stack and hand the entry over.
@@ -65,20 +67,30 @@ namespace IronPython.Runtime {
 
         void IObserver<AsyncBodyEvent>.OnNext(AsyncBodyEvent value) {
             switch (value.Kind) {
+                case AsyncBodyEventKind.Started:
+                    RestoreCallerExceptionState();
+                    _callerExceptionState = PythonOps.CurrentExceptionState;
+                    _exceptionState.Exception = _callerExceptionState?.Exception;
+                    PythonOps.CurrentExceptionState = _exceptionState;
+                    break;
+
                 case AsyncBodyEventKind.Awaiting:
                 case AsyncBodyEventKind.Yielding:
                     _traceState.IsActive = true;
                     RemoveEntry();
+                    RestoreCallerExceptionState();
                     break;
 
                 case AsyncBodyEventKind.Returning:
                     RemoveEntry();
                     _traceState.IsActive = false;
+                    RestoreCallerExceptionState();
                     break;
 
                 case AsyncBodyEventKind.Resumed:
                     _traceState.IsActive = true;
                     AddEntry();
+                    ResumeExceptionState();
                     break;
             }
         }
@@ -88,11 +100,13 @@ namespace IronPython.Runtime {
         void IObserver<AsyncBodyEvent>.OnError(Exception error) {
             RemoveEntry();
             _traceState.IsActive = false;
+            RestoreCallerExceptionState();
         }
 
         // Comes after Returning, or after Yielding when the consumer abandons an async generator: the entry has been removed already.
         void IObserver<AsyncBodyEvent>.OnCompleted() {
             _traceState.IsActive = false;
+            RestoreCallerExceptionState();
         }
 
 
@@ -108,6 +122,24 @@ namespace IronPython.Runtime {
                 _onStack = false;
                 PythonOps.PopOwnFrame(_entry!.Value);
             }
+        }
+
+        private void ResumeExceptionState() {
+            if (_callerExceptionState is not null) {
+                return;
+            }
+
+            _callerExceptionState = PythonOps.CurrentExceptionState;
+            PythonOps.CurrentExceptionState = _exceptionState;
+        }
+
+        private void RestoreCallerExceptionState() {
+            if (_callerExceptionState is null) {
+                return;
+            }
+
+            PythonOps.CurrentExceptionState = _callerExceptionState;
+            _callerExceptionState = null;
         }
     }
 }

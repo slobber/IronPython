@@ -101,6 +101,21 @@ Current clean-branch checkpoint (`4d665abb`):
   `test_asyncio.test_waitfor` cases still differ. Tasks 19.1, 19.2, 19.4, and
   19.12 therefore remain open.
 
+Encoding behavior was re-verified on Windows x64:
+
+- Default filesystem encoding is `mbcs` with `surrogatepass`.
+- `-X utf8` selects `utf-8` with `surrogatepass`.
+- `str` remains .NET UTF-16; a non-BMP character is two surrogate code units.
+- Python source defaults to UTF-8, with the additional UTF-16/32 BOM support
+  documented in `docs/python-3.15-compatibility.md`.
+
+The DLR/asyncio bridge now preserves nested await progress, asyncio
+current-task context, one-shot await exception delivery, and `sleep(0)` turn
+semantics. All 50 non-cancellation `test_asyncio.test_queues` cases pass on
+Windows x64; 9 cancellation-race cases still fail or hang when a queued result
+and Task cancellation are delivered in the same event-loop turn. These remain
+the active blocker for tasks 19.1 and 19.2.
+
 Last full `net10.0` IronPython regression pass on 2026-11-28:
 
 - 221 test modules: 169 passed, 40 failed, 12 skipped.

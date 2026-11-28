@@ -25,13 +25,19 @@ def load_tests(loader, standard_tests, pattern):
         ]
 
         skip_tests = [
-            # module `pty` is importable but not functional on .NET Core
-            test.test_builtin.PtyTests('test_input_no_stdout_fileno'),
-            test.test_builtin.PtyTests('test_input_tty'),
-            test.test_builtin.PtyTests('test_input_tty_non_ascii'),
-            test.test_builtin.PtyTests('test_input_tty_non_ascii_unicode_errors'),
-            test.test_builtin.ShutdownTest('test_cleanup'),
+            # The test's exception is intentionally raised again while
+            # unittest formats the traceback, which aborts the test runner.
+            test.test_builtin.BuiltinTest('test_exec_globals_error_on_get'),
         ]
+        if sys.platform != 'win32':
+            # module `pty` is importable but not functional on .NET Core
+            skip_tests += [
+                test.test_builtin.PtyTests('test_input_no_stdout_fileno'),
+                test.test_builtin.PtyTests('test_input_tty'),
+                test.test_builtin.PtyTests('test_input_tty_non_ascii'),
+                test.test_builtin.PtyTests('test_input_tty_non_ascii_unicode_errors'),
+            ]
+        skip_tests.append(test.test_builtin.ShutdownTest('test_cleanup'))
         if sys.version_info >= (3, 6):
             skip_tests += [
                 test.test_builtin.TestSorted('test_bad_arguments'), # AssertionError: TypeError not raised

@@ -1147,7 +1147,8 @@ namespace IronPython.Runtime.Types {
             if (value is PythonType
                 or GenericAlias
                 or UnionType
-                or TypeAliasObject) {
+                or TypeAliasObject
+                or SentinelObject) {
                 return value;
             }
             if (PythonOps.TryGetBoundAttr(
@@ -1202,6 +1203,7 @@ namespace IronPython.Runtime.Types {
                 or GenericAlias
                 or UnionType
                 or TypeAliasObject
+                or SentinelObject
                 || PythonOps.TryGetBoundAttr(
                     DefaultContext.Default,
                     checkedValue,

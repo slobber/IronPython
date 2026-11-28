@@ -25,8 +25,15 @@ method continues until the shortest iterable in the argument sequence
 is exhausted and then it raises StopIteration.")]
     public class Zip : IEnumerator {
         private readonly IEnumerator[] enumerators;
-        private readonly bool strict;
+        private bool strict;
         private object? current;
+
+        public static Zip __new__(
+            CodeContext context,
+            [NotNone] PythonType cls,
+            [ParamDictionary] IDictionary<object, object> keywordArguments,
+            [NotNone] params object[] iters)
+            => new Zip(context, keywordArguments, iters);
 
         public Zip(
             CodeContext context,
@@ -80,15 +87,23 @@ is exhausted and then it raises StopIteration.")]
         }
 
         private void ThrowLonger(int shortest) {
-            for (int i = 0; i < enumerators.Length; i++) {
-                if (i != shortest && enumerators[i].MoveNext()) {
-                    throw PythonOps.ValueError(
-                        "zip() argument {0} is longer than argument {1}",
-                        i + 1,
-                        shortest + 1);
+            // Every enumerator before the first exhausted one already yielded
+            // the extra item used to detect the mismatch in this iteration.
+            if (shortest > 0) {
+                ThrowLonger(0, shortest);
+            }
+            for (int i = shortest + 1; i < enumerators.Length; i++) {
+                if (enumerators[i].MoveNext()) {
+                    ThrowLonger(i, shortest);
                 }
             }
         }
+
+        private static void ThrowLonger(int longer, int shortest)
+            => throw PythonOps.ValueError(
+                "zip() argument {0} is longer than argument {1}",
+                longer + 1,
+                shortest + 1);
 
         [PythonHidden]
         public void Reset() { throw new NotSupportedException(); }
@@ -96,8 +111,11 @@ is exhausted and then it raises StopIteration.")]
         public PythonTuple __reduce__() {
             return PythonTuple.MakeTuple(
                 DynamicHelpers.GetPythonTypeFromType(typeof(Zip)),
-                PythonTuple.Make(enumerators)
+                PythonTuple.Make(enumerators),
+                strict
             );
         }
+
+        public void __setstate__(bool state) => strict = state;
     }
 }

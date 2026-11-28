@@ -299,6 +299,16 @@ namespace IronPython.Runtime.Binding {
         }
 
         public override ErrorInfo MakeMissingMemberError(Type type, DynamicMetaObject self, string name) {
+            if (self?.Value is PythonType pythonType) {
+                return ErrorInfo.FromException(
+                    Ast.Call(
+                        typeof(PythonOps).GetMethod(
+                            nameof(PythonOps.AttributeErrorForMissingTypeAttribute),
+                            new[] { typeof(string), typeof(string) }),
+                        AstUtils.Constant(pythonType.Name),
+                        AstUtils.Constant(name)));
+            }
+
             string typeName;
             if (typeof(TypeTracker).IsAssignableFrom(type)) {
                 typeName = "type";
@@ -316,6 +326,21 @@ namespace IronPython.Runtime.Binding {
 
         public override ErrorInfo MakeMissingMemberErrorForAssign(Type type, DynamicMetaObject self, string name) {
             if (self != null) {
+                if (self.Value is IPythonObject pythonObject
+                    && !pythonObject.PythonType.HasDictionary) {
+                    return ErrorInfo.FromException(
+                        Ast.Call(
+                            typeof(PythonOps).GetMethod(
+                                nameof(PythonOps.AttributeErrorForSetMissingAttribute),
+                                new[] {
+                                    typeof(string),
+                                    typeof(string),
+                                    typeof(bool)
+                                }),
+                            AstUtils.Constant(pythonObject.PythonType.Name),
+                            AstUtils.Constant(name),
+                            AstUtils.Constant(false)));
+                }
                 return MakeMissingMemberError(type, self, name);
             }
 

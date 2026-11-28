@@ -98,6 +98,15 @@ namespace IronPython.Modules {
             throw PythonOps.NotImplementedError("gc.get_referents isn't implemented");
         }
 
+        public static bool is_tracked(object? value)
+            => value is not null
+                && value is not string
+                && value is not bool
+                && value is not int
+                && value is not long
+                && value is not double
+                && value is not System.Numerics.BigInteger;
+
 
         public static PythonList garbage {
             get {

@@ -918,8 +918,7 @@ namespace IronPython.Modules {
                 if (length == 0) {
                     return Bytes.Empty;
                 } else if (length < 0) {
-                    // TODO: in Python 3.7 negative length works
-                    throw PythonOps.ValueError("number of bytes to read must be positive");
+                    length = _bufSize;
                 }
 
                 lock (this) {
@@ -1679,7 +1678,7 @@ namespace IronPython.Modules {
                 if (length == 0) {
                     return Bytes.Empty;
                 } else if (length < 0) {
-                    throw PythonOps.ValueError("number of bytes to read must be positive");
+                    length = _bufSize;
                 }
 
                 lock (this) {

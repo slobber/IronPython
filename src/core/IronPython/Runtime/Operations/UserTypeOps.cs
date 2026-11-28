@@ -175,7 +175,7 @@ namespace IronPython.Runtime.Operations {
                 }
             }
 
-            throw PythonOps.AttributeErrorForMissingAttribute(self.PythonType, name);
+            throw PythonOps.AttributeErrorForObjectMissingAttribute(self, name);
         }
 
         internal static PythonDictionary GetDictionary(IPythonObject self) {

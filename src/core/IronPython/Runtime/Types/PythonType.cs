@@ -398,13 +398,13 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             return PythonTuple.EMPTY;
         }
 
-        public static object? __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] string typeName, [NotNone] object typeBases, [NotNone] PythonDictionary typeDict) {
+        public static object? __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] string typeName, [NotNone] object typeBases, [NotNone] object typeDict) {
             return CreateType(
                 context,
                 cls,
                 typeName,
                 typeBases,
-                typeDict,
+                ToClassDictionary(context, typeDict),
                 null);
         }
 
@@ -413,15 +413,29 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             [NotNone] PythonType cls,
             [NotNone] string typeName,
             [NotNone] object typeBases,
-            [NotNone] PythonDictionary typeDict,
+            [NotNone] object typeDict,
             [ParamDictionary] IDictionary<object, object> keywordArguments) {
             return CreateType(
                 context,
                 cls,
                 typeName,
                 typeBases,
-                typeDict,
+                ToClassDictionary(context, typeDict),
                 keywordArguments);
+        }
+
+        private static PythonDictionary ToClassDictionary(
+            CodeContext context,
+            object typeDict) {
+            if (typeDict is PythonDictionary dictionary) {
+                return dictionary;
+            }
+            if (PythonOps.IsMappingType(context, typeDict)) {
+                return new PythonDictionary(context, typeDict);
+            }
+            throw PythonOps.TypeError(
+                "type.__new__() argument 3 must be dict, not {0}",
+                PythonOps.GetPythonTypeName(typeDict));
         }
 
         private static object? CreateType(
@@ -498,7 +512,20 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             EnsureModule(context, dict);
             bases = ResolveMroEntries(context, bases);
 
-            PythonType meta = FindMetaClass(cls, bases);
+            PythonType? explicitMeta = null;
+            if (keywordArguments is not null
+                && keywordArguments.TryGetValue(
+                    "metaclass",
+                    out object? configuredMeta)) {
+                explicitMeta = configuredMeta as PythonType
+                    ?? throw PythonOps.TypeError(
+                        "metaclass must be a type");
+                keywordArguments.Remove("metaclass");
+            }
+
+            PythonType meta = FindMetaClass(
+                explicitMeta ?? cls,
+                bases);
             object? type;
 
             if (meta != TypeCache.PythonType) {
@@ -583,7 +610,7 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 #nullable restore
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Performance", "CA1822:MarkMembersAsStatic")]
-        public void __init__(string typeName, object typeBases, PythonDictionary typeDict, [ParamDictionary] IDictionary<object, object> kwargs) {
+        public void __init__(string typeName, object typeBases, object typeDict, [ParamDictionary] IDictionary<object, object> kwargs) {
         }
 
         internal static PythonType FindMetaClass(PythonType cls, PythonTuple bases) {
@@ -603,17 +630,35 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 }
 
                 if (meta.IsSubclassOf(metaCls)
-                    || DynamicHelpers.GetPythonType(meta).IsSubclassOf(metaCls)) {
+                    || DynamicHelpers.GetPythonType(meta)
+                        .IsSubclassOf(metaCls)
+                    || (metaCls == TypeCache.Int32
+                        || metaCls == TypeCache.BigInteger)
+                        && HasBaseNamed(meta, "int")) {
                     continue;
                 }
 
-                if (metaCls.IsSubclassOf(meta)) {
+                if (metaCls.IsSubclassOf(meta)
+                    || (meta == TypeCache.Int32
+                        || meta == TypeCache.BigInteger)
+                        && HasBaseNamed(metaCls, "int")) {
                     meta = metaCls;
                     continue;
                 }
                 throw PythonOps.TypeError("metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases");
             }
             return meta;
+        }
+
+        private static bool HasBaseNamed(
+            PythonType type,
+            string name) {
+            foreach (PythonType candidate in type.ResolutionOrder) {
+                if (candidate.Name == name) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static void NotifySetNames(
@@ -743,6 +788,8 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         /// </summary>
         private const int TypeFlagAbstractMethodsDefined = 0x00080000;
         private const int TypeFlagAbstractMethodsNonEmpty = 0x00100000;
+        private const int TypeFlagSequence = 1 << 5;
+        private const int TypeFlagMapping = 1 << 6;
 
         private bool SetAbstractMethodFlags(string name, object value) {
             if (name != "__abstractmethods__") {
@@ -835,8 +882,18 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         public static int Get__flags__(CodeContext/*!*/ context, PythonType/*!*/ type) {
             int res = type._flags;
 
+            if (type.TryResolveSlot(context, "__abc_tpflags__", out PythonTypeSlot tpFlags
+                ) && tpFlags.TryGetValue(context, type, type, out object tpFlagsValue)
+                && Converter.TryConvertToInt32(tpFlagsValue, out int abcFlags)) {
+                res |= abcFlags;
+            }
             if (!type.IsSystemType) {
                 res |= TypeFlagHeapType;
+            }
+            if (type == TypeCache.Sentinel) {
+                res |= 1 << 8;
+                res |= 1 << 14;
+                res &= ~(1 << 10);
             }
             return res;
         }
@@ -932,6 +989,7 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             return UnionType.MakeUnion(this, other);
         }
 
+        [PythonHidden]
         public object this[[NotNone] params object[] args] {
             get {
                 args ??= new object[] { null };
@@ -1084,6 +1142,7 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
             Debug.Assert(self._dict != null);
             self._dict["__module__"] = new PythonTypeUserDescriptorSlot(value);
+            self._dict.Remove("__firstlineno__");
             self.UpdateVersion();
         }
 
@@ -1942,6 +2001,10 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 UpdateVersion();
                 return true;
             }
+            if (name == "__type_params__") {
+                throw PythonOps.TypeError(
+                    "cannot delete __type_params__");
+            }
 
             PythonTypeSlot dts;
             if (TryResolveSlot(context, name, out dts)) {
@@ -1954,9 +2017,10 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             }
 
             if (!_dict.Remove(name)) {
-                throw new MissingMemberException(string.Format(CultureInfo.CurrentCulture,
-                    Resources.MemberDoesNotExist,
-                    name.ToString()));
+                throw PythonOps.AttributeError(
+                    "type object '{0}' has no attribute '{1}'",
+                    Name,
+                    name);
             }
 
             // match CPython's buggy behavior, there's a test in test_class for this.
@@ -3828,7 +3892,18 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
         }
 
         private object TypeError(IPythonObject ipo) {
-            throw PythonOps.AttributeErrorForMissingAttribute(ipo.PythonType.Name, _name);
+            if (ipo.PythonType.TryResolveSlot(
+                    _context,
+                    _name,
+                    out _)) {
+                throw PythonOps.AttributeErrorForReadonlyAttribute(
+                    ipo.PythonType.Name,
+                    _name);
+            }
+            throw PythonOps.AttributeErrorForSetMissingAttribute(
+                ipo.PythonType.Name,
+                _name,
+                ipo.PythonType.HasDictionary);
         }
     }
 

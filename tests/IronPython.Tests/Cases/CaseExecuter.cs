@@ -107,6 +107,7 @@ namespace IronPythonTest.Cases {
         }
 
         public CaseExecuter() {
+            SetTestSearchPathsInEnvironment();
             this.defaultEngine = Python.CreateEngine();
 
             this.defaultEngine.SetHostVariables(
@@ -114,6 +115,15 @@ namespace IronPythonTest.Cases {
                 Executable,
                 "");
             AddSearchPaths(this.defaultEngine);
+        }
+
+        private static void SetTestSearchPathsInEnvironment() {
+            Environment.SetEnvironmentVariable("IRONPYTHONPATH", IRONPYTHONPATH);
+            Environment.SetEnvironmentVariable(
+                "PYTHONPATH",
+                PrependSearchPath(
+                    Environment.GetEnvironmentVariable("PYTHONPATH"),
+                    IRONPYTHONPATH));
         }
 
         public int RunTest(TestInfo testcase) {
@@ -257,6 +267,10 @@ namespace IronPythonTest.Cases {
 
                 if (!string.IsNullOrEmpty(IRONPYTHONPATH)) {
                     proc.StartInfo.EnvironmentVariables["IRONPYTHONPATH"] = IRONPYTHONPATH;
+                    proc.StartInfo.EnvironmentVariables["PYTHONPATH"] =
+                        PrependSearchPath(
+                            proc.StartInfo.EnvironmentVariables["PYTHONPATH"],
+                            IRONPYTHONPATH);
                 }
 
                 if (!string.IsNullOrEmpty(testcase.Options.WorkingDirectory)) {
@@ -349,6 +363,11 @@ namespace IronPythonTest.Cases {
             if (string.IsNullOrEmpty(path)) {
                 Environment.SetEnvironmentVariable("IRONPYTHONPATH", IRONPYTHONPATH);
             }
+            Environment.SetEnvironmentVariable(
+                "PYTHONPATH",
+                PrependSearchPath(
+                    Environment.GetEnvironmentVariable("PYTHONPATH"),
+                    IRONPYTHONPATH));
 
             var cwd = Environment.CurrentDirectory;
             if (!string.IsNullOrWhiteSpace(workingDir)) {
@@ -378,8 +397,15 @@ namespace IronPythonTest.Cases {
                         Thread.ResetAbort();
                         #pragma warning restore SYSLIB0006
                     } catch (Exception ex) {
-                        if (ex.GetPythonException() is object pex && DynamicHelpers.GetPythonType(pex).Name == "SkipTest") {
-                            NUnit.Framework.TestContext.Progress.WriteLine($"Test {testcase.Name} skipped: {pex}");
+                        PythonExceptions.BaseException exception =
+                            ex.GetPythonException()
+                            ?? PythonExceptions.ToPython(ex);
+                        if (DynamicHelpers.GetPythonType(exception).Name
+                                == "SkipTest"
+                            || ex.GetType().Name.Contains(
+                                "SkipTest",
+                                StringComparison.Ordinal)) {
+                            NUnit.Framework.TestContext.Progress.WriteLine($"Test {testcase.Name} skipped: {exception}");
                             res = 0;
                         } else {
                             exceptionInfo = ExceptionDispatchInfo.Capture(ex);
@@ -407,6 +433,31 @@ namespace IronPythonTest.Cases {
             } finally {
                 Environment.CurrentDirectory = cwd;
             }
+        }
+
+        private static string PrependSearchPath(string existing, string path) {
+            if (string.IsNullOrEmpty(existing)) {
+                return path;
+            }
+
+            return IndexOfPathEntry(existing, path) >= 0
+                ? existing
+                : path + Path.PathSeparator + existing;
+        }
+
+        private static int IndexOfPathEntry(string paths, string entry) {
+            int start = 0;
+            while (start <= paths.Length) {
+                int end = paths.IndexOf(Path.PathSeparator, start);
+                if (end < 0) {
+                    end = paths.Length;
+                }
+                if (paths.AsSpan(start, end - start).Equals(entry, StringComparison.OrdinalIgnoreCase)) {
+                    return start;
+                }
+                start = end + 1;
+            }
+            return -1;
         }
     }
 

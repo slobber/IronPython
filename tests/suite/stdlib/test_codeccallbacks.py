@@ -25,7 +25,7 @@ def load_tests(loader, standard_tests, pattern):
             test.test_codeccallbacks.CodecCallbackTest('test_decodehelper'), # Moving cursor not implemented
             test.test_codeccallbacks.CodecCallbackTest('test_decoding_callbacks'), # Moving cursor not implemented
             test.test_codeccallbacks.CodecCallbackTest('test_encodehelper'), # Moving cursor not implemented
-            test.test_codeccallbacks.CodecCallbackTest('test_mutatingdecodehandler'), # Moving cursor not implemented
+            test.test_codeccallbacks.CodecCallbackTest('test_mutating_decode_handler'), # Moving cursor not implemented
             test.test_codeccallbacks.CodecCallbackTest('test_unencodablereplacement'), # UnicodeEncodeError not raised by encode
             test.test_codeccallbacks.CodecCallbackTest('test_unicodedecodeerror'), # TypeError not raised by UnicodeDecodeError
             test.test_codeccallbacks.CodecCallbackTest('test_unicodeencodeerror'), # TypeError not raised by UnicodeEncodeError

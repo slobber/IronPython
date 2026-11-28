@@ -1157,7 +1157,7 @@ namespace IronPython.Modules {
         }
 
         [PythonType]
-        public class defaultdict : PythonDictionary {
+        public class defaultdict : PythonDictionary, IDictionaryUnionRhs {
             private readonly CallSite<Func<CallSite, CodeContext, object, object>> _missingSite;
 
             public defaultdict(CodeContext/*!*/ context) {
@@ -1194,6 +1194,17 @@ namespace IronPython.Modules {
 
             public object default_factory { get; set; }
 
+            [SpecialName, PropertyMethod]
+            public void Deletedefault_factory() {
+                default_factory = null;
+            }
+
+            public object _get_default_factory() => default_factory;
+
+            public void _set_default_factory(object value) => default_factory = value;
+
+            public void _delete_default_factory() => default_factory = null;
+
             public object __missing__(CodeContext context, object key) {
                 object factory = default_factory;
 
@@ -1201,7 +1212,39 @@ namespace IronPython.Modules {
                     throw PythonOps.KeyError(key);
                 }
 
-                return this[key] = _missingSite.Target.Invoke(_missingSite, context, factory);
+                object value = _missingSite.Target.Invoke(_missingSite, context, factory);
+                if (ContainsKey(key)) {
+                    return this[key];
+                }
+
+                this[key] = value;
+                return value;
+            }
+
+            public new object __or__(CodeContext context, object other) {
+                object result = base.__or__(context, other);
+                return result is NotImplementedType
+                    ? result
+                    : CopyResult(context, result);
+            }
+
+            public new object __ror__(CodeContext context, object other) {
+                object result = base.__ror__(context, other);
+                return result is NotImplementedType
+                    ? result
+                    : CopyResult(context, result);
+            }
+
+            object IDictionaryUnionRhs.UnionFromLeft(CodeContext context, object left) {
+                return __ror__(context, left);
+            }
+
+            private defaultdict CopyResult(CodeContext context, object result) {
+                defaultdict copy = new defaultdict(context) {
+                    default_factory = default_factory
+                };
+                copy.update(context, result);
+                return copy;
             }
 
             public object __copy__(CodeContext/*!*/ context) {

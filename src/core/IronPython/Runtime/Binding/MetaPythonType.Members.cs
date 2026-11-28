@@ -227,10 +227,17 @@ namespace IronPython.Runtime.Binding {
 
                 bool isFinal = false, metaOnly = false;
                 CodeContext lookupContext = _context.LanguageContext.SharedClsContext;
+                bool hidePythonTypeGetItem =
+                    _name == "__getitem__"
+                    && (Value == TypeCache.Object || !Value.IsSystemType);
 
                 // first look in the meta-class to see if we have a get/set descriptor
                 PythonType metaType = DynamicHelpers.GetPythonType(Value);
                 foreach (PythonType pt in metaType.ResolutionOrder) {
+                    if (hidePythonTypeGetItem
+                        && pt == TypeCache.PythonType) {
+                        continue;
+                    }
                     if (pt.TryLookupSlot(lookupContext, _name, out pts) && pts.IsSetDescriptor(lookupContext, metaType)) {
                         if (AddMetaSlotAccess(metaType, pts)) {
                             metaOnly = isFinal = true;
@@ -242,6 +249,10 @@ namespace IronPython.Runtime.Binding {
                 if (!isFinal) {
                     // then search the MRO to see if we have the value
                     foreach (PythonType pt in Value.ResolutionOrder) {
+                        if (hidePythonTypeGetItem
+                            && pt == TypeCache.PythonType) {
+                            continue;
+                        }
                         if (pt.TryLookupSlot(lookupContext, _name, out pts)) {
                             if (AddSlotAccess(pt, pts)) {
                                 isFinal = true;
@@ -254,6 +265,10 @@ namespace IronPython.Runtime.Binding {
                 if (!isFinal) {
                     // then go back to the meta class to see if we have a normal attribute
                     foreach (PythonType pt in metaType.ResolutionOrder) {
+                        if (hidePythonTypeGetItem
+                            && pt == TypeCache.PythonType) {
+                            continue;
+                        }
                         if (pt.TryLookupSlot(lookupContext, _name, out pts)) {
                             if (AddMetaSlotAccess(metaType, pts)) {
                                 isFinal = true;
@@ -437,10 +452,10 @@ namespace IronPython.Runtime.Binding {
                             member.Throw(
                                 Ast.Call(
                                     typeof(PythonOps).GetMethod(
-                                        "AttributeErrorForMissingAttribute",
+                                        nameof(PythonOps.AttributeErrorForMissingTypeAttribute),
                                         new Type[] { typeof(string), typeof(string) }
                                     ),
-                                    AstUtils.Constant(PythonOps.GetPythonTypeName(Value)),
+                                    AstUtils.Constant(Value.Name),
                                     AstUtils.Constant(pb.Name)
                                 ),
                                 typeof(object)

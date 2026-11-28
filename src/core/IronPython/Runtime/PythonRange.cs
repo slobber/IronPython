@@ -83,7 +83,7 @@ namespace IronPython.Runtime {
             );
         }
 
-        public int __len__() => (int)_length;
+        public BigInteger __len__() => _length;
 
         public bool __bool__() => _length != 0;
 

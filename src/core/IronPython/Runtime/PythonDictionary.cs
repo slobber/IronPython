@@ -238,6 +238,12 @@ namespace IronPython.Runtime {
             return new DictionaryKeyEnumerator(_storage);
         }
 
+        public virtual IEnumerator __reversed__() {
+            object[] keys = _storage.GetKeys().ToArray();
+            Array.Reverse(keys);
+            return ((IEnumerable)keys).GetEnumerator();
+        }
+
         #endregion
 
         #region IMapping Members
@@ -380,6 +386,10 @@ namespace IronPython.Runtime {
 
         [return: MaybeNotImplemented]
         public object __or__(CodeContext context, object other) {
+            if (other is IDictionaryUnionRhs reflectedUnion) {
+                return reflectedUnion.UnionFromLeft(context, this);
+            }
+
             if (other is Types.MappingProxy proxy) {
                 var proxyResult = new PythonDictionary(this);
                 foreach (KeyValuePair<object, object> pair in proxy.GetDictionary(context)) {
@@ -467,10 +477,30 @@ namespace IronPython.Runtime {
                 }
             } else {
                 // slow path, cls.__new__ returned a user defined dictionary instead of a PythonDictionary.
-                PythonContext pc = context.LanguageContext;
-                IEnumerator i = PythonOps.GetEnumerator(context, o);
-                while (i.MoveNext()) {
-                    pc.SetIndex(dict, i.Current, value);
+                if (dict is FrozenPythonDictionary frozen) {
+                    pyDict = new PythonDictionary(context, frozen);
+                    IEnumerator i = PythonOps.GetEnumerator(context, o);
+                    while (i.MoveNext()) {
+                        pyDict[i.Current] = value;
+                    }
+                    if (cls.IsSubclassOf(TypeCache.Dict)
+                        && cls != TypeCache.Dict) {
+                        var result = (PythonDictionary)cls.CreateInstance(
+                            context);
+                        foreach (KeyValuePair<object, object> item in pyDict) {
+                            result[item.Key] = item.Value;
+                        }
+                        return result;
+                    }
+                    return context.LanguageContext.CallSplat(
+                        cls,
+                        pyDict);
+                } else {
+                    PythonContext pc = context.LanguageContext;
+                    IEnumerator i = PythonOps.GetEnumerator(context, o);
+                    while (i.MoveNext()) {
+                        pc.SetIndex(dict, i.Current, value);
+                    }
                 }
             }
 
@@ -485,18 +515,38 @@ namespace IronPython.Runtime {
         [ClassMethod]
         public static object fromkeys(CodeContext context, PythonType cls, object seq, object value) {
             if (seq is PythonRange xr) {
-                int n = xr.__len__();
                 object ret = context.LanguageContext.CallSplat(cls);
                 if (ret.GetType() == typeof(PythonDictionary)) {
                     PythonDictionary dr = ret as PythonDictionary;
-                    for (int i = 0; i < n; i++) {
-                        dr[xr[i]] = value;
+                    foreach (object item in xr) {
+                        dr[item] = value;
                     }
                 } else {
                     // slow path, user defined dict
-                    PythonContext pc = context.LanguageContext;
-                    for (int i = 0; i < n; i++) {
-                        pc.SetIndex(ret, xr[i], value);
+                    if (ret is FrozenPythonDictionary frozen) {
+                        var data = new PythonDictionary(context, frozen);
+                        foreach (object item in xr) {
+                            data[item] = value;
+                        }
+                        if (cls.IsSubclassOf(TypeCache.Dict)
+                            && cls != TypeCache.Dict) {
+                            var result =
+                                (PythonDictionary)cls.CreateInstance(
+                                    context);
+                            foreach (KeyValuePair<object, object> item
+                                in data) {
+                                result[item.Key] = item.Value;
+                            }
+                            return result;
+                        }
+                        return context.LanguageContext.CallSplat(
+                            cls,
+                            data);
+                    } else {
+                        PythonContext pc = context.LanguageContext;
+                        foreach (object item in xr) {
+                            pc.SetIndex(ret, item, value);
+                        }
                     }
                 }
                 return ret;
@@ -1084,6 +1134,12 @@ namespace IronPython.Runtime {
             _dict = dict;
         }
 
+        public IEnumerator __reversed__() {
+            object[] values = _dict._storage.GetItems().Select(x => x.Value).ToArray();
+            Array.Reverse(values);
+            return ((IEnumerable)values).GetEnumerator();
+        }
+
         IEnumerator<object> IEnumerable<object>.GetEnumerator() => new DictionaryValueEnumerator(_dict._storage);
 
         IEnumerator IEnumerable.GetEnumerator() => new DictionaryValueEnumerator(_dict._storage);
@@ -1210,6 +1266,12 @@ namespace IronPython.Runtime {
             Debug.Assert(dict != null);
 
             _dict = dict;
+        }
+
+        public IEnumerator __reversed__() {
+            object[] keys = _dict._storage.GetKeys().ToArray();
+            Array.Reverse(keys);
+            return ((IEnumerable)keys).GetEnumerator();
         }
 
         [PythonHidden]
@@ -1580,6 +1642,14 @@ namespace IronPython.Runtime {
             Debug.Assert(dict != null);
 
             _dict = dict;
+        }
+
+        public IEnumerator __reversed__() {
+            object[] items = _dict._storage.GetItems()
+                .Select(x => PythonTuple.MakeTuple(x.Key, x.Value))
+                .ToArray();
+            Array.Reverse(items);
+            return ((IEnumerable)items).GetEnumerator();
         }
 
         [PythonHidden]

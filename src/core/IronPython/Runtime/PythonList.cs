@@ -1447,8 +1447,10 @@ namespace IronPython.Runtime {
         #region Pickling
 
         public PythonTuple __reduce__(CodeContext context) {
-            object? iter;
-            context.TryLookupBuiltin("iter", out iter);
+            if (!context.TryLookupBuiltin("iter", out object? iter)
+                || iter is null) {
+                throw PythonOps.AttributeError("iter");
+            }
             if (_list is null) {
                 return PythonTuple.MakeTuple(iter, PythonTuple.MakeTuple(new PythonList()));
             }
@@ -1510,8 +1512,10 @@ namespace IronPython.Runtime {
 
         public PythonTuple __reduce__(CodeContext context) {
             if (_list is null) {
-                object? iter;
-                context.TryLookupBuiltin("iter", out iter);
+                if (!context.TryLookupBuiltin("iter", out object? iter)
+                    || iter is null) {
+                    throw PythonOps.AttributeError("iter");
+                }
                 return PythonTuple.MakeTuple(iter, PythonTuple.MakeTuple(new PythonList()));
             }
 

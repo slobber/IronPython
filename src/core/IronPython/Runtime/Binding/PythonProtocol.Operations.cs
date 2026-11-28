@@ -418,14 +418,11 @@ namespace IronPython.Runtime.Binding {
             );
         }
 
-        private static DynamicExpression/*!*/ HashConvertToInt(PythonContext/*!*/ state, Expression/*!*/ expression) {
-            return DynamicExpression.Dynamic(
-                state.Convert(
-                    typeof(int),
-                    ConversionResultKind.ExplicitCast
-                ),
-                typeof(int),
-                expression
+        private static Expression/*!*/ HashConvertToInt(PythonContext/*!*/ state, Expression/*!*/ expression) {
+            return Ast.Call(
+                typeof(PythonOps).GetMethod(nameof(PythonOps.HashResultToInt)),
+                AstUtils.Constant(state.SharedContext),
+                AstUtils.Convert(expression, typeof(object))
             );
         }
 
@@ -779,7 +776,8 @@ namespace IronPython.Runtime.Binding {
             }
 
             // TODO: this is incorrect - if the rslot returns NotImplemented then fslot is never called and a TypeError will be raised (https://github.com/IronLanguages/ironpython3/issues/1479)
-            if (fParent != null && (rbinder.Success || rSlot != null) && rParent != fParent && rParent.IsSubclassOf(fParent)) {
+            if (fParent != null && (rbinder.Success || rSlot != null) && rParent != null
+                && rParent != fParent && rParent.IsSubclassOf(fParent)) {
                 // Python says if x + subx and subx defines __r*__ we should call r*.
                 fbinder = SlotOrFunction.Empty;
                 fSlot = null;

@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -18,6 +19,7 @@ using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
+using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
@@ -163,6 +165,99 @@ namespace IronPython.Modules {
         );
 
         public static readonly BuiltinFunction __displayhook__ = displayhook;
+
+        [PythonHidden]
+        public static object breakpointhookImpl(
+            CodeContext context,
+            [ParamDictionary] IDictionary<object, object> keywordArguments,
+            [NotNone] params object[] args) {
+            string breakpoint = Environment.GetEnvironmentVariable(
+                "PYTHONBREAKPOINT");
+            object hook = null;
+
+            if (string.IsNullOrEmpty(breakpoint)) {
+                object pdb = Importer.ImportModule(
+                    context,
+                    null,
+                    "pdb",
+                    false,
+                    0);
+                hook = PythonOps.GetBoundAttr(
+                    context,
+                    pdb,
+                    "set_trace");
+            } else if (breakpoint != "0") {
+                if (!TryResolveBreakpointHook(
+                        context,
+                        breakpoint,
+                        out hook)) {
+                    PythonOps.Warn(
+                        context,
+                        PythonExceptions.RuntimeWarning,
+                        "Ignoring unimportable $PYTHONBREAKPOINT: \"{0}\"",
+                        breakpoint);
+                    return null;
+                }
+            }
+
+            if (hook is null) {
+                return null;
+            }
+            return PythonCalls.CallWithKeywordArgs(
+                context,
+                hook,
+                args,
+                keywordArguments);
+        }
+
+        private static bool TryResolveBreakpointHook(
+            CodeContext context,
+            string specifier,
+            out object hook) {
+            hook = null;
+            int separator = specifier.LastIndexOf('.');
+            string moduleName;
+            string attributeName;
+            if (separator < 0) {
+                moduleName = "builtins";
+                attributeName = specifier;
+            } else {
+                if (separator == 0
+                    || separator == specifier.Length - 1) {
+                    return false;
+                }
+                moduleName = specifier.Substring(0, separator);
+                attributeName = specifier.Substring(separator + 1);
+            }
+
+            try {
+                object module = Importer.ImportModule(
+                    context,
+                    null,
+                    moduleName,
+                    false,
+                    0);
+                return PythonOps.TryGetBoundAttr(
+                    context,
+                    module,
+                    attributeName,
+                    out hook);
+            } catch (Exception) {
+                return false;
+            }
+        }
+
+        public static BuiltinFunction breakpointhook =
+            BuiltinFunction.MakeFunction(
+                nameof(breakpointhook),
+                ArrayUtils.ConvertAll(
+                    typeof(SysModule).GetMember(
+                        nameof(breakpointhookImpl)),
+                    x => (MethodBase)x),
+                typeof(SysModule));
+
+        public static readonly BuiltinFunction __breakpointhook__ =
+            breakpointhook;
 
         public const int dllhandle = 0;
         public static string pycache_prefix;
@@ -540,7 +635,6 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
 
                 for (int i = 0; i < stack.Count - depth; i++) {
                     var elem = stack[i];
-
                     if (elem.Frame != null) {
                         // we previously handed out a frame here, hand out the same one now
                         cur = elem.Frame;
@@ -554,7 +648,11 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
                             cur
                         );
 
-                        stack[i] = new FunctionStack(elem.Context, elem.Code, cur);
+                        stack[i] = new FunctionStack(elem.Context, elem.Code, cur, elem.Line);
+                    }
+
+                    if (elem.Line > 0) {
+                        cur._lineNo = elem.Line;
                     }
                 }
                 return cur;
@@ -636,7 +734,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
 
         // hex_version is set by PythonContext
 
-        public const int maxsize = int.MaxValue;
+        public static readonly BigInteger maxsize = new BigInteger(long.MaxValue);
         public const int maxunicode = char.MaxValue;
 
         // modules is set by PythonContext and only on the initial load
