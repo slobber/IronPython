@@ -29,7 +29,7 @@ namespace IronPython.Runtime.Types {
             __args__ = PythonTuple.MakeTuple(Array.Empty<object?>());
         }
 
-        public GenericAlias([NotNone] PythonType origin, [NotNone] params object?[] arguments)
+        internal GenericAlias([NotNone] PythonType origin, [NotNone] params object?[] arguments)
             : this((object)origin, arguments) { }
 
         public GenericAlias([NotNone] object origin, [NotNone] params object?[] arguments) {

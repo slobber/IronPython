@@ -39,6 +39,20 @@ namespace IronPython.Tests {
             Assert.That(scope.GetVariable<bool>("union_ok"), Is.True);
         }
 
+        [Test]
+        public void SubscriptsAbstractCollectionTypes() {
+            ScriptScope scope = Execute(
+                "from collections.abc import Callable, Iterator\n" +
+                "iterator = Iterator[None]\n" +
+                "callback = Callable[[], object]\n" +
+                "aliases_ok = (\n" +
+                "    iterator.__args__ == (None,)\n" +
+                "    and callback.__args__ == (object,)\n" +
+                ")\n");
+
+            Assert.That(scope.GetVariable<bool>("aliases_ok"), Is.True);
+        }
+
         private static ScriptScope Execute(string source) {
             ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();

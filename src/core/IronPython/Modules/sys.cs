@@ -122,6 +122,8 @@ namespace IronPython.Modules {
 
         public static int get_int_max_str_digits() => _intMaxStrDigits;
 
+        public static bool is_remote_debug_enabled() => false;
+
         public static void set_int_max_str_digits(int value) {
             if (value != 0 && value < 640) {
                 throw PythonOps.ValueError(

@@ -934,6 +934,16 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
 
         public object this[[NotNone] params object[] args] {
             get {
+                args ??= new object[] { null };
+                if (args.Length == 1
+                    && args[0] is string member
+                    && UnderlyingSystemType.IsEnum) {
+                    try {
+                        return Enum.Parse(UnderlyingSystemType, member);
+                    } catch (ArgumentException) {
+                        throw PythonOps.KeyError(member);
+                    }
+                }
                 if (this == PythonExceptions.Exception) {
                     throw PythonOps.TypeError(
                         "type 'Exception' is not subscriptable");
@@ -1043,36 +1053,13 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             return false;
         }
 
-        public object this[string member] {
-            get {
-                if (!UnderlyingSystemType.IsEnum) {
-                    if (IsSubscriptableGenericType()) {
-                        return new GenericAlias(
-                            (object)this,
-                            PythonTuple.MakeTuple(member),
-                            false);
-                    }
-                    throw PythonOps.TypeError("'type' object is not subscriptable");
-                }
-                if (member == null) {
-                    throw PythonOps.KeyError((object)member);
-                }
-                try {
-                    return Enum.Parse(UnderlyingSystemType, member);
-                } catch (ArgumentException) {
-                    throw PythonOps.KeyError(member);
-                }
-            }
-        }
-
         [SpecialName, PropertyMethod, WrapperDescriptor]
         public static object Get__module__(CodeContext/*!*/ context, PythonType self) {
             PythonTypeSlot pts;
             object res;
             if (self._dict != null &&
                 self._dict.TryGetValue("__module__", out pts) &&
-                pts.TryGetValue(context, self, DynamicHelpers.GetPythonType(self), out res)
-                && res is string) {
+                pts.TryGetValue(context, self, DynamicHelpers.GetPythonType(self), out res)) {
                 return res;
             }
             if (self._moduleName is not null) {

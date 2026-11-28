@@ -424,6 +424,9 @@ def module_gen(cw):
         gen_one_exception_module_entry(cw, child, exceptionHierarchy)
 
 def gen_one_exception_builtin_entry(cw, exception, parent):
+    if exception.name == 'CancelledError':
+        return
+
     cw.writeline("public static PythonType %s => %s;" % (exception.name, exception.InternalPythonType))
 
     for child in exception.subclasses:

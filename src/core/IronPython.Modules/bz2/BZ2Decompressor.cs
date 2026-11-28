@@ -30,6 +30,7 @@ decompress() function instead.
             private BZip2InputStream bz2Input = null;
             private long lastSuccessfulPosition = 0;
             private bool _finished = false;
+            private bool _error = false;
 
             public Bytes unused_data {
                 get {
@@ -59,10 +60,16 @@ unused_data attribute.
             public Bytes decompress([NotNone] IBufferProtocol data, int max_length = -1) {
                 if (_finished)
                     throw PythonOps.EofError("End of stream was already found");
+                if (_error)
+                    throw PythonOps.ValueError(
+                        "decompress() called after a previous error");
 
                 using var buffer = data.GetBuffer();
                 byte[] bytes = buffer.AsUnsafeArray() ?? buffer.ToArray();
 
+                if (input is null && bytes.Length == 0) {
+                    return Bytes.Empty;
+                }
                 if (!InitializeMemoryStream(bytes))
                     AddData(bytes);
 
@@ -94,7 +101,12 @@ unused_data attribute.
                         this.lastSuccessfulPosition = this.input.Position;
                         this._finished = finished;
                         needs_input = finished;
-                    } catch (IOException) {
+                    } catch (IOException ex) {
+                        if (ex.Message != "unexpected end of stream") {
+                            _error = true;
+                            needs_input = false;
+                            throw PythonOps.OSError("Invalid data stream");
+                        }
                         // rewind the decompressor and the memory buffer to try again when
                         // more data arrives
                         this.input.Position = memoryPosition;
@@ -130,7 +142,9 @@ unused_data attribute.
                     return true;
                 } catch (IOException ex) {
                     if (ex.Message != "unexpected end of stream") {
-                        throw PythonOps.OSError(ex.Message);
+                        _error = true;
+                        needs_input = false;
+                        throw PythonOps.OSError("Invalid data stream");
                     }
                     // need to rewind the memory buffer so that the next attempt will start from
                     // the beginning of the block

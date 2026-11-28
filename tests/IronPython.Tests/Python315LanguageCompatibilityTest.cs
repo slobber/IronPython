@@ -55,6 +55,24 @@ namespace IronPython.Tests {
         }
 
         [Test]
+        public void PositionalOnlyNamesRemainAvailableToKeywordDictionary() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "class Capture:\n" +
+                "    def collect(self, /, **kwargs):\n" +
+                "        return kwargs\n" +
+                "positional_name_ok = (\n" +
+                "    Capture().collect(self=42) == {'self': 42}\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("positional_name_ok"),
+                Is.True);
+        }
+
+        [Test]
         public void SupportsGeneralizedUnpackingAndZipStrict() {
             ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();

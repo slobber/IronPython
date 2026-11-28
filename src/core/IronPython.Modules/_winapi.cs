@@ -264,6 +264,10 @@ namespace IronPython.Modules {
             return GetVersionPI();
         }
 
+        public static bool NeedCurrentDirectoryForExePath(
+            [NotNone] string executable_name)
+            => NeedCurrentDirectoryForExePathPI(executable_name);
+
         public static BigInteger OpenProcess(int desired_access, bool inherit_handle, int process_id) {
             return OpenProcessPI(desired_access, inherit_handle, process_id).ToInt64();
         }
@@ -390,6 +394,10 @@ namespace IronPython.Modules {
 
         [DllImport("kernel32.dll", EntryPoint = "GetVersion")]
         private static extern int GetVersionPI();
+
+        [return: MarshalAs(UnmanagedType.Bool)]
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "NeedCurrentDirectoryForExePathW")]
+        private static extern bool NeedCurrentDirectoryForExePathPI(string executableName);
 
         [return: MarshalAs(UnmanagedType.Bool)]
         [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "CloseHandle")]

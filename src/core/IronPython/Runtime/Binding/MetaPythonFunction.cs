@@ -492,12 +492,15 @@ namespace IronPython.Runtime.Binding {
             private bool FinishArguments(Expression[] exprArgs, List<Expression> paramsArgs, Dictionary<string, Expression> namedArgs) {
                 var normalArgumentCount = _func.Value.NormalArgumentCount;
                 var normalNoDefaults = normalArgumentCount - _func.Value.Defaults.Length;
+                var positionalOnlyArgumentCount = _func.Value.PositionalOnlyArgumentCount;
 
                 for (int i = 0; i < normalArgumentCount; i++) {
                     var argName = _func.Value.ArgNames[i];
 
                     if (exprArgs[i] != null) {
-                        exprArgs[i] = ValidateNotDuplicate(exprArgs[i], argName, i);
+                        if (i >= positionalOnlyArgumentCount) {
+                            exprArgs[i] = ValidateNotDuplicate(exprArgs[i], argName, i);
+                        }
                         continue;
                     }
 
