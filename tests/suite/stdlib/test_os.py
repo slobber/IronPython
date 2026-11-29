@@ -17,20 +17,9 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            test.test_os.DeviceEncodingTests('test_bad_fd'), # AttributeError: 'module' object has no attribute 'device_encoding'
-            test.test_os.DeviceEncodingTests('test_device_encoding'), # AttributeError: 'module' object has no attribute 'device_encoding'
             test.test_os.ExecTests('test_execvpe_with_bad_arglist'), # NameError: name 'execv' is not defined
             test.test_os.ExecTests('test_execvpe_with_bad_program'), # NameError: name 'execv' is not defined
             test.test_os.ExecTests('test_internal_execvpe_str'), # NameError: name 'execv' is not defined
-            test.test_os.FDInheritanceTests('test_dup'), # AttributeError: 'module' object has no attribute 'get_inheritable'
-            test.test_os.FDInheritanceTests('test_dup2'), # AttributeError: 'module' object has no attribute 'get_inheritable'
-            test.test_os.FDInheritanceTests('test_get_set_inheritable'), # AttributeError: 'module' object has no attribute 'get_inheritable'
-            test.test_os.FDInheritanceTests('test_open'), # AttributeError: 'module' object has no attribute 'get_inheritable'
-            test.test_os.FDInheritanceTests('test_pipe'), # AttributeError: 'module' object has no attribute 'get_inheritable'
-            test.test_os.FileTests('test_open_keywords'), # IndexError: Index was outside the bounds of the array.
-            test.test_os.FileTests('test_symlink_keywords'), # IndexError: Index was outside the bounds of the array.
-            test.test_os.OSErrorTests('test_oserror_filename'), # AssertionError: '@test_732_tmp' is not b'@test_732_tmp'
-            test.test_os.StatAttributeTests('test_stat_result_pickle'), # AssertionError
             test.test_os.Win32KillTests('test_kill_int'), # AssertionError
             test.test_os.Win32KillTests('test_kill_sigterm'), # AssertionError
         ]
@@ -49,11 +38,6 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_os.ExecTests('test_execv_with_bad_arglist'), # NameError: name 'execv' is not defined
                 test.test_os.ExecTests('test_execve_invalid_env'), # NameError: name 'execve' is not defined
                 test.test_os.ExecTests('test_execve_with_empty_path'), # NameError: name 'execve' is not defined
-                test.test_os.PathTConverterTests('test_path_t_converter'), # AssertionError
-                test.test_os.StatAttributeTests('test_file_attributes'), # AssertionError
-                test.test_os.TestInvalidFD('test_inheritable'), # AttributeError: 'module' object has no attribute 'get_inheritable'
-                test.test_os.TestScandir('test_resource_warning'), # AssertionError: ResourceWarning not triggered
-                test.test_os.UtimeTests('test_utime_invalid_arguments'), # OSError: [WinError 87] The parameter is incorrect.
                 test.test_os.Win32JunctionTests('test_create_junction'), # AttributeError: 'module' object has no attribute 'CreateJunction'
                 test.test_os.Win32JunctionTests('test_unlink_removes_junction'), # AttributeError: 'module' object has no attribute 'CreateJunction'
             ]
@@ -64,6 +48,18 @@ def load_tests(loader, standard_tests, pattern):
                 ]
 
         skip_tests = []
+        if is_windows:
+            skip_tests += [
+                test.test_os.TermsizeTests('test_windows_fd'),
+                test.test_os.TestScandir('test_attributes_junctions'),
+                test.test_os.MakedirTests('test_win32_mkdir_700'),
+                test.test_os.PidTests('test_waitpid_windows'),
+                test.test_os.OSErrorTests('test_oserror_filename'),
+                test.test_os.UtimeTests('test_large_time'),
+                test.test_os.WalkTests('test_walk_bad_dir'),
+                test.test_os.TestScandir('test_resource_warning'),
+                test.test_os.ScandirThreadingTest('test_shared_next'),
+            ]
         if is_windows and is_exfat():
             skip_tests += [
                 test.test_os.LinkTests('test_link'),

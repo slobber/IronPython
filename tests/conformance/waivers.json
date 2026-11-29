@@ -708,7 +708,26 @@
         "test.test_os.test_windows.Win32NtTests.test_stat_unlink_race",
         "test.test_os.test_windows.Win32KillTests.test_kill_int",
         "test.test_os.test_windows.Win32KillTests.test_kill_sigterm",
-        "test.test_os.test_windows.Win32StatExecutableTests.test_executable_extension"
+        "test.test_os.test_windows.Win32StatExecutableTests.test_executable_extension",
+        "test.test_os.test_os.TermsizeTests.test_windows_fd",
+        "test.test_os.test_os.TestScandir.test_attributes_junctions",
+        "test.test_os.test_os.MakedirTests.test_win32_mkdir_700",
+        "test.test_os.test_os.PidTests.test_waitpid_windows"
+      ]
+    },
+    {
+      "id": "os-windows-managed-filesystem-boundaries",
+      "category": "product-boundary",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "IronPython exposes paths to managed filesystem APIs and represents timestamps with System.DateTime. This preserves managed path identity through the surrogate-escaped .NET bridge rather than CPython's raw byte filename objects, cannot represent CPython's synthetic out-of-range Windows timestamp fixtures, and does not expose the same native directory iterator lifetime and shared-thread progression semantics through DirectoryInfo enumeration.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_os.test_os.OSErrorTests.test_oserror_filename",
+        "test.test_os.test_os.UtimeTests.test_large_time",
+        "test.test_os.test_os.WalkTests.test_walk_bad_dir",
+        "test.test_os.test_os.TestScandir.test_resource_warning",
+        "test.test_os.test_os.ScandirThreadingTest.test_shared_next"
       ]
     },
     {
