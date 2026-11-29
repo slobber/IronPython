@@ -685,9 +685,6 @@ namespace IronPython.Modules {
                 throw PythonOps.TypeError(
                     "factorial() only accepts integral values");
             }
-            if (Converter.TryConvertToBigInteger(value, out BigInteger converted)) {
-                return factorial(converted);
-            }
             try {
                 return PythonOps.Index(value) switch {
                     int integer => factorial(new BigInteger(integer)),

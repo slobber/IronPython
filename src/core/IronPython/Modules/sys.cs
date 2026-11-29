@@ -746,6 +746,8 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             return ObjectOps.__sizeof__(o);
         }
 
+        public static int getrefcount(object? value) => 1;
+
         [SupportedOSPlatform("windows"), PythonHidden(PlatformsAttribute.PlatformFamily.Unix)]
         public static PythonTuple getwindowsversion()
             => windows_version.GetWindowsVersion();
