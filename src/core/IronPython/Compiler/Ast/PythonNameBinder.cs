@@ -709,6 +709,7 @@ namespace IronPython.Compiler.Ast {
             // so we need to walk the for statement ourselves
             node.Left.Walk(_define);
 
+            node.List.Parent = _currentScope;
             _currentScope.AddTracebackSpan(node.List.Span);
             node.Left?.Walk(this);
             node.List?.Walk(this);
