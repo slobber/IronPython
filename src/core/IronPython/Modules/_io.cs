@@ -3199,7 +3199,9 @@ namespace IronPython.Modules {
                             decodeFlags = Converter.ConvertToInt32(tuple[1]);
                         }
 
-                        if ((decodeBuffer == null || decodeBuffer.Count == 0) && charsDecoded <= skip) {
+                        if ((decodeBuffer == null || decodeBuffer.Count == 0)
+                            && charsDecoded > 0
+                            && charsDecoded <= skip) {
                             // safe starting point
                             startPos += bytesFed;
                             skip -= charsDecoded;
@@ -3983,6 +3985,14 @@ namespace IronPython.Modules {
                 mode += '+';
 
             if (buffering == 0 && !binary) throw PythonOps.ValueError("can't have unbuffered text I/O");
+            if (binary && buffering == 1) {
+                PythonOps.WarnWithStackLevel(
+                    context,
+                    PythonExceptions.RuntimeWarning,
+                    1,
+                    "line buffering (buffering=1) isn't supported in binary mode, the default buffer size will be used"
+                );
+            }
 
             FileIO fio = fname != null
                     ? new FileIO(context, fname, mode, closefd, opener)

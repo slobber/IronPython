@@ -135,7 +135,7 @@ namespace IronPython.Modules {
                 [NotNone] string mode = "r",
                 bool closefd = true,
                 object? opener = null)
-                : this(context, path.MakeString(), mode, closefd, opener) {
+                : this(context, PythonOps.FsPathDecoded(context, path), mode, closefd, opener) {
             }
 
 
