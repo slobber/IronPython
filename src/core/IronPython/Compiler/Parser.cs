@@ -4942,6 +4942,9 @@ namespace IronPython.Compiler {
             if (expression is GeneratorExpression) {
                 return "'generator expression' is an illegal expression for augmented assignment";
             }
+            if (expression is Comprehension comprehension) {
+                return $"'{comprehension.NodeName}' is an illegal expression for augmented assignment";
+            }
             if (expression is CallExpression) {
                 return "'function call' is an illegal expression for augmented assignment";
             }

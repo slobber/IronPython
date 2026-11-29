@@ -18,7 +18,7 @@ namespace IronPython.Runtime {
     //       optimized overloads of Builtins.map()
     [PythonType("str_iterator")]
     public sealed class PythonStrIterator : IEnumerable, IEnumerator<string> {
-        private readonly string _s;
+        private string _s;
         private int _index;
 
         internal PythonStrIterator(string s) {
@@ -31,6 +31,12 @@ namespace IronPython.Runtime {
         public PythonTuple __reduce__(CodeContext context) {
             object? iter;
             context.TryLookupBuiltin("iter", out iter);
+            if (_s.Length == 0) {
+                return PythonTuple.MakeTuple(
+                    iter,
+                    PythonTuple.MakeTuple(string.Empty)
+                );
+            }
             return PythonTuple.MakeTuple(
                 iter,
                 PythonTuple.MakeTuple(_s),
@@ -89,10 +95,17 @@ namespace IronPython.Runtime {
         [PythonHidden]
         public bool MoveNext() {
             if (_index >= _s.Length) {
+                _s = string.Empty;
+                _index = -1;
                 return false;
             }
             _index++;
-            return _index != _s.Length;
+            if (_index == _s.Length) {
+                _s = string.Empty;
+                _index = -1;
+                return false;
+            }
+            return true;
         }
 
         [PythonHidden]

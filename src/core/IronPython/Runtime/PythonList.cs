@@ -125,7 +125,12 @@ namespace IronPython.Runtime {
             => __new__(context, cls);
 
         public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [ParamDictionary] IDictionary<object, object> kwArgs, [NotNone] params object[] args)
-            => __new__(context, cls);
+        {
+            if (args.Length == 0 && kwArgs.Count != 0) {
+                throw PythonOps.TypeError("list() takes no keyword arguments");
+            }
+            return __new__(context, cls);
+        }
 
         #endregion
 
@@ -473,6 +478,15 @@ namespace IronPython.Runtime {
                 if (slice.step != null && (!(slice.step is int) || !slice.step.Equals(_boxedOne))) {
                     // try to assign back to self: make a copy first
                     if (this == value) value = new PythonList((ICollection)value);
+
+                    int originalSize = _size;
+                    if (value is not IList) {
+                        value = new PythonList(PythonOps.GetEnumerator(value));
+                        if (_size != originalSize) {
+                            throw PythonOps.ValueError(
+                                "list changed size during slice assignment");
+                        }
+                    }
 
                     if (ValueRequiresNoLocks(value)) {
                         // we don't need to worry about lock ordering of accesses to the 
@@ -1354,11 +1368,36 @@ namespace IronPython.Runtime {
             CompareUtil.Push(this, other);
             try {
                 using (new OrderedLocker(this, other)) {
-                    if (comparer is null) {
-                        return PythonOps.ArraysEqual(DefaultContext.Default, AsSpan(), other.AsSpan());
-                    } else {
-                        return PythonOps.ArraysEqual(DefaultContext.Default, AsSpan(), other.AsSpan(), comparer);
+                    int originalCount = _size;
+                    int otherOriginalCount = other._size;
+                    if (originalCount != otherOriginalCount) {
+                        return false;
                     }
+
+                    for (int i = 0; i < originalCount; i++) {
+                        if (i >= _size || i >= other._size) {
+                            return _size == other._size;
+                        }
+
+                        object? left = _data[i];
+                        object? right = other._data[i];
+                        bool equal = comparer is null
+                            ? PythonOps.IsOrEqualsRetBool(
+                                DefaultContext.Default,
+                                left,
+                                right)
+                            : ReferenceEquals(left, right)
+                                || comparer.Equals(left, right);
+                        if (!equal) {
+                            if (_size != originalCount
+                                || other._size != otherOriginalCount) {
+                                return _size == other._size;
+                            }
+                            return false;
+                        }
+                    }
+
+                    return _size == other._size;
                 }
             } finally {
                 CompareUtil.Pop(this, other);
@@ -1512,11 +1551,9 @@ namespace IronPython.Runtime {
 
         public PythonTuple __reduce__(CodeContext context) {
             if (_list is null) {
-                if (!context.TryLookupBuiltin("iter", out object? iter)
-                    || iter is null) {
-                    throw PythonOps.AttributeError("iter");
-                }
-                return PythonTuple.MakeTuple(iter, PythonTuple.MakeTuple(new PythonList()));
+                return PythonTuple.MakeTuple(
+                    Modules.Builtin.reversed,
+                    PythonTuple.MakeTuple(new PythonList()));
             }
 
             return PythonTuple.MakeTuple(Modules.Builtin.reversed, PythonTuple.MakeTuple(_list), _index - 1);

@@ -85,8 +85,13 @@ namespace IronPython.Compiler.Ast {
                         _keywordPatterns[i].ReduceTest(attribute, context)));
             }
 
+            MSAst.Expression classExpression = Cls is NameExpression name
+                ? Ast.Call(
+                    AstMethods.LookupNameFromCurrentFrame,
+                    Ast.Constant(name.Name))
+                : Cls;
             return Ast.Block(
-                Ast.Assign(cls, PatternExpressions.Object(Cls)),
+                Ast.Assign(cls, PatternExpressions.Object(classExpression)),
                 result);
         }
 

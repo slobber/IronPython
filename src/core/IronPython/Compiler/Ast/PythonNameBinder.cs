@@ -299,6 +299,10 @@ namespace IronPython.Compiler.Ast {
                     capture.Parent = _currentScope;
                     _define.Walk(capture);
                     capture.Reference = Reference(capture.Name);
+                    if (capture.Reference.PythonVariable?.Kind
+                        == VariableKind.Global) {
+                        _currentScope.NeedsLocalsDictionary = true;
+                    }
                 }
 
                 matchCase.Pattern.WalkValueExpressions(this);
@@ -326,6 +330,8 @@ namespace IronPython.Compiler.Ast {
             // Special walk case: first (outermost) "for" iterator
             // See also: PythonAst.LookupVisitor.VisitComprehension(...)
             var outermostFor = (ComprehensionFor)node.Iterators[0];
+            outermostFor.List.Parent = _currentScope;
+            _currentScope.AddTracebackSpan(outermostFor.List.Span);
             outermostFor.List.Walk(this);
             PushScope(node.Scope);
             Walk(outermostFor);
@@ -703,6 +709,7 @@ namespace IronPython.Compiler.Ast {
             // so we need to walk the for statement ourselves
             node.Left.Walk(_define);
 
+            _currentScope.AddTracebackSpan(node.List.Span);
             node.Left?.Walk(this);
             node.List?.Walk(this);
 

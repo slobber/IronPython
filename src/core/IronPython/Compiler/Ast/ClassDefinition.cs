@@ -99,6 +99,8 @@ namespace IronPython.Compiler.Ast {
         private PythonVariable? ClassCellVariable { get; set; }
         [DisallowNull]
         private PythonVariable? ClassVariable { get; set; }
+        [DisallowNull]
+        private PythonVariable? ClassDictVariable { get; set; }
 
         internal override bool HasLateBoundVariableSets {
             get => true; // If a class or any of its bases uses a metaclass, __prepare__ may insert extra variables into the class namespace
@@ -106,8 +108,8 @@ namespace IronPython.Compiler.Ast {
         }
 
         internal override bool ExposesLocalVariable(PythonVariable variable) {
-            Debug.Assert(variable.Name == "__class__");
-            return true;
+            Debug.Assert(variable.Name is "__class__" or "__classdict__");
+            return variable.Name is "__class__" or "__classdict__";
         }
 
 
@@ -115,6 +117,22 @@ namespace IronPython.Compiler.Ast {
             if (reference.Name == "__class__") {
                 ClassVariable = variable = EnsureClassVariable();
                 ClassCellVariable = EnsureVariable("__classcell__");
+                variable.AccessedInNestedScope = true;
+                from.AddFreeVariable(variable, true);
+                for (ScopeStatement scope = from.Parent; scope != this; scope = scope.Parent) {
+                    scope.AddFreeVariable(variable, false);
+                }
+
+                AddCellVariable(variable);
+                return true;
+            }
+            if (reference.Name == "__classdict__"
+                && from is FunctionDefinition) {
+                ClassDictVariable ??= CreateVariable(
+                    "__classdict__",
+                    VariableKind.Local,
+                    "$__classdict__");
+                variable = ClassDictVariable;
                 variable.AccessedInNestedScope = true;
                 from.AddFreeVariable(variable, true);
                 for (ScopeStatement scope = from.Parent; scope != this; scope = scope.Parent) {
@@ -301,6 +319,15 @@ namespace IronPython.Compiler.Ast {
             var createLocal = CreateLocalContext(_outerContextParam, newNamespace: false);
 
             init.Add(Ast.Assign(LocalCodeContextVariable, createLocal));
+
+            if (ClassDictVariable is not null) {
+                init.Add(
+                    AssignValue(
+                        GetVariableExpression(ClassDictVariable),
+                        Ast.Property(
+                            LocalContext,
+                            nameof(CodeContext.Dict))));
+            }
 
             MSAst.ParameterExpression[] typeParameterLocals =
                 new MSAst.ParameterExpression[_typeParameters.Length];

@@ -131,6 +131,18 @@ namespace IronPython.Runtime {
             }
         }
 
+        public PythonTuple __reduce__(CodeContext context) {
+            context.TryLookupBuiltin("iter", out object iter);
+            if (_sinkState) {
+                return PythonTuple.MakeTuple(
+                    iter,
+                    PythonTuple.MakeTuple(PythonTuple.EMPTY));
+            }
+            return PythonTuple.MakeTuple(
+                iter,
+                PythonTuple.MakeTuple(_target, _sentinel));
+        }
+
         #region IEnumerator implementation
 
         object IEnumerator.Current {
@@ -151,9 +163,12 @@ namespace IronPython.Runtime {
             _current = _site.Target(_site, _context, _target);
 
             bool hit = _sentinel == _current || PythonOps.EqualRetBool(_context, _sentinel, _current);
-            if (hit) _sinkState = true;
+            if (hit || _sinkState) {
+                _sinkState = true;
+                return false;
+            }
 
-            return !hit;
+            return true;
         }
 
         void IEnumerator.Reset() {

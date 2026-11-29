@@ -84,8 +84,7 @@ namespace IronPython.Compiler.Ast {
                     == VariableKind.Global) {
                     assignments[i] = Ast.Call(
                         null,
-                        AstMethods.SetName,
-                        binding.Target.Parent.LocalContext,
+                        AstMethods.SetNameFromCurrentFrame,
                         Ast.Constant(binding.Target.Name),
                         binding.Value);
                 } else {

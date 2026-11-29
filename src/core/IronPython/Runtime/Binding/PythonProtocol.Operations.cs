@@ -255,6 +255,20 @@ namespace IronPython.Runtime.Binding {
                         ),
                         BindingRestrictions.Combine(types)
                     );
+                } else if (types[0].LimitType == typeof(PythonType)) {
+                    res = new DynamicMetaObject(
+                        operation.Throw(
+                            Ast.Call(
+                                typeof(PythonOps).GetMethod(nameof(PythonOps.TypeErrorForNonIterableObject)),
+                                AstUtils.Convert(
+                                    types[0].Expression,
+                                    typeof(object)
+                                )
+                            ),
+                            typeof(bool)
+                        ),
+                        BindingRestrictions.Combine(types)
+                    );
                 } else {
                     ParameterExpression curIndex = Ast.Variable(typeof(int), "count");
                     sf = SlotOrFunction.GetSlotOrFunction(state, "__getitem__", types[0], new DynamicMetaObject(curIndex, BindingRestrictions.Empty));
@@ -294,8 +308,8 @@ namespace IronPython.Runtime.Binding {
                                                     state.Convert(typeof(bool), ConversionResultKind.ExplicitCast)
                                                 ),
                                                 typeof(bool),
-                                                types[1].Expression,
-                                                getItemRes
+                                                getItemRes,
+                                                types[1].Expression
                                             ),
                                             Ast.Assign(containsRes, AstUtils.Constant(true)),
                                             Ast.Break(target)
@@ -1094,6 +1108,20 @@ namespace IronPython.Runtime.Binding {
         /// Extended slicing maps to the normal .NET multi-parameter input.  
         /// </summary>
         private static DynamicMetaObject/*!*/ MakeIndexerOperation(DynamicMetaObjectBinder/*!*/ operation, PythonIndexType op, DynamicMetaObject/*!*/[]/*!*/ types, DynamicMetaObject errorSuggestion) {
+            if (ReferenceEquals(types[0].Value, Uninitialized.Instance)) {
+                var check = Ast.Call(
+                    typeof(PythonOps).GetMethod(nameof(PythonOps.CheckUninitializedLocal)),
+                    AstUtils.Convert(types[0].Expression, typeof(object)),
+                    AstUtils.Constant("local variable"));
+                return new DynamicMetaObject(
+                    Ast.Block(
+                        check,
+                        AstUtils.Constant(null, typeof(object))),
+                    BindingRestrictions.GetInstanceRestriction(
+                        types[0].Expression,
+                        Uninitialized.Instance));
+            }
+
             string item;
             DynamicMetaObject indexedType = types[0].Restrict(types[0].GetLimitType());
             PythonContext state = PythonContext.GetPythonContext(operation);
@@ -1689,6 +1717,7 @@ namespace IronPython.Runtime.Binding {
                 case PythonOperationKind.Multiply: return "*";
                 case PythonOperationKind.MatMult: return "@";
                 case PythonOperationKind.FloorDivide: return "//";
+                case PythonOperationKind.DivMod: return "divmod()";
                 case PythonOperationKind.TrueDivide: return "/";
                 case PythonOperationKind.Mod: return "%";
                 case PythonOperationKind.LeftShift: return "<<";
@@ -1721,6 +1750,7 @@ namespace IronPython.Runtime.Binding {
                 case PythonOperationKind.ReverseMultiply: return "*";
                 case PythonOperationKind.ReverseMatMult: return "@";
                 case PythonOperationKind.ReverseFloorDivide: return "//";
+                case PythonOperationKind.ReverseDivMod: return "divmod()";
                 case PythonOperationKind.ReverseTrueDivide: return "/";
                 case PythonOperationKind.ReverseMod: return "%";
                 case PythonOperationKind.ReverseLeftShift: return "<<";

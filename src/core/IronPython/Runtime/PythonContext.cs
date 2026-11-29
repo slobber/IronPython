@@ -502,7 +502,10 @@ namespace IronPython.Runtime {
 
         private int DoubleHasherImpl(object o, ref HashDelegate dlg) {
             if (o != null && o.GetType() == typeof(double)) {
-                return DoubleOps.__hash__((double)o);
+                double value = (double)o;
+                return double.IsNaN(value)
+                    ? o.GetHashCode()
+                    : DoubleOps.__hash__(value);
             }
 
             dlg = FallbackHasher;
@@ -2918,7 +2921,12 @@ namespace IronPython.Runtime {
                 switch (o.GetType().GetTypeCode()) {
                     case TypeCode.Int32: return Int32Ops.__hash__((int)o);
                     case TypeCode.String: return ((string)o).GetHashCode();
-                    case TypeCode.Double: return DoubleOps.__hash__((double)o);
+                    case TypeCode.Double: {
+                        double value = (double)o;
+                        return double.IsNaN(value)
+                            ? o.GetHashCode()
+                            : DoubleOps.__hash__(value);
+                    }
                     case TypeCode.Int16: return Int16Ops.__hash__((short)o);
                     case TypeCode.Int64: return Int64Ops.__hash__((long)o);
                     case TypeCode.SByte: return SByteOps.__hash__((sbyte)o);
@@ -3017,7 +3025,7 @@ namespace IronPython.Runtime {
                 return ret;
             }
 
-            throw PythonOps.TypeErrorForBinaryOp("divmod", x, y);
+            throw PythonOps.TypeErrorForBinaryOp("divmod()", x, y);
 
         }
 

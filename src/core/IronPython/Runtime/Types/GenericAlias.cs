@@ -116,7 +116,7 @@ namespace IronPython.Runtime.Types {
             }
         }
 
-        public object __getitem__([NotNone] object item) {
+        private object Specialize([NotNone] object item) {
             object?[] arguments = item is PythonTuple tuple
                 ? tuple.ToArray()
                 : new[] { item };
@@ -186,10 +186,29 @@ namespace IronPython.Runtime.Types {
 
         public object __getitem__(
             CodeContext context,
-            [NotNone] object instance,
-            [NotNone] object item) {
-            object getItem = PythonOps.GetBoundAttr(context, __origin__, "__getitem__");
-            return PythonCalls.Call(context, getItem, instance, item)!;
+            [NotNone] params object?[] args) {
+            if (args.Length == 1) {
+                return Specialize(args[0]!);
+            }
+            if (args.Length == 2
+                && __origin__ is PythonType
+                && PythonOps.IsInstance(context, args[0], __origin__)) {
+                object getItem = PythonOps.GetBoundAttr(
+                    context,
+                    __origin__,
+                    "__getitem__");
+                return PythonCalls.Call(
+                    context,
+                    getItem,
+                    args[0],
+                    args[1])!;
+            }
+            if (args.Length >= 1) {
+                return Specialize(PythonTuple.MakeTuple(args));
+            }
+            throw PythonOps.TypeError(
+                "__getitem__() takes 1 or 2 arguments ({0} given)",
+                args.Length);
         }
 
         public object __call__(CodeContext context, [NotNone] params object?[] args) {
@@ -200,6 +219,10 @@ namespace IronPython.Runtime.Types {
                 // Instances without a writable dictionary cannot retain the alias.
             }
             return result;
+        }
+
+        public object __class_getitem__(CodeContext context, [NotNone] object item) {
+            return PythonOps.GetIndex(context, __origin__, item);
         }
 
         public object __call__(
@@ -218,7 +241,7 @@ namespace IronPython.Runtime.Types {
         [SpecialName]
         public object? GetCustomMember(CodeContext context, [NotNone] string name) {
             if (name is "__args__" or "__bases__" or "__call__" or "__copy__" or "__deepcopy__"
-                or "__eq__" or "__getitem__"
+                or "__eq__" or "__getitem__" or "__getnewargs__"
                 or "__instancecheck__" or "__subclasscheck__"
                 or "__hash__" or "__iter__" or "__mro_entries__" or "__ne__"
                 or "__or__" or "__origin__" or "__parameters__" or "__reduce__"
@@ -273,7 +296,9 @@ namespace IronPython.Runtime.Types {
             string origin = __origin__ is PythonType type
                 ? type.IsSystemType
                     ? type.Name
-                    : type.QualName
+                    : type.QualName.Contains('.')
+                        ? "." + type.QualName
+                        : type.QualName
                 : __origin__ is TypeAliasObject alias
                     && alias.__module__ is string aliasModule
                     && aliasModule != "<module>"
@@ -339,6 +364,9 @@ namespace IronPython.Runtime.Types {
                 PythonTuple.MakeTuple(__origin__, __args__, _unpacked));
 
         public PythonTuple __reduce__() => __reduce_ex__(0);
+
+        public PythonTuple __getnewargs__() =>
+            PythonTuple.MakeTuple(__origin__, __args__, _unpacked);
 
         IList<object?> IPythonMembersList.GetMemberNames(CodeContext context) {
             var names = new List<object?>(PythonOps.GetAttrNames(context, __origin__));
@@ -830,6 +858,16 @@ namespace IronPython.Runtime.Types {
         public void Reset() => throw PythonOps.TypeError("iterator cannot be reset");
 
         public void Dispose() { }
+
+        public PythonTuple __reduce__(CodeContext context) {
+            context.TryLookupBuiltin("iter", out object iter);
+            return PythonTuple.MakeTuple(
+                iter,
+                PythonTuple.MakeTuple(
+                    _index < 0
+                        ? PythonTuple.MakeTuple(_item)
+                        : PythonTuple.EMPTY));
+        }
 
         public IEnumerator<object?> GetEnumerator() => this;
 
