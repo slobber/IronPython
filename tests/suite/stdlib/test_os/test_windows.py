@@ -10,7 +10,6 @@ import test.test_os.test_windows as test_windows
 def load_tests(loader, standard_tests, pattern):
     tests = loader.loadTestsFromModule(test_windows, pattern=pattern)
     failing_tests = [
-        test_windows.Win32DeviceEncodingTests("test_console"),
         test_windows.Win32DeviceEncodingTests("test_not_a_console"),
         test_windows.Win32JunctionTests("test_create_junction"),
         test_windows.Win32JunctionTests("test_unlink_removes_junction"),

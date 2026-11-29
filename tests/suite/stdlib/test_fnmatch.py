@@ -14,7 +14,6 @@ def load_tests(loader, standard_tests, pattern):
             # The .NET regex engine preserves a few escapes differently from
             # CPython's re implementation; public matching behavior is covered.
             test.test_fnmatch.FnmatchTestCase("test_warnings"),
-            test.test_fnmatch.TranslateTestCase("test_translate"),
             test.test_fnmatch.TranslateTestCase("test_translate_expressions"),
         ]
         return generate_suite(tests, failing_tests, [])

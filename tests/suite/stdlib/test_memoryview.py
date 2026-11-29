@@ -14,7 +14,6 @@ _INTERNAL_METHODS = {
     "test_complex_types",
     "test_gc",
     "test_hash_use_after_free",
-    "test_picklebuffer_reference_loop",
     "test_racing_getbuf_and_releasebuf",
     "test_use_released_memory",
 }
