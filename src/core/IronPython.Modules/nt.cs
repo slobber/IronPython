@@ -916,8 +916,9 @@ namespace IronPython.Modules {
                     "scandir: path should be string, bytes or os.PathLike, not {0}",
                     PythonOps.GetPythonTypeName(path));
             }
-            var fsPath = ConvertToFsString(context, path, nameof(path), orType: "None");
-            return new ScandirIterator(context, fsPath, ScandirHelper(context, fsPath), asBytes: true);
+            object fsPath = ToFsPath(context, path, nameof(path), orType: "None");
+            string decodedPath = PythonOps.DecodeFsPath(context, fsPath);
+            return new ScandirIterator(context, decodedPath, ScandirHelper(context, decodedPath), asBytes: fsPath is Bytes);
         }
 
         private static IEnumerable<FileSystemInfo> ScandirHelper(CodeContext context, string? path) {
@@ -3106,51 +3107,86 @@ the 'status' value."),
         private static Exception DirectoryExistsError(string? filename)
             => GetOsOrWinError(PythonErrno.EEXIST, PythonExceptions._OSError.ERROR_ALREADY_EXISTS, filename);
 
-        public static bool _path_exists(object? path)
-            => PathPredicate(path, File.Exists, Directory.Exists);
+        public static bool _path_exists(CodeContext context, object? path) {
+            if (path is bool boolean) {
+                PythonOps.Warn(context, PythonExceptions.RuntimeWarning, "bool is used as a file descriptor");
+                path = boolean ? 1 : 0;
+            }
+            if (path is int fd) {
+                return context.LanguageContext.FileManager.TryGetStreams(fd, out _);
+            }
+            return PathPredicate(context, path, File.Exists, Directory.Exists);
+        }
 
-        public static bool _path_lexists(object? path)
-            => PathPredicate(path, File.Exists, Directory.Exists);
+        public static bool _path_lexists(CodeContext context, object? path)
+            => PathPredicate(context, path, File.Exists, Directory.Exists);
 
-        public static bool _path_isdir(object? path)
-            => PathPredicate(path, _ => false, Directory.Exists);
+        public static bool _path_isdir(CodeContext context, object? path)
+            => PathPredicate(context, path, _ => false, Directory.Exists);
 
-        public static bool _path_isfile(object? path)
-            => PathPredicate(path, File.Exists, _ => false);
+        public static bool _path_isfile(CodeContext context, object? path)
+            => PathPredicate(context, path, IsRegularFile, _ => false);
 
-        public static bool _path_islink(object? path)
-            => PathToString(path) is string value && new FileInfo(value).Attributes
-                is var attributes
-                && attributes.HasFlag(FileAttributes.ReparsePoint);
-
-        public static bool _path_isjunction(object? path)
-            => PathToString(path) is string value
-                && new FileInfo(value).Attributes is var attributes
-                && attributes.HasFlag(FileAttributes.ReparsePoint)
-                && attributes.HasFlag(FileAttributes.Directory);
-
-        private static bool PathPredicate(
-            object? path,
-            Func<string, bool> filePredicate,
-            Func<string, bool> directoryPredicate) {
-            if (PathToString(path) is not string value) {
+        public static bool _path_islink(CodeContext context, object? path) {
+            if (!TryGetPathString(context, path, out string? value)) {
                 return false;
             }
             try {
+                return new FileInfo(value).Attributes.HasFlag(FileAttributes.ReparsePoint);
+            } catch {
+                return false;
+            }
+        }
+
+        public static bool _path_isjunction(CodeContext context, object? path) {
+            if (!TryGetPathString(context, path, out string? value)) {
+                return false;
+            }
+            try {
+                FileAttributes attributes = new FileInfo(value).Attributes;
+                return attributes.HasFlag(FileAttributes.ReparsePoint)
+                    && attributes.HasFlag(FileAttributes.Directory);
+            } catch {
+                return false;
+            }
+        }
+
+        private static bool PathPredicate(
+            CodeContext context,
+            object? path,
+            Func<string, bool> filePredicate,
+            Func<string, bool> directoryPredicate) {
+            try {
+                if (!TryGetPathString(context, path, out string? value)) {
+                    return false;
+                }
                 return filePredicate(value) || directoryPredicate(value);
             } catch {
                 return false;
             }
         }
 
-        private static string? PathToString(object? path) {
-            return path switch {
-                string value => value,
-                Extensible<string> value => value.Value,
-                Bytes value => _getFileSystemEncoding(DefaultContext.Default)
-                    .GetString(value.AsSpan()),
-                _ => null
-            };
+        private static bool TryGetPathString(
+            CodeContext context,
+            object? path,
+            [NotNullWhen(true)] out string? value) {
+            try {
+                return PythonOps.TryToFsPathDecoded(context, path, out value);
+            } catch {
+                value = null;
+                return false;
+            }
+        }
+
+        private static bool IsRegularFile(string path)
+            => !IsNamedPipePath(path) && File.Exists(path);
+
+        private static bool IsNamedPipePath(string path) {
+            path = path.Replace('/', '\\');
+            return path.StartsWith(@"\\.\pipe\", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith(@"\\?\pipe\", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith(@"\\", StringComparison.Ordinal)
+                    && path.IndexOf(@"\pipe\", 2, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         internal static Exception GetOsError(int errno, string? filename = null, string? filename2 = null)

@@ -217,7 +217,9 @@ namespace IronPython.Modules {
         [SupportedOSPlatform("macos")]
         [Documentation("")]
         public static Bytes readlink(CodeContext context, [NotNone] Bytes path, [ParamDictionary] IDictionary<string, object> kwargs)
-            => readlinkUnix(path.ToFsString(context), kwargs);
+            => RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                ? readlink(context, path.ToFsString(context), kwargs).ToFsBytes(context)
+                : readlinkUnix(path.ToFsString(context), kwargs);
 
         [SupportedOSPlatform("linux")]
         [SupportedOSPlatform("macos")]
