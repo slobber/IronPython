@@ -586,6 +586,33 @@ namespace IronPython.Runtime {
         }
 
         internal Exception BadArgumentError(int count) {
+            if (ExpandListPosition == -1) {
+                string name = string.IsNullOrEmpty(__qualname__)
+                    ? __name__
+                    : __qualname__;
+                int minimum = Math.Max(NormalArgumentCount - Defaults.Length, 0);
+                int maximum = NormalArgumentCount;
+                string provided = count == 1 ? "was" : "were";
+
+                if (minimum == maximum) {
+                    return PythonOps.TypeError(
+                        "{0}() takes {1} positional argument{2} but {3} {4} given",
+                        name,
+                        maximum,
+                        maximum == 1 ? "" : "s",
+                        count,
+                        provided);
+                }
+
+                return PythonOps.TypeError(
+                    "{0}() takes from {1} to {2} positional arguments but {3} {4} given",
+                    name,
+                    minimum,
+                    maximum,
+                    count,
+                    provided);
+            }
+
             return BinderOps.TypeErrorForIncorrectArgumentCount(__name__, NormalArgumentCount, Defaults.Length, count, ExpandListPosition != -1, false);
         }
 

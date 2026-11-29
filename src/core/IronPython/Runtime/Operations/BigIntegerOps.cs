@@ -24,6 +24,17 @@ namespace IronPython.Runtime.Operations {
 
     public static partial class BigIntegerOps {
 
+        public static int __sizeof__(BigInteger self) {
+            long bits = BigInteger.Abs(self).GetBitLength();
+            int digits = (int)Math.Max(1, (bits + 31) / 32);
+            return 32 + 4 * digits;
+        }
+
+        public static bool is_integer(BigInteger self) => true;
+
+        public static PythonTuple as_integer_ratio(BigInteger self)
+            => PythonTuple.MakeTuple(self, 1);
+
         #region Constructors
 
         private static object FastNew(CodeContext/*!*/ context, object? o, int @base = 10) {
@@ -75,15 +86,17 @@ namespace IronPython.Runtime.Operations {
                             throw new InvalidOperationException(); // unreachable
                     }
                 case string s:
-                    ValidateIntegerStringLength(s, @base);
-                    if (LiteralParser.TryParseIntegerSign(s.AsSpan(FindStart(s, @base)), @base, out result)) {
+                    string normalizedString = NormalizeDecimalDigits(s);
+                    ValidateIntegerStringLength(normalizedString, @base);
+                    if (LiteralParser.TryParseIntegerSign(normalizedString.AsSpan(FindStart(normalizedString, @base)), @base, out result)) {
                         return result;
                     } else {
                         throw PythonOps.ValueError($"invalid literal for int() with base {@base}: {PythonOps.Repr(context, s)}");
                     }
                 case Extensible<string> es:
-                    ValidateIntegerStringLength(es.Value, @base);
-                    if (TryInvokeInt(context, o, out result) || LiteralParser.TryParseIntegerSign(es.Value.AsSpan(FindStart(es.Value, @base)), @base, out result)) {
+                    string normalizedExtensible = NormalizeDecimalDigits(es.Value);
+                    ValidateIntegerStringLength(normalizedExtensible, @base);
+                    if (TryInvokeInt(context, o, out result) || LiteralParser.TryParseIntegerSign(normalizedExtensible.AsSpan(FindStart(normalizedExtensible, @base)), @base, out result)) {
                         return result;
                     } else {
                         throw PythonOps.ValueError($"invalid literal for int() with base {@base}: {PythonOps.Repr(context, es)}");
@@ -94,23 +107,6 @@ namespace IronPython.Runtime.Operations {
 
             if (TryInvokeInt(context, o, out result) || PythonOps.TryToIndex(o, out result)) { // Python 3.8: try __index__
                 return result;
-            } else if (PythonTypeOps.TryInvokeUnaryOperator(context, o, "__trunc__", out result)) {
-                switch (result) {
-                    case int _:
-                        return result;
-                    case BigInteger bi:
-                        return bi.IsInt32() ? (object)(int)bi : result;
-                    case bool b:
-                        return BoolOps.__int__(b); // Python 3.6: return the int value
-                    case Extensible<BigInteger> ebi:
-                        return ebi.Value.IsInt32() ? (object)(int)ebi.Value : ebi.Value; // Python 3.6: return the int value
-                    default: {
-                            if (TryInvokeInt(context, result, out var intResult)) {
-                                return intResult;
-                            }
-                            throw PythonOps.TypeError("__trunc__ returned non-Integral (type {0})", PythonOps.GetPythonTypeName(result));
-                        }
-                }
             }
 
             throw PythonOps.TypeError("int() argument must be a string, a bytes-like object or a number, not '{0}'", PythonOps.GetPythonTypeName(o));
@@ -118,14 +114,14 @@ namespace IronPython.Runtime.Operations {
             static bool TryInvokeInt(CodeContext context, object? o, [NotNullWhen(true)] out object? result) {
                 if (PythonTypeOps.TryInvokeUnaryOperator(context, o, "__int__", out result)) {
                     switch (result) {
+                        case bool b:
+                            Warn(context, result);
+                            result = BoolOps.__int__(b);
+                            return true;
                         case int _:
                             return true;
                         case BigInteger bi:
                             if (bi.IsInt32()) result = (int)bi;
-                            return true;
-                        case bool b:
-                            Warn(context, result);
-                            result = BoolOps.__int__(b); // Python 3.6: return the int value
                             return true;
                         case Extensible<BigInteger> ebi:
                             Warn(context, result);
@@ -144,22 +140,22 @@ namespace IronPython.Runtime.Operations {
         }
 
         [StaticExtensionMethod]
-        public static object __new__(CodeContext context, [NotNone] PythonType cls, object? x, object? @base) {
+        public static object __new__(CodeContext context, [NotNone] PythonType cls, object? x\u00F8, object? @base) {
             ValidateType(cls);
 
             var b = BaseFromObject(@base);
 
-            if (!(x is string || x is Extensible<string>))
+            if (!(x\u00F8 is string || x\u00F8 is Extensible<string>))
                 throw PythonOps.TypeError("int() can't convert non-string with explicit base");
 
-            return ReturnObject(context, cls, FastNew(context, x, b));
+            return ReturnObject(context, cls, FastNew(context, x\u00F8, b));
         }
 
         [StaticExtensionMethod]
-        public static object __new__(CodeContext context, [NotNone] PythonType cls, object? x) {
+        public static object __new__(CodeContext context, [NotNone] PythonType cls, object? x\u00F8) {
             ValidateType(cls);
 
-            return ReturnObject(context, cls, FastNew(context, x));
+            return ReturnObject(context, cls, FastNew(context, x\u00F8));
         }
 
         // "int()" calls ReflectedType.Call(), which calls "Activator.CreateInstance" and return directly.
@@ -169,7 +165,28 @@ namespace IronPython.Runtime.Operations {
             => __new__(context, cls, ScriptingRuntimeHelpers.Int32ToObject(0));
 
         [StaticExtensionMethod]
-        public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] IBufferProtocol x, int @base = 10) {
+        public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] IBufferProtocol x\u00F8) {
+            return NewFromBuffer(context, cls, x\u00F8, 10);
+        }
+
+        [StaticExtensionMethod]
+        public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] IBufferProtocol x\u00F8, object? @base) {
+            if (x\u00F8 is not Bytes and not ByteArray) {
+                throw PythonOps.TypeError(
+                    "int() can't convert non-string with explicit base");
+            }
+            return NewFromBuffer(
+                context,
+                cls,
+                x\u00F8,
+                BaseFromObject(@base));
+        }
+
+        private static object NewFromBuffer(
+            CodeContext context,
+            PythonType cls,
+            IBufferProtocol x,
+            int @base) {
             ValidateType(cls);
 
             object? value;
@@ -177,7 +194,7 @@ namespace IronPython.Runtime.Operations {
                 using IPythonBuffer buf = x.GetBufferNoThrow()
                     ?? throw PythonOps.TypeErrorForBadInstance("int() argument must be a string, a bytes-like object or a number, not '{0}'", x);
 
-                var text = buf.AsReadOnlySpan().MakeString();
+                var text = NormalizeDecimalDigits(buf.AsReadOnlySpan().MakeString());
                 ValidateIntegerStringLength(text, @base);
                 if (!LiteralParser.TryParseIntegerSign(text.AsSpan(FindStart(text, @base)), @base, out value))
                     throw PythonOps.ValueError($"invalid literal for int() with base {@base}: {new Bytes(x).__repr__(context)}");
@@ -185,10 +202,6 @@ namespace IronPython.Runtime.Operations {
 
             return ReturnObject(context, cls, value);
         }
-
-        [StaticExtensionMethod]
-        public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [NotNone] IBufferProtocol x, object? @base)
-            => __new__(context, cls, x, BaseFromObject(@base));
 
         private static void ValidateType(PythonType cls) {
             if (cls == TypeCache.Boolean)
@@ -280,13 +293,32 @@ namespace IronPython.Runtime.Operations {
                 first += 2;
             }
 
+            int end = text.Length;
+            while (end > first && char.IsWhiteSpace(text[end - 1])) {
+                end--;
+            }
+
             int digits = 0;
-            for (int index = first; index < text.Length; index++) {
+            for (int index = first; index < end; index++) {
                 if (text[index] == '_') continue;
                 if (++digits > limit) {
                     ThrowIntegerStringConversionLimit(limit);
                 }
             }
+        }
+
+        private static string NormalizeDecimalDigits(string text) {
+            StringBuilder? builder = null;
+            for (int i = 0; i < text.Length; i++) {
+                char ch = text[i];
+                if (ch > '\x7f'
+                    && char.GetUnicodeCategory(ch)
+                        == UnicodeCategory.DecimalDigitNumber) {
+                    builder ??= new StringBuilder(text);
+                    builder[i] = (char)('0' + (int)char.GetNumericValue(ch));
+                }
+            }
+            return builder?.ToString() ?? text;
         }
 
         private static bool IsInt32(this BigInteger self)
@@ -374,6 +406,8 @@ namespace IronPython.Runtime.Operations {
             }
             return result;
         }
+
+        public static string __str__(BigInteger self) => __repr__(self);
 
         internal static void ThrowIntegerStringConversionLimit(int limit) {
             throw PythonOps.ValueError(
@@ -683,12 +717,27 @@ namespace IronPython.Runtime.Operations {
 
         [SpecialName]
         public static BigInteger LeftShift(BigInteger x, BigInteger y) {
-            return LeftShift(x, (int)y);
+            if (y.Sign < 0) {
+                throw PythonOps.ValueError("negative shift count");
+            }
+            if (x.IsZero) {
+                return BigInteger.Zero;
+            }
+            if (!y.AsInt32(out int shift)) {
+                throw PythonOps.OverflowError("too large to convert to C ssize_t");
+            }
+            return LeftShift(x, shift);
         }
 
         [SpecialName]
         public static BigInteger RightShift(BigInteger x, BigInteger y) {
-            return RightShift(x, (int)y);
+            if (y.Sign < 0) {
+                throw PythonOps.ValueError("negative shift count");
+            }
+            if (!y.AsInt32(out int shift)) {
+                return x.Sign < 0 ? BigInteger.MinusOne : BigInteger.Zero;
+            }
+            return RightShift(x, shift);
         }
 
         #endregion

@@ -873,10 +873,6 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             return PythonContext.Hash(o);
         }
 
-        public static int hash(CodeContext/*!*/ context, double o) {
-            return DoubleOps.__hash__(o);
-        }
-
         public static void help(CodeContext/*!*/ context, object? o) {
             StringBuilder doc = new StringBuilder();
             List<object?> doced = new List<object?>();  // document things only once

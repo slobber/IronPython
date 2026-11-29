@@ -368,6 +368,8 @@ namespace IronPython.Runtime.Operations {
         public static string ToString(CodeContext/*!*/ context, object? o) {
             if (o is string x) return x;
             if (o is null) return "None";
+            if (o is bool boolean) return BoolOps.__repr__(boolean);
+            if (o is BigInteger integer) return BigIntegerOps.__repr__(integer);
             if (o is double) return DoubleOps.__str__(context, (double)o);
             if (o is PythonType dt) return dt.__repr__(DefaultContext.Default);
             if (o.GetType() == typeof(object).Assembly.GetType("System.__ComObject")) return ComOps.__repr__(o);
@@ -916,6 +918,16 @@ namespace IronPython.Runtime.Operations {
                 throw PythonOps.ValueError("complex modulo");
             }
 
+            if ((x is int || x is BigInteger)
+                && (y is not int && y is not BigInteger
+                    || z is not int && z is not BigInteger)) {
+                throw PythonOps.TypeError(
+                    "unsupported operand type(s) for ** or pow(): '{0}', '{1}', '{2}'",
+                    GetPythonTypeName(x),
+                    GetPythonTypeName(y),
+                    GetPythonTypeName(z));
+            }
+
             if (PythonTypeOps.TryInvokeTernaryOperator(context, x, y, z, "__pow__", out ret)) {
                 if (ret != NotImplementedType.Value) {
                     return ret;
@@ -925,7 +937,7 @@ namespace IronPython.Runtime.Operations {
                 }
             }
 
-            throw PythonOps.TypeError("unsupported operand type(s) for pow(): '{0}', '{1}', '{2}'", GetPythonTypeName(x), GetPythonTypeName(y), GetPythonTypeName(y));
+            throw PythonOps.TypeError("unsupported operand type(s) for ** or pow(): '{0}', '{1}', '{2}'", GetPythonTypeName(x), GetPythonTypeName(y), GetPythonTypeName(z));
 
             static bool TryModularInverse(
                 BigInteger value,
@@ -1008,16 +1020,16 @@ namespace IronPython.Runtime.Operations {
             }
 
             if (PythonTypeOps.TryInvokeUnaryOperator(context, o, "__index__", out index)) {
+                if (index is bool b) {
+                    Warn(context, PythonExceptions.DeprecationWarning, $"__index__ returned non-int (type {PythonOps.GetPythonTypeName(index)}).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python.");
+                    index = ScriptingRuntimeHelpers.Int32ToObject(b ? 1 : 0);
+                    return true;
+                }
                 if (index is int || index is BigInteger)
                     return true;
                 if (index is Extensible<BigInteger> ebi) {
                     Warn(context, PythonExceptions.DeprecationWarning, $"__index__ returned non-int (type {PythonOps.GetPythonTypeName(index)}).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python.");
                     index = ebi.Value; // this is the behavior of 3.10
-                    return true;
-                }
-                if (index is bool b) {
-                    Warn(context, PythonExceptions.DeprecationWarning, $"__index__ returned non-int (type {PythonOps.GetPythonTypeName(index)}).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python.");
-                    index = ScriptingRuntimeHelpers.Int32ToObject(b ? 1 : 0); // this is the behavior of 3.10
                     return true;
                 }
                 throw TypeError("__index__ returned non-int (type {0})", PythonOps.GetPythonTypeName(index));
@@ -1134,19 +1146,40 @@ namespace IronPython.Runtime.Operations {
         internal static bool TryInvokeLengthHint(CodeContext context, object? sequence, out int hint) {
             if (PythonTypeOps.TryInvokeUnaryOperator(context, sequence, "__len__", out object len_obj)) {
                 if (!(len_obj is NotImplementedType)) {
-                    hint = Converter.ConvertToInt32(len_obj);
-                    if (hint < 0) throw ValueError("__len__() should return >= 0");
+                    hint = ConvertLengthHint(
+                        len_obj,
+                        "__len__() should return >= 0");
                     return true;
                 }
             } else if (PythonTypeOps.TryInvokeUnaryOperator(context, sequence, "__length_hint__", out len_obj)) {
                 if (!(len_obj is NotImplementedType)) {
-                    hint = Converter.ConvertToInt32(len_obj);
-                    if (hint < 0) throw ValueError("__length_hint__() should return >= 0");
+                    hint = ConvertLengthHint(
+                        len_obj,
+                        "__length_hint__() should return >= 0");
                     return true;
                 }
             }
             hint = 0;
             return false;
+        }
+
+        private static int ConvertLengthHint(object value, string negativeMessage) {
+            object index = Index(value);
+            if (!IndexObjectToInt(index, out int hint, out BigInteger bigHint)) {
+                if (bigHint < 0) {
+                    throw ValueError(negativeMessage);
+                }
+
+                // IronPython collections are indexed by Int32.  Large hints are
+                // advisory and must not turn a successful append loop into an
+                // allocation failure.
+                return 0;
+            }
+
+            if (hint < 0) {
+                throw ValueError(negativeMessage);
+            }
+            return hint;
         }
 
         [Obsolete("Use PythonCalls.Call")]
@@ -1269,6 +1302,10 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static object GetIndex(CodeContext/*!*/ context, object? o, object? index) {
+            if (o == Uninitialized.Instance) {
+                throw new UnboundLocalException(
+                    "local variable referenced before assignment");
+            }
             PythonContext pc = context.LanguageContext;
             return pc.GetIndexSite.Target(pc.GetIndexSite, o, index);
         }
@@ -5520,6 +5557,18 @@ namespace IronPython.Runtime.Operations {
             return value;
         }
 
+        public static void SetNameFromCurrentFrame(string name, object value) {
+            TraceBackFrame frame =
+                SysModule._getframeImpl(DefaultContext.Default);
+            SetName(frame.Context, name, value);
+        }
+
+        public static object LookupNameFromCurrentFrame(string name) {
+            TraceBackFrame frame =
+                SysModule._getframeImpl(DefaultContext.Default);
+            return LookupName(frame.Context, name);
+        }
+
         /// <summary>
         /// Returns an IntPtr in the proper way to CPython - an int or a Python long
         /// </summary>
@@ -6090,8 +6139,18 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static Exception TypeErrorForBinaryOp(string opSymbol, object? x, object? y) {
-            throw PythonOps.TypeError("'{0}' not supported between instances of '{1}' and '{2}'",
-                                opSymbol, GetPythonTypeName(x), GetPythonTypeName(y));
+            if (opSymbol is "<" or ">" or "<=" or ">=" or "==" or "!=") {
+                throw PythonOps.TypeError(
+                    "'{0}' not supported between instances of '{1}' and '{2}'",
+                    opSymbol,
+                    GetPythonTypeName(x),
+                    GetPythonTypeName(y));
+            }
+            throw PythonOps.TypeError(
+                "unsupported operand type(s) for {0}: '{1}' and '{2}'",
+                opSymbol,
+                GetPythonTypeName(x),
+                GetPythonTypeName(y));
         }
 
         public static Exception TypeErrorForUnaryOp(string opSymbol, object? x) {

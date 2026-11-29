@@ -266,8 +266,11 @@ namespace IronPython.Runtime {
             }
 
             char firstCharacter = trimmedData[0];
-            if (firstCharacter is '.' or ',' or '/'
+            if (firstCharacter is ',' or '/'
                 or ';'
+                || firstCharacter == '.'
+                    && (trimmedData.Length == 1
+                        || !char.IsDigit(trimmedData[1]))
                 || trimmedData.StartsWith(
                     "**",
                     StringComparison.Ordinal)

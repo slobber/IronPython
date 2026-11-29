@@ -305,10 +305,13 @@ namespace IronPython.Runtime.Types {
         }
 
         public static GenericAlias __class_getitem__(
-            [NotNone] PythonTuple parameters) {
+            [NotNone] object parameters) {
+            object?[] arguments = parameters is PythonTuple tuple
+                ? tuple.ToArray()
+                : new[] { parameters };
             return new GenericAlias(
                 DynamicHelpers.GetPythonTypeFromType(typeof(MappingProxy)),
-                parameters.ToArray());
+                arguments);
         }
 
         public object __lt__(CodeContext context, object? other)

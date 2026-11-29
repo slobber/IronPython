@@ -221,7 +221,7 @@ namespace IronPython.Runtime.Operations {
         [StaticExtensionMethod]
         public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, BigInteger @object) {
             if (cls == TypeCache.String) {
-                return @object.ToString();
+                return BigIntegerOps.__repr__(@object);
             } else {
                 return cls.CreateInstance(context, __new__(context, TypeCache.String, @object));
             }
@@ -301,10 +301,15 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static string __format__(CodeContext/*!*/ context, [NotNone] string self, [NotNone] string formatSpec) {
-            StringFormatSpec spec = StringFormatSpec.FromString(formatSpec);
+            StringFormatSpec spec = StringFormatSpec.FromString(
+                formatSpec,
+                "str");
 
             if (spec.Type != null && spec.Type != 's') {
                 throw PythonOps.ValueError("Unknown format code '{0}' for object of type 'str'", spec.TypeRepr);
+            } else if (spec.NegativeZeroCoercion) {
+                throw PythonOps.ValueError(
+                    "Negative zero coercion (z) not allowed");
             } else if (spec.Sign != null) {
                 throw PythonOps.ValueError("Sign not allowed in string format specifier");
             } else if (spec.Alignment == '=') {

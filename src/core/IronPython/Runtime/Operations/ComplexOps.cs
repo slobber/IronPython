@@ -463,16 +463,22 @@ namespace IronPython.Runtime.Operations {
         }
 
         [SpecialName]
-        public static Complex FloorDivide(CodeContext context, Complex self, object value)
-            => throw PythonOps.TypeError("can't take floor of complex number");
+        public static object FloorDivide(CodeContext context, Complex self, object value)
+            => throw PythonOps.TypeError(
+                "unsupported operand type(s) for //: 'complex' and '{0}'",
+                PythonOps.GetPythonTypeName(value));
 
         [SpecialName]
-        public static Complex Mod(CodeContext context, Complex self, object value)
-            => throw PythonOps.TypeError("can't mod complex numbers");
+        public static object Mod(CodeContext context, Complex self, object value)
+            => throw PythonOps.TypeError(
+                "unsupported operand type(s) for %: 'complex' and '{0}'",
+                PythonOps.GetPythonTypeName(value));
 
         [SpecialName]
-        public static PythonTuple DivMod(CodeContext context, Complex self, object value)
-            => throw PythonOps.TypeError("can't take floor or mod of complex number");
+        public static object DivMod(CodeContext context, Complex self, object value)
+            => throw PythonOps.TypeError(
+                "unsupported operand type(s) for divmod(): 'complex' and '{0}'",
+                PythonOps.GetPythonTypeName(value));
 
         #endregion
 
@@ -528,7 +534,9 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static string __format__(CodeContext/*!*/ context, Complex self, string formatSpec) {
-            StringFormatSpec spec = StringFormatSpec.FromString(formatSpec);
+            StringFormatSpec spec = StringFormatSpec.FromString(
+                formatSpec,
+                "complex");
             bool hasType = spec.Type is not (null or '\0');
             if (hasType && spec.Type is not ('e' or 'E' or 'f' or 'F' or 'g' or 'G' or 'n')) throw PythonOps.ValueError("Unknown format code '{0}' for object of type 'complex'", spec.TypeRepr);
             if (spec.Fill == '0') throw PythonOps.ValueError("Zero padding is not allowed in complex format specifier");
@@ -550,7 +558,13 @@ namespace IronPython.Runtime.Operations {
 
             string FormatPart(double value, bool imag) {
                 string digits = DoubleOps.DoubleToFormatString(context, value, spec, addDot0: false);
-                if (!double.IsNaN(value) && DoubleOps.Sign(value) < 0) return "-" + digits;
+                bool coercedZero = spec.NegativeZeroCoercion
+                    && DoubleOps.IsZeroDigits(digits);
+                if (!double.IsNaN(value)
+                    && DoubleOps.Sign(value) < 0
+                    && !coercedZero) {
+                    return "-" + digits;
+                }
                 if (imag || spec.Sign == '+') return "+" + digits;
                 if (spec.Sign == ' ') return " " + digits;
                 return digits;

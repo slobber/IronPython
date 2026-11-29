@@ -832,7 +832,10 @@ namespace IronPython.Runtime {
         }
 
         private static int DoubleHash(object o) {
-            return DoubleOps.__hash__((double)o);
+            double value = (double)o;
+            return double.IsNaN(value)
+                ? o.GetHashCode()
+                : DoubleOps.__hash__(value);
         }
 
         private static int GenericHash(object o) {
