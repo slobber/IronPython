@@ -552,6 +552,9 @@ namespace IronPython.Runtime {
 
         internal int PositionalOnlyArgumentCount => _code.co_posonlyargcount;
 
+        internal string ErrorName
+            => string.IsNullOrEmpty(__qualname__) ? __name__ : __qualname__;
+
         /// <summary>
         /// Gets the number of keyword-only parameters.
         /// </summary>
@@ -587,7 +590,7 @@ namespace IronPython.Runtime {
 
         internal Exception BadArgumentError(int count) {
             if (ExpandListPosition == -1) {
-                string name = __name__;
+                string name = ErrorName;
                 int minimum = Math.Max(NormalArgumentCount - Defaults.Length, 0);
                 int maximum = NormalArgumentCount;
                 string provided = count == 1 ? "was" : "were";
@@ -611,11 +614,11 @@ namespace IronPython.Runtime {
                     provided);
             }
 
-            return BinderOps.TypeErrorForIncorrectArgumentCount(__name__, NormalArgumentCount, Defaults.Length, count, ExpandListPosition != -1, false);
+            return BinderOps.TypeErrorForIncorrectArgumentCount(ErrorName, NormalArgumentCount, Defaults.Length, count, ExpandListPosition != -1, false);
         }
 
         internal Exception BadKeywordArgumentError(int count) {
-            return BinderOps.TypeErrorForIncorrectArgumentCount(__name__, NormalArgumentCount, Defaults.Length, count, ExpandListPosition != -1, true);
+            return BinderOps.TypeErrorForIncorrectArgumentCount(ErrorName, NormalArgumentCount, Defaults.Length, count, ExpandListPosition != -1, true);
         }
 
         #endregion

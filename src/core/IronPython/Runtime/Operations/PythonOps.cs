@@ -3552,14 +3552,14 @@ namespace IronPython.Runtime.Operations {
         public static PythonDictionary CopyAndVerifyDictionary(PythonFunction function, IDictionary dict) {
             foreach (object? o in dict.Keys) {
                 if (!(o is string) && !(o is Extensible<string> es)) {
-                    throw TypeError("{0}() keywords must be strings", function.__name__);
+                    throw TypeError("{0}() keywords must be strings", function.ErrorName);
                 }
             }
             return new PythonDictionary(dict);
         }
 
         public static PythonDictionary/*!*/ CopyAndVerifyUserMapping(PythonFunction/*!*/ function, object dict) {
-            return UserMappingToPythonDictionary(function.Context, dict, function.__name__);
+            return UserMappingToPythonDictionary(function.Context, dict, function.ErrorName);
         }
 
         public static PythonDictionary UserMappingToPythonDictionary(CodeContext/*!*/ context, object dict, string funcName) {
@@ -3594,7 +3594,7 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static PythonDictionary CopyAndVerifyPythonDictionary(PythonFunction function, PythonDictionary dict)
-            => UserMappingToPythonDictionary(function.Context, dict, function.__name__);
+            => UserMappingToPythonDictionary(function.Context, dict, function.ErrorName);
 
         public static object ExtractDictionaryArgument(PythonFunction function, string name, int argCnt, PythonDictionary dict) {
             if (dict.TryGetValue(name, out object val)) {
@@ -3603,7 +3603,7 @@ namespace IronPython.Runtime.Operations {
             }
 
             throw PythonOps.TypeError("{0}() takes exactly {1} arguments ({2} given)",
-                function.__name__,
+                function.ErrorName,
                 function.NormalArgumentCount,
                 argCnt);
         }
@@ -3635,7 +3635,7 @@ namespace IronPython.Runtime.Operations {
             if (list is not IEnumerable<object?> e) {
                 if (!TryGetEnumerator(context, list, out IEnumerator? enumerator)) {
                     // TODO: CPython 3.5 uses "an iterable" in the error message instead of "a sequence"
-                    throw TypeError($"{function.__name__}() argument after * must be a sequence, not {PythonOps.GetPythonTypeName(list)}");
+                    throw TypeError($"{function.ErrorName}() argument after * must be a sequence, not {PythonOps.GetPythonTypeName(list)}");
                 }
                 e = IEnumerableFromEnumerator(enumerator);
             }
@@ -3663,7 +3663,7 @@ namespace IronPython.Runtime.Operations {
             if (input is PythonTuple t && t.GetType() == typeof(PythonTuple)) {
                 return t;
             }
-            return UserMappingToPythonTuple(context, input, function.__name__);
+            return UserMappingToPythonTuple(context, input, function.ErrorName);
         }
 
         [EditorBrowsable(EditorBrowsableState.Never)]
@@ -3725,7 +3725,7 @@ namespace IronPython.Runtime.Operations {
             }
 
             throw BinderOps.TypeErrorForIncorrectArgumentCount(
-                function.__name__,
+                function.ErrorName,
                 function.NormalArgumentCount,
                 function.Defaults.Length,
                 argCnt,
@@ -5770,17 +5770,17 @@ namespace IronPython.Runtime.Operations {
         #region Exception Factories
 
         public static Exception MultipleArgumentError(PythonFunction function, string name) {
-            return TypeError("{0}() got multiple values for argument '{1}'", function.__name__, name);
+            return TypeError("{0}() got multiple values for argument '{1}'", function.ErrorName, name);
         }
 
         public static Exception MultipleKeywordArgumentError(PythonFunction function, string name) {
-            return TypeError("{0}() got multiple values for keyword argument '{1}'", function.__name__, name);
+            return TypeError("{0}() got multiple values for keyword argument '{1}'", function.ErrorName, name);
         }
 
         public static Exception PositionalOnlyArgumentError(PythonFunction function, string[] names) {
             return TypeError(
                 "{0}() got some positional-only arguments passed as keyword arguments: '{1}'",
-                function.__name__,
+                function.ErrorName,
                 string.Join(", ", names));
         }
 
@@ -5810,7 +5810,7 @@ namespace IronPython.Runtime.Operations {
 
             return TypeError(
                 "{0}() missing {1} required {2} argument{3}: {4}",
-                function.__name__,
+                function.ErrorName,
                 names.Length,
                 argumentKind,
                 names.Length == 1 ? string.Empty : "s",
@@ -5827,7 +5827,7 @@ namespace IronPython.Runtime.Operations {
 
             return TypeError(
                 "{0}() takes {1} positional argument{2} but {3} positional arguments (and {4} keyword-only argument{5}) were given",
-                function.__name__,
+                function.ErrorName,
                 function.NormalArgumentCount,
                 function.NormalArgumentCount == 1 ? string.Empty : "s",
                 providedPositional,
@@ -5836,7 +5836,7 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static Exception UnexpectedKeywordArgumentError(PythonFunction function, string? name) {
-            return TypeError("{0}() got an unexpected keyword argument '{1}'", function.__name__, name);
+            return TypeError("{0}() got an unexpected keyword argument '{1}'", function.ErrorName, name);
         }
 
         public static Exception StaticAssignmentFromInstanceError(PropertyTracker tracker, bool isAssignment) {
