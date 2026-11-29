@@ -205,21 +205,20 @@ namespace IronPython.Modules {
             throw GetLastUnixError();  // rare
         }
 
-        [PythonHidden(PlatformsAttribute.PlatformFamily.Windows)]
         [SupportedOSPlatform("linux")]
         [SupportedOSPlatform("macos")]
         [Documentation("Return a string representing the path to which the symbolic link points.")]
         public static string readlink(CodeContext context, [NotNone] string path, [ParamDictionary] IDictionary<string, object> kwargs)
-            => readlinkUnix(path, kwargs).ToFsString(context);
+            => RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                ? readlinkWindows(path, kwargs)
+                : readlinkUnix(path, kwargs).ToFsString(context);
 
-        [PythonHidden(PlatformsAttribute.PlatformFamily.Windows)]
         [SupportedOSPlatform("linux")]
         [SupportedOSPlatform("macos")]
         [Documentation("")]
         public static Bytes readlink(CodeContext context, [NotNone] Bytes path, [ParamDictionary] IDictionary<string, object> kwargs)
             => readlinkUnix(path.ToFsString(context), kwargs);
 
-        [PythonHidden(PlatformsAttribute.PlatformFamily.Windows)]
         [SupportedOSPlatform("linux")]
         [SupportedOSPlatform("macos")]
         [Documentation("")]
