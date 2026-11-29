@@ -8,22 +8,28 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
 
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        runner:
+          - windows-latest
+          - windows-11-arm
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-latest
 
     steps:
       # Prerequisites
     - name: Install tools
-      if: matrix.os == 'ubuntu-latest'
+      if: startsWith(matrix.runner, 'ubuntu-')
       run: sudo apt-get -yq install dos2unix
     - uses: actions/checkout@v6
       with:
         submodules: true
+        token: ${{ secrets.SUBMODULE_TOKEN }}
 
       # Setup .NET
     - name: Setup .NET 11.0
@@ -48,26 +54,32 @@ jobs:
       # Upload package
     - uses: actions/upload-artifact@v7
       with:
-        name: packages-${{ matrix.os }}
+        name: packages-${{ matrix.runner }}
         path: dist/Release/Packages
 
   test:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
 
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        runner:
+          - windows-latest
+          - windows-11-arm
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-latest
         framework: ['net10.0', 'net11.0']
 
-    name: test (${{ matrix.os }}, ${{ matrix.framework }})
+    name: test (${{ matrix.runner }}, ${{ matrix.framework }})
 
     steps:
       # Prerequisites
     - uses: actions/checkout@v6
       with:
         submodules: true
+        token: ${{ secrets.SUBMODULE_TOKEN }}
 
       # Setup .NET
     - name: Setup .NET 11.0

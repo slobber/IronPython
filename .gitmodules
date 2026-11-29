@@ -4,4 +4,4 @@
 	branch = main
 [submodule "IronPython.StdLib"]
 	path = src/core/IronPython.StdLib
-	url = https://github.com/IronLanguages/ironpython3-stdlib
+	url = https://github.com/slobber/IronPython.StdLib
