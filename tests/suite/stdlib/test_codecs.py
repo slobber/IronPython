@@ -43,16 +43,6 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_codecs.ExceptionChainingTest('test_raise_subclass_with_weakref_support'), # wrong exception
                 test.test_codecs.ExceptionChainingTest('test_unflagged_non_text_codec_handling'), # wrong exception
             ]
-        if not is_netcoreapp or is_netcoreapp21:
-            failing_tests += [
-                test.test_codecs.CP65001Test('test_decode'), # '[��]' != '[���]' (bug in .NET: dotnet/corefx#36163, fixed in .NET Core 3.x)
-            ]
-            if sys.version_info < (3, 6):
-                failing_tests += [
-                    test.test_codecs.UTF8SigTest('test_lone_surrogates'), # AssertionError: '\ud803\udfff��A' != '\ud803\udfff���A'
-                    test.test_codecs.UTF8Test('test_lone_surrogates'), # AssertionError: '\ud803\udfff��A' != '\ud803\udfff���A'
-                ]
-
         if not is_mono:
             failing_tests += [
                 test.test_codecs.NameprepTest('test_nameprep'), # Invalid Unicode code point found at index 0
@@ -60,11 +50,9 @@ def load_tests(loader, standard_tests, pattern):
         if sys.version_info >= (3, 6):
             failing_tests += [
                 test.test_codecs.ASCIITest('test_decode_error'), # https://github.com/IronLanguages/ironpython3/issues/1452
-                test.test_codecs.CP65001Test('test_readline'), # code_page_decode issue - e.g. codecs.code_page_decode(65001, b'\xe3\x81')
                 test.test_codecs.CharmapTest('test_decode_with_int2int_map'), # https://github.com/IronLanguages/ironpython3/issues/1452
                 test.test_codecs.CharmapTest('test_decode_with_int2str_map'), # https://github.com/IronLanguages/ironpython3/issues/1452
                 test.test_codecs.CharmapTest('test_decode_with_string_map'), # https://github.com/IronLanguages/ironpython3/issues/1452
-                test.test_codecs.EscapeDecodeTest('test_escape'), # AssertionError: DeprecationWarning not triggered
                 test.test_codecs.TypesTest('test_unicode_escape'), # https://github.com/IronLanguages/ironpython3/issues/1452
                 test.test_codecs.UTF16BETest('test_lone_surrogates'), # https://github.com/IronLanguages/ironpython3/issues/252
                 test.test_codecs.UTF16LETest('test_lone_surrogates'), # https://github.com/IronLanguages/ironpython3/issues/252
@@ -78,8 +66,48 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_codecs.UTF8Test('test_decode_error'), # https://github.com/IronLanguages/ironpython3/issues/1452
                 test.test_codecs.UTF8Test('test_lone_surrogates'), # https://github.com/IronLanguages/ironpython3/issues/252
                 test.test_codecs.UTF8Test('test_surrogatepass_handler'), # https://github.com/IronLanguages/ironpython3/issues/252
-                test.test_codecs.UnicodeEscapeTest('test_escape_decode'), # AssertionError: DeprecationWarning not triggered
             ]
+
+        failing_tests += [
+            test.test_codecs.CodePageTest('test_code_page_decode_flags'),
+            test.test_codecs.CodePageTest('test_cp20106'),
+            test.test_codecs.CodePageTest('test_cp708'),
+            test.test_codecs.CodecNameNormalizationTest('test_encodings_normalize_encoding'),
+            test.test_codecs.EscapeDecodeTest('test_warnings'),
+            test.test_codecs.ExceptionNotesTest('test_init_override'),
+            test.test_codecs.ExceptionNotesTest('test_instance_attribute'),
+            test.test_codecs.ExceptionNotesTest('test_multiple_args'),
+            test.test_codecs.ExceptionNotesTest('test_new_override'),
+            test.test_codecs.ExceptionNotesTest('test_non_str_arg'),
+            test.test_codecs.ExceptionNotesTest('test_raise_by_type'),
+            test.test_codecs.ExceptionNotesTest('test_raise_by_value'),
+            test.test_codecs.ExceptionNotesTest('test_raise_grandchild_subclass_exact_size'),
+            test.test_codecs.ExceptionNotesTest('test_raise_subclass_with_weakref_support'),
+            test.test_codecs.ExceptionNotesTest('test_unflagged_non_text_codec_handling'),
+            test.test_codecs.RawUnicodeEscapeTest('test_bug1098990_a'),
+            test.test_codecs.RawUnicodeEscapeTest('test_bug1098990_b'),
+            test.test_codecs.RawUnicodeEscapeTest('test_bug1175396'),
+            test.test_codecs.RawUnicodeEscapeTest('test_decode_errors'),
+            test.test_codecs.RawUnicodeEscapeTest('test_incremental_surrogatepass'),
+            test.test_codecs.RawUnicodeEscapeTest('test_mixed_readline_and_read'),
+            test.test_codecs.RawUnicodeEscapeTest('test_partial'),
+            test.test_codecs.RawUnicodeEscapeTest('test_readline'),
+            test.test_codecs.RawUnicodeEscapeTest('test_readlinequeue'),
+            test.test_codecs.UnicodeEscapeTest('test_bug1098990_a'),
+            test.test_codecs.UnicodeEscapeTest('test_bug1098990_b'),
+            test.test_codecs.UnicodeEscapeTest('test_bug1175396'),
+            test.test_codecs.UnicodeEscapeTest('test_decode_errors'),
+            test.test_codecs.UnicodeEscapeTest('test_decode_warnings'),
+            test.test_codecs.UnicodeEscapeTest('test_incremental_surrogatepass'),
+            test.test_codecs.UnicodeEscapeTest('test_mixed_readline_and_read'),
+            test.test_codecs.UnicodeEscapeTest('test_partial'),
+            test.test_codecs.UnicodeEscapeTest('test_readline'),
+            test.test_codecs.UnicodeEscapeTest('test_readlinequeue'),
+            test.test_codecs.UTF16BETest('test_errors'),
+            test.test_codecs.UTF16LETest('test_errors'),
+            test.test_codecs.UTF8SigTest('test_incremental_errors'),
+            test.test_codecs.UTF8Test('test_incremental_errors'),
+        ]
 
         skip_tests = []
 

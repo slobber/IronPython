@@ -17,6 +17,7 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
+            test.test_long.LongTest('test___sizeof__'), # CPython int object layout
             test.test_long.LongTest('test_correctly_rounded_true_division'), # https://github.com/IronLanguages/ironpython3/issues/907
             test.test_long.LongTest('test_small_ints'), # https://github.com/IronLanguages/ironpython3/issues/975
             test.test_long.LongTest('test_true_division'), # https://github.com/IronLanguages/ironpython3/issues/907

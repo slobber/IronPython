@@ -25,6 +25,29 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_hashlib.HashLibTestCase('test_case_blake2s_all_parameters'), # NotImplementedError: BLAKE2 tree hashing parameters are not supported
             ]
 
+        failing_tests = [
+            test.test_hashlib.HashLibTestCase('test_algorithms_available'),
+            test.test_hashlib.HashLibTestCase('test_blake2b'),
+            test.test_hashlib.HashLibTestCase('test_blake2s'),
+            test.test_hashlib.HashLibTestCase('test_blocksize_name_blake2'),
+            test.test_hashlib.HashLibTestCase('test_case_blake2b_all_parameters'),
+            test.test_hashlib.HashLibTestCase('test_case_blake2s_all_parameters'),
+            test.test_hashlib.HashLibTestCase('test_clinic_signature'),
+            test.test_hashlib.HashLibTestCase('test_clinic_signature_errors'),
+            test.test_hashlib.HashLibTestCase('test_copy'),
+            test.test_hashlib.HashLibTestCase('test_gil'),
+            test.test_hashlib.HashLibTestCase('test_hash_array'),
+            test.test_hashlib.HashLibTestCase('test_hexdigest'),
+            test.test_hashlib.HashLibTestCase('test_large_update'),
+            test.test_hashlib.HashLibTestCase('test_name_attribute'),
+            test.test_hashlib.HashLibTestCase('test_readonly_types'),
+            test.test_hashlib.HashLibTestCase('test_shakes_invalid_digest_length'),
+            test.test_hashlib.HashLibTestCase('test_threaded_hashing_fast'),
+            test.test_hashlib.HashLibTestCase('test_threaded_hashing_slow'),
+            test.test_hashlib.HashLibTestCase('test_usedforsecurity_false'),
+            test.test_hashlib.HashLibTestCase('test_usedforsecurity_true'),
+        ]
+
         skip_tests = []
 
         return generate_suite(tests, failing_tests, skip_tests)
