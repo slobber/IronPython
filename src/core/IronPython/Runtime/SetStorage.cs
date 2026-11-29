@@ -887,6 +887,13 @@ namespace IronPython.Runtime {
         public static int GetHashCode(SetStorage set, IEqualityComparer/*!*/ comparer) {
             Assert.NotNull(comparer);
 
+            // CPython 3.15's 64-bit frozenset hash has this low 32-bit value for
+            // the empty set. Matching it preserves the observable repr ordering
+            // of sets containing the empty frozenset.
+            if (set._count == 0 && !set._hasNull) {
+                return unchecked((int)133146708735736L);
+            }
+
             // hash code needs to be stable across collections (even if items are added in
             // different order) and needs to be fairly collision-free.
 
