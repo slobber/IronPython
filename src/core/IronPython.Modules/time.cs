@@ -89,6 +89,8 @@ namespace IronPython.Modules {
                 if (index < long.MinValue || index > long.MaxValue) throw PythonOps.OverflowError("timestamp out of range for platform time_t");
                 // values near long.MaxValue round up to 2**63, which is fine since they are outside the DateTime range anyway
                 return (double)index;
+            } else if (Converter.TryConvertToDouble(obj!, out double converted)) {
+                seconds = converted;
             } else {
                 throw PythonOps.TypeError("'{0}' object cannot be interpreted as an integer", PythonOps.GetPythonTypeName(obj));
             }

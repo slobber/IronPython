@@ -399,7 +399,15 @@ namespace IronPython.Runtime.Binding {
                                         _bindingInfo.Self
                                     )
                                 ),
-                                _binder.Throw(Ast.Call(typeof(PythonOps).GetMethod(nameof(PythonOps.UnreadableProperty))), typeof(object))
+                                _binder.Throw(
+                                    Ast.Call(
+                                        typeof(PythonOps).GetMethod(
+                                            nameof(PythonOps.UnreadableProperty),
+                                            new[] { typeof(CodeContext), typeof(PythonProperty), typeof(object) }),
+                                        Ast.Constant(PythonContext.GetPythonContext(_bindingInfo.Action).SharedContext),
+                                        Ast.Convert(AstUtils.WeakConstant(dts), typeof(PythonProperty)),
+                                        AstUtils.Convert(_bindingInfo.Self, typeof(object))),
+                                    typeof(object))
                             )
                         )
                     );
@@ -1172,7 +1180,15 @@ namespace IronPython.Runtime.Binding {
                                     typeof(object)
                                 )
                             ),
-                            info.Action.Throw(Ast.Call(typeof(PythonOps).GetMethod(nameof(PythonOps.UnsetableProperty))), typeof(object))
+                            info.Action.Throw(
+                                Ast.Call(
+                                    typeof(PythonOps).GetMethod(
+                                        nameof(PythonOps.UnsetableProperty),
+                                        new[] { typeof(CodeContext), typeof(PythonProperty), typeof(object) }),
+                                    Ast.Constant(PythonContext.GetPythonContext(info.Action).SharedContext),
+                                    Ast.Convert(AstUtils.WeakConstant(dts), typeof(PythonProperty)),
+                                    AstUtils.Convert(info.Args[0].Expression, typeof(object))),
+                                typeof(object))
                         )
                     )
                 );
@@ -1302,7 +1318,15 @@ namespace IronPython.Runtime.Binding {
                                 tmpDeleter,
                                 info.Args[0].Expression
                             ),
-                            info.Action.Throw(Ast.Call(typeof(PythonOps).GetMethod(nameof(PythonOps.UndeletableProperty))), typeof(object))
+                            info.Action.Throw(
+                                Ast.Call(
+                                    typeof(PythonOps).GetMethod(
+                                        nameof(PythonOps.UndeletableProperty),
+                                        new[] { typeof(CodeContext), typeof(PythonProperty), typeof(object) }),
+                                    Ast.Constant(PythonContext.GetPythonContext(info.Action).SharedContext),
+                                    Ast.Convert(AstUtils.WeakConstant(dts), typeof(PythonProperty)),
+                                    AstUtils.Convert(info.Args[0].Expression, typeof(object))),
+                                typeof(object))
                         )
                     )
                 );

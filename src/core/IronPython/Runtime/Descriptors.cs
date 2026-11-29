@@ -14,6 +14,7 @@ using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
 using IronPython.Runtime.Binding;
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
@@ -245,6 +246,9 @@ namespace IronPython.Runtime {
     [PythonType("property")]
     public class PythonProperty : PythonTypeDataSlot {
         private object _fget, _fset, _fdel, _doc;
+        private object _name;
+        private bool _getterDoc;
+        private bool _hasName;
 
         public PythonProperty() { }
 
@@ -254,15 +258,39 @@ namespace IronPython.Runtime {
 
         public void __init__(object fget = null, object fset = null, object fdel = null, object doc = null) {
             _fget = fget; _fset = fset; _fdel = fdel; _doc = doc;
+            _name = null;
+            _hasName = false;
+            _getterDoc = false;
 
-            if (doc is null && GetType() != typeof(PythonProperty) && _fget is PythonFunction pfget) {
-                // http://bugs.python.org/issue5890
-                PythonDictionary dict = UserTypeOps.GetDictionary((IPythonObject)this);
-                if (dict is null) {
-                    throw PythonOps.AttributeError("'{0}' object attribute '__doc__' is read-only", PythonOps.GetPythonTypeName(this));
+            object propertyDoc = doc;
+            if (propertyDoc is null
+                && _fget is not null
+                && PythonOps.TryGetBoundAttr(
+                    DefaultContext.Default,
+                    _fget,
+                    "__doc__",
+                    out object getterDoc)
+                && getterDoc is not null) {
+                propertyDoc = getterDoc;
+                _getterDoc = true;
+            }
+
+            if (GetType() == typeof(PythonProperty)) {
+                _doc = propertyDoc;
+            } else {
+                // Property subclasses may override their class-level __doc__.
+                // CPython stores the instance documentation in the subclass
+                // dictionary or its explicit __doc__ slot.
+                try {
+                    PythonOps.SetAttr(
+                        DefaultContext.Default,
+                        this,
+                        "__doc__",
+                        propertyDoc);
+                } catch (AttributeErrorException) when (!_getterDoc) {
+                    // Historical behavior: an explicit property doc that
+                    // cannot be stored on a slotted subclass is discarded.
                 }
-
-                dict["__doc__"] = pfget.__doc__;
             }
         }
 
@@ -309,13 +337,45 @@ namespace IronPython.Runtime {
 
         [SpecialName, PropertyMethod, WrapperDescriptor]
         public static object Get__doc__(CodeContext context, PythonProperty self) {
-            if (self._doc is null && PythonOps.TryGetBoundAttr(self._fget, "__doc__", out var doc)) return doc;
             return self._doc;
         }
 
         [SpecialName, PropertyMethod, WrapperDescriptor]
         public static void Set__doc__(PythonProperty self, object value) {
             self._doc = value;
+        }
+
+        [SpecialName, PropertyMethod, WrapperDescriptor]
+        public static object Get__name__(CodeContext context, PythonProperty self) {
+            if (self._hasName) {
+                return self._name;
+            }
+            if (self._fget is not null
+                && PythonOps.TryGetBoundAttr(
+                    context,
+                    self._fget,
+                    "__name__",
+                    out object name)) {
+                return name;
+            }
+            throw PythonOps.AttributeError(
+                "'property' object has no attribute '__name__'");
+        }
+
+        [SpecialName, PropertyMethod, WrapperDescriptor]
+        public static void Set__name__(PythonProperty self, object value) {
+            self._name = value;
+            self._hasName = true;
+        }
+
+        public void __set_name__(CodeContext context, [NotNone] params object[] args) {
+            if (args.Length != 2) {
+                throw PythonOps.TypeError(
+                    "__set_name__() takes 2 positional arguments but {0} were given",
+                    args.Length);
+            }
+            _name = args[1];
+            _hasName = true;
         }
 
         public object fdel {
@@ -347,7 +407,7 @@ namespace IronPython.Runtime {
 
                 return site.Target(site, context, fget, instance);
             }
-            throw PythonOps.UnreadableProperty();
+            throw PropertyDescriptorError(context, instance, "getter");
         }
 
         public override void __set__(CodeContext/*!*/ context, object instance, object value) {
@@ -356,7 +416,7 @@ namespace IronPython.Runtime {
 
                 site.Target(site, context, fset, instance, value);
             } else {
-                throw PythonOps.UnsetableProperty();
+                throw PropertyDescriptorError(context, instance, "setter");
             }
         }
 
@@ -366,26 +426,66 @@ namespace IronPython.Runtime {
 
                 site.Target(site, context, fdel, instance);
             } else {
-                throw PythonOps.UndeletableProperty();
+                throw PropertyDescriptorError(context, instance, "deleter");
             }
         }
 
         public PythonProperty getter(object fget) {
             PythonProperty res = new PythonProperty();
-            res.__init__(fget, _fset, _fdel, _doc);
+            res.__init__(fget, _fset, _fdel, GetterCopyDoc(fget));
+            res._name = _name;
+            res._hasName = _hasName;
             return res;
         }
 
         public PythonProperty setter(object fset) {
             PythonProperty res = new PythonProperty();
-            res.__init__(_fget, fset, _fdel, _doc);
+            res.__init__(_fget, fset, _fdel, GetterCopyDoc(_fget));
+            res._name = _name;
+            res._hasName = _hasName;
             return res;
         }
 
         public PythonProperty deleter(object fdel) {
             PythonProperty res = new PythonProperty();
-            res.__init__(_fget, _fset, fdel, _doc);
+            res.__init__(_fget, _fset, fdel, GetterCopyDoc(_fget));
+            res._name = _name;
+            res._hasName = _hasName;
             return res;
+        }
+
+        private object GetterCopyDoc(object getter) {
+            if (_getterDoc && getter is not null) {
+                return null;
+            }
+            return _doc;
+        }
+
+        internal Exception PropertyDescriptorError(
+            CodeContext context,
+            object instance,
+            string accessor) {
+            object name = null;
+            if (_name is not null) {
+                name = _name;
+            } else if (_fget is not null) {
+                PythonOps.TryGetBoundAttr(context, _fget, "__name__", out name);
+            }
+
+            string owner = PythonOps.Repr(
+                context,
+                DynamicHelpers.GetPythonType(instance).QualName);
+            if (name is not null) {
+                return PythonOps.AttributeError(
+                    "property {0} of {1} object has no {2}",
+                    PythonOps.Repr(context, name),
+                    owner,
+                    accessor);
+            }
+            return PythonOps.AttributeError(
+                "property of {0} object has no {1}",
+                owner,
+                accessor);
         }
     }
 

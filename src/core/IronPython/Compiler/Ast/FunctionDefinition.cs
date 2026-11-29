@@ -376,7 +376,11 @@ namespace IronPython.Compiler.Ast {
                     kwdefaults.Add(Ast.Constant(param.Name, typeof(string)));
                     kwdefaults.Add(AstUtils.Convert(param.DefaultValue, typeof(object)));
                 }
+            }
 
+            // Runtime argument slots group varargs after keyword-only parameters,
+            // but CPython exposes annotations in source order.
+            foreach (var param in _parameters.OrderBy(param => param.StartIndex)) {
                 if (param.Annotation != null) {
                     AddAnnotation(
                         param.Name,
@@ -447,7 +451,6 @@ namespace IronPython.Compiler.Ast {
                             )
                         ),
                     AstUtils.Constant(null, typeof(PythonDictionary)),                           // 6. annotations
-                    annotationFunction,                                                         // 7. __annotate__
 #if FEATURE_NET_ASYNC
                     // Async generators are lowered via AsyncEnumerableExpression in the body,
                     // so they must not be wrapped as a PythonGenerator here — only plain (non-async) generators are.
@@ -456,7 +459,8 @@ namespace IronPython.Compiler.Ast {
                     (IsGenerator || IsAsync) ?
 #endif
                         (MSAst.Expression)new PythonGeneratorExpression(code, GlobalParent.PyContext.Options.CompilationThreshold, IsAsync) :
-                        (MSAst.Expression)code
+                        (MSAst.Expression)code,                                             // 7. debug target
+                    annotationFunction                                                          // 8. __annotate__
                 );
             } else {
                 ret = Ast.Call(

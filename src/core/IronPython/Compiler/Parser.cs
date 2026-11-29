@@ -1723,7 +1723,9 @@ namespace IronPython.Compiler {
                         }
                         if (MaybeEat(TokenKind.Assign)) {
                             ReportSyntaxError(
-                                "var-positional parameter cannot have default value");
+                                listParameter.Annotation is StarredExpression
+                                    ? "invalid syntax"
+                                    : "var-positional parameter cannot have default value");
                             ParseTest();
                         }
                     }

@@ -494,6 +494,21 @@ namespace IronPython.Runtime.Binding {
                 var normalNoDefaults = normalArgumentCount - _func.Value.Defaults.Length;
                 var positionalOnlyArgumentCount = _func.Value.PositionalOnlyArgumentCount;
 
+                if (_func.Value.ExpandDictPosition == -1 && namedArgs != null) {
+                    var positionalOnlyKeywords = new List<string>();
+                    for (int i = 0; i < positionalOnlyArgumentCount; i++) {
+                        if (namedArgs.ContainsKey(_func.Value.ArgNames[i])) {
+                            positionalOnlyKeywords.Add(_func.Value.ArgNames[i]);
+                        }
+                    }
+                    if (positionalOnlyKeywords.Count != 0) {
+                        throw PythonOps.PositionalOnlyArgumentError(
+                            _func.Value,
+                            positionalOnlyKeywords.ToArray());
+                    }
+                }
+
+                List<string> missingPositional = null;
                 for (int i = 0; i < normalArgumentCount; i++) {
                     var argName = _func.Value.ArgNames[i];
 
@@ -507,8 +522,7 @@ namespace IronPython.Runtime.Binding {
                     if (i < normalNoDefaults) {
                         exprArgs[i] = ExtractNonDefaultValue(argName);
                         if (exprArgs[i] == null) {
-                            // can't get a value, this is an invalid call.
-                            return false;
+                            (missingPositional ??= new List<string>()).Add(argName);
                         }
                     } else {
                         exprArgs[i] = ExtractDefaultValue(argName, i - normalNoDefaults);
@@ -519,6 +533,7 @@ namespace IronPython.Runtime.Binding {
 
                 if (_func.Value.NeedsCodeTest) _needCodeTest = true;
 
+                List<string> missingKeywordOnly = null;
                 for (int i = normalArgumentCount; i < normalArgumentCount + keywordOnlyArgumentCount; i++) {
                     var argName = _func.Value.ArgNames[i];
 
@@ -529,10 +544,22 @@ namespace IronPython.Runtime.Binding {
                             exprArgs[i] = ExtractDictionaryArgument(argName);
                         }
                         if (exprArgs[i] == null) {
-                            // can't get a value, this is an invalid call.
-                            return false;
+                            (missingKeywordOnly ??= new List<string>()).Add(argName);
                         }
                     }
+                }
+
+                if (missingPositional != null) {
+                    throw PythonOps.MissingArgumentsError(
+                        _func.Value,
+                        positional: true,
+                        missingPositional.ToArray());
+                }
+                if (missingKeywordOnly != null) {
+                    throw PythonOps.MissingArgumentsError(
+                        _func.Value,
+                        positional: false,
+                        missingKeywordOnly.ToArray());
                 }
 
                 if (!TryFinishList(exprArgs, paramsArgs) ||
@@ -579,7 +606,16 @@ namespace IronPython.Runtime.Binding {
                     }
                 } else if (paramsArgs != null) {
                     // extra position args which are unused and no where to put them.
-                    return false;
+                    int providedKeywordOnly = 0;
+                    for (int i = 0; i < _args.Length; i++) {
+                        if (Signature.GetArgumentKind(i) == ArgumentType.Named) {
+                            providedKeywordOnly++;
+                        }
+                    }
+                    throw PythonOps.TooManyPositionalArgumentsError(
+                        _func.Value,
+                        _func.Value.NormalArgumentCount + paramsArgs.Count,
+                        providedKeywordOnly);
                 }
                 return true;
             }

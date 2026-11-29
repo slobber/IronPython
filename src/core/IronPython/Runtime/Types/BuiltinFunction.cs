@@ -684,6 +684,21 @@ namespace IronPython.Runtime.Types {
             }
         }
 
+        public string __text_signature__ {
+            get {
+                string firstLine = __doc__;
+                int newline = firstLine.IndexOfAny(new[] { '\r', '\n' });
+                if (newline >= 0) {
+                    firstLine = firstLine.Substring(0, newline);
+                }
+                int open = firstLine.IndexOf('(');
+                int close = firstLine.LastIndexOf(')');
+                return open >= 0 && close > open
+                    ? firstLine.Substring(open, close - open + 1)
+                    : null;
+            }
+        }
+
         public virtual string __doc__ {
             get {
                 StringBuilder sb = new StringBuilder();

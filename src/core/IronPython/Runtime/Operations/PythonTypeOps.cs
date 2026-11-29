@@ -42,6 +42,11 @@ namespace IronPython.Runtime.Operations {
             if (type == typeof(TypeAliasObject)) return "typing";
             if (type == typeof(GenericAlias) || type == typeof(UnionType)) return "types";
 
+            FieldInfo modField = type.GetField("__module__");
+            if (modField != null && modField.IsLiteral && modField.FieldType == typeof(string)) {
+                return (string)modField.GetRawConstantValue();
+            }
+
             Type curType = type;
             while (curType != null) {
                 string moduleName;
@@ -50,11 +55,6 @@ namespace IronPython.Runtime.Operations {
                 }
 
                 curType = curType.DeclaringType;
-            }
-
-            FieldInfo modField = type.GetField("__module__");
-            if (modField != null && modField.IsLiteral && modField.FieldType == typeof(string)) {
-                return (string)modField.GetRawConstantValue();
             }
 
             return "builtins";

@@ -587,9 +587,7 @@ namespace IronPython.Runtime {
 
         internal Exception BadArgumentError(int count) {
             if (ExpandListPosition == -1) {
-                string name = string.IsNullOrEmpty(__qualname__)
-                    ? __name__
-                    : __qualname__;
+                string name = __name__;
                 int minimum = Math.Max(NormalArgumentCount - Defaults.Length, 0);
                 int maximum = NormalArgumentCount;
                 string provided = count == 1 ? "was" : "were";

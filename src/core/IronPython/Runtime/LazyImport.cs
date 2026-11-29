@@ -4,6 +4,7 @@
 
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
@@ -47,23 +48,13 @@ namespace IronPython.Runtime {
             if (name == "resolve") {
                 return new LazyImportResolveMethod(this);
             }
+            if (name == "__call__" && _memberName is null) {
+                // A lazy module is not callable. Looking this up must not
+                // reify the module merely to discover that it has no __call__.
+                return OperationFailed.Value;
+            }
             return PythonOps.GetBoundAttr(context, Load(context), name);
         }
-
-        public object __call__(
-            CodeContext context,
-            [NotNone] params object?[] args)
-            => PythonCalls.Call(context, Load(context), args)!;
-
-        public object __call__(
-            CodeContext context,
-            [ParamDictionary] IDictionary<object, object> keywordArguments,
-            [NotNone] params object?[] args)
-            => PythonCalls.CallWithKeywordArgs(
-                context,
-                Load(context),
-                args,
-                keywordArguments)!;
 
         public object __eq__(CodeContext context, object? other)
             => PythonOps.Equal(context, Load(context), other);
@@ -127,13 +118,20 @@ namespace IronPython.Runtime {
     }
 
     public sealed class LazyImportResolveMethod {
-        private readonly LazyImport _target;
+        private readonly object _target;
+        private readonly Func<CodeContext, object> _resolve;
 
         internal LazyImportResolveMethod(LazyImport target) {
             _target = target;
+            _resolve = target.resolve;
         }
 
-        public object __call__(CodeContext context) => _target.resolve(context);
+        internal LazyImportResolveMethod(LazyImportMember target) {
+            _target = target;
+            _resolve = target.resolve;
+        }
+
+        public object __call__(CodeContext context) => _resolve(context);
 
         public string __repr__() =>
             $"<built-in method resolve of lazy_import object at 0x{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_target):X}>";

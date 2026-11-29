@@ -1322,10 +1322,9 @@ namespace IronPython.Runtime {
 
         IPythonBuffer? IBufferProtocol.GetBuffer(BufferFlags flags, bool throwOnError) {
             if (flags.HasFlag(BufferFlags.Writable)) {
-                if (throwOnError) {
-                    throw PythonOps.BufferError("bytes object is not writable");
-                }
-                return null;
+                return throwOnError
+                    ? throw PythonOps.BufferError("bytes object is not writable")
+                    : null;
             }
             return new BytesView(this, flags);
         }

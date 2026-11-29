@@ -401,7 +401,11 @@ namespace IronPython.Runtime.Operations {
             res = path;
             if (res is string || res is Extensible<string> || res is Bytes) return true;
 
-            if (PythonTypeOps.TryInvokeUnaryOperator(DefaultContext.Default, path, "__fspath__", out res)) {
+            if (path is not null
+                && TryGetBoundAttr(context, path, "__fspath__", out object fsPath)
+                && fsPath is not null
+                && IsCallable(context, fsPath)) {
+                res = PythonCalls.Call(context, fsPath);
                 if (res is string || res is Extensible<string> || res is Bytes) return true;
                 throw PythonOps.TypeError("expected {0}.__fspath__() to return str or bytes, not {1}", PythonOps.GetPythonTypeName(path), PythonOps.GetPythonTypeName(res));
             }
@@ -2756,7 +2760,11 @@ namespace IronPython.Runtime.Operations {
                     memberName);
             }
             SysModule.TrackLazyModule(context, moduleName + "." + memberName);
-            return new LazyImport(moduleName, memberName, level, context.GlobalDict);
+            return new LazyImportMember(
+                moduleName,
+                memberName,
+                level,
+                context.GlobalDict);
         }
 
         private static bool LazyImportFromIsLoadedAttribute(
@@ -5769,6 +5777,64 @@ namespace IronPython.Runtime.Operations {
             return TypeError("{0}() got multiple values for keyword argument '{1}'", function.__name__, name);
         }
 
+        public static Exception PositionalOnlyArgumentError(PythonFunction function, string[] names) {
+            return TypeError(
+                "{0}() got some positional-only arguments passed as keyword arguments: '{1}'",
+                function.__name__,
+                string.Join(", ", names));
+        }
+
+        public static Exception MissingArgumentsError(
+            PythonFunction function,
+            bool positional,
+            string[] names) {
+            string argumentKind = positional ? "positional" : "keyword-only";
+            string separator;
+            switch (names.Length) {
+                case 1:
+                    separator = string.Empty;
+                    break;
+                case 2:
+                    separator = " and ";
+                    break;
+                default:
+                    separator = ", and ";
+                    break;
+            }
+
+            string formattedNames = names.Length switch {
+                1 => $"'{names[0]}'",
+                2 => $"'{names[0]}'{separator}'{names[1]}'",
+                _ => $"'{string.Join("', '", names, 0, names.Length - 1)}'{separator}'{names[^1]}'"
+            };
+
+            return TypeError(
+                "{0}() missing {1} required {2} argument{3}: {4}",
+                function.__name__,
+                names.Length,
+                argumentKind,
+                names.Length == 1 ? string.Empty : "s",
+                formattedNames);
+        }
+
+        public static Exception TooManyPositionalArgumentsError(
+            PythonFunction function,
+            int providedPositional,
+            int providedKeywordOnly) {
+            if (providedKeywordOnly == 0) {
+                return function.BadArgumentError(providedPositional);
+            }
+
+            return TypeError(
+                "{0}() takes {1} positional argument{2} but {3} positional arguments (and {4} keyword-only argument{5}) were given",
+                function.__name__,
+                function.NormalArgumentCount,
+                function.NormalArgumentCount == 1 ? string.Empty : "s",
+                providedPositional,
+                providedKeywordOnly,
+                providedKeywordOnly == 1 ? string.Empty : "s");
+        }
+
         public static Exception UnexpectedKeywordArgumentError(PythonFunction function, string? name) {
             return TypeError("{0}() got an unexpected keyword argument '{1}'", function.__name__, name);
         }
@@ -6264,14 +6330,32 @@ namespace IronPython.Runtime.Operations {
             return PythonOps.AttributeError("unreadable attribute");
         }
 
+        public static Exception UnreadableProperty(
+            CodeContext context,
+            PythonProperty property,
+            object instance)
+            => property.PropertyDescriptorError(context, instance, "getter");
+
 
         public static Exception/*!*/ UnsetableProperty() {
             return PythonOps.AttributeError("readonly attribute");
         }
 
+        public static Exception UnsetableProperty(
+            CodeContext context,
+            PythonProperty property,
+            object instance)
+            => property.PropertyDescriptorError(context, instance, "setter");
+
         public static Exception/*!*/ UndeletableProperty() {
             return PythonOps.AttributeError("undeletable attribute");
         }
+
+        public static Exception UndeletableProperty(
+            CodeContext context,
+            PythonProperty property,
+            object instance)
+            => property.PropertyDescriptorError(context, instance, "deleter");
 
         internal static Exception Warning(string message) => new WarningException(message);
         public static Exception Warning(string format, params object?[] args) => new WarningException(string.Format(format, args));
