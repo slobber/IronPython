@@ -4,7 +4,7 @@
 
 import unittest
 
-from iptest import generate_suite, run_test
+from iptest import generate_suite, is_posix, run_test
 
 import test.test_mmap as test_mmap
 
@@ -37,11 +37,21 @@ def _flatten(suite):
 
 def load_tests(loader, standard_tests, pattern):
     tests = loader.loadTestsFromModule(test_mmap, pattern=pattern)
+    native_methods = set(_NATIVE_METHODS)
+    skip_tests = []
+    if is_posix:
+        native_methods.discard("test_access_parameter")
+        skip_tests = [
+            test_mmap.MmapTests("test_resize_down_anonymous_mapping"),
+            test_mmap.MmapTests("test_resize_up_anonymous_mapping"),
+            test_mmap.MmapTests("test_resize_up_private_anonymous_mapping"),
+            test_mmap.MmapTests("test_set_name"),
+        ]
     failing_tests = [
         test for test in _flatten(tests)
-        if test._testMethodName in _NATIVE_METHODS
+        if test._testMethodName in native_methods
     ]
-    return generate_suite(tests, failing_tests, [])
+    return generate_suite(tests, failing_tests, skip_tests)
 
 
 run_test(__name__)

@@ -7,12 +7,25 @@
 ##
 
 import sys
+import unittest
 
 from iptest import is_ironpython, generate_suite, run_test
 
-import test.test_regrtest
+from test import support
+
+
+class _SubprocessUnavailable(unittest.TestCase):
+    @unittest.skip("test module requires POSIX subprocess support")
+    def test_regrtest_requires_subprocess(self):
+        pass
+
 
 def load_tests(loader, standard_tests, pattern):
+    if not support.has_subprocess_support:
+        return loader.loadTestsFromTestCase(_SubprocessUnavailable)
+
+    import test.test_regrtest
+
     tests = loader.loadTestsFromModule(test.test_regrtest, pattern=pattern)
 
     if is_ironpython:
