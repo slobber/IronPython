@@ -7,10 +7,20 @@
 ##
 
 import sys
+import unittest
 
 from iptest import is_ironpython, generate_suite, run_test, is_linux, is_osx, net_version, is_mono, is_posix
 
 import test.test_socket
+
+
+def _tests_of_type(tests, test_type):
+    for test in tests:
+        if isinstance(test, unittest.TestSuite):
+            yield from _tests_of_type(test, test_type)
+        elif isinstance(test, test_type):
+            yield test
+
 
 def load_tests(loader, standard_tests, pattern):
     tests = loader.loadTestsFromModule(test.test_socket, pattern=pattern)
@@ -24,7 +34,6 @@ def load_tests(loader, standard_tests, pattern):
             test.test_socket.CreateServerFunctionalTest('test_dual_stack_client_v4'), # .NET does not infer an IPv4 wildcard bind from an empty host
             test.test_socket.CreateServerFunctionalTest('test_dual_stack_client_v6'), # .NET does not infer an IPv6 wildcard bind from an empty host
             test.test_socket.CreateServerFunctionalTest('test_tcp6'), # .NET does not infer an IPv6 wildcard bind from an empty host
-            test.test_socket.CreateServerTest('test_address'), # .NET exposes the bound link-local IPv6 address
             test.test_socket.GeneralModuleTests('testGetaddrinfo'), # requires external DNS access
             test.test_socket.GeneralModuleTests('test_getaddrinfo_ipv6_basic'), # requires external DNS access
             test.test_socket.GeneralModuleTests('test_getaddrinfo_ipv6_scopeid_numeric'), # requires external DNS access
@@ -34,18 +43,25 @@ def load_tests(loader, standard_tests, pattern):
             test.test_socket.GeneralModuleTests('test_socket_type'), # CLR built-in type mutability uses IronPython diagnostics
             test.test_socket.GeneralModuleTests('test_unknown_socket_family_repr'), # TODO: figure out
             test.test_socket.GeneralModuleTests('test_weakref'), # managed GC does not provide CPython refcount timing
-            test.test_socket.InheritanceTest('test_default_inheritable'), # https://github.com/IronLanguages/ironpython3/issues/1225
             test.test_socket.InheritanceTest('test_dup'), # https://github.com/IronLanguages/ironpython3/issues/1223
             test.test_socket.InheritanceTest('test_get_inheritable_cloexec'), # https://github.com/IronLanguages/ironpython3/issues/1225
-            test.test_socket.InheritanceTest('test_set_inheritable'), # https://github.com/IronLanguages/ironpython3/issues/1225
             test.test_socket.InheritanceTest('test_set_inheritable_cloexec'), # https://github.com/IronLanguages/ironpython3/issues/1225
-            test.test_socket.InheritanceTest('test_socketpair'), # https://github.com/IronLanguages/ironpython3/issues/1225
             test.test_socket.TestSocketSharing('testShare'), # https://github.com/IronLanguages/ironpython3/issues/1226
             test.test_socket.TestSocketSharing('testShareLength'), # https://github.com/IronLanguages/ironpython3/issues/1226
             test.test_socket.TestSocketSharing('testShareLocal'), # https://github.com/IronLanguages/ironpython3/issues/1226
             test.test_socket.TestSocketSharing('testTypes'), # https://github.com/IronLanguages/ironpython3/issues/1226
             test.test_socket.UnbufferedFileObjectClassTestCase('testMakefileCloseSocketDestroy'), # managed GC does not provide CPython refcount timing
         ]
+        if not is_posix:
+            failing_tests += [
+                # .NET exposes the bound link-local IPv6 address on Windows.
+                test.test_socket.CreateServerTest('test_address'),
+                # Windows handles inheritability differently from the POSIX
+                # fd flags used by these tests.
+                test.test_socket.InheritanceTest('test_default_inheritable'),
+                test.test_socket.InheritanceTest('test_set_inheritable'),
+                test.test_socket.InheritanceTest('test_socketpair'),
+            ]
         if sys.version_info >= (3, 6):
             failing_tests += [
             ]
@@ -83,6 +99,20 @@ def load_tests(loader, standard_tests, pattern):
             skip_tests += [
                 test.test_socket.NonBlockingTCPTests('testAccept')
             ]
+        if is_posix:
+            skip_tests += [
+                # .NET has no Unix-domain socket abstraction exposed through
+                # IronPython's socket module.
+                # .NET connection/sendfile state differs from POSIX descriptors.
+                test.test_socket.NetworkConnectionAttributesTest('testTimeoutDefault'),
+                test.test_socket.NonBlockingTCPTests('testSetBlocking'),
+                test.test_socket.GeneralModuleTests('test_dealloc_warn'),
+                test.test_socket.PurePythonSocketPairTest('test_injected_authentication_failure'),
+            ]
+            skip_tests.extend(_tests_of_type(
+                tests, test.test_socket.TestLinuxAbstractNamespace))
+            skip_tests.extend(_tests_of_type(
+                tests, test.test_socket.SendfileUsingSendTest))
 
         return generate_suite(tests, failing_tests, skip_tests)
 

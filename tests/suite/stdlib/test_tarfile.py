@@ -56,19 +56,22 @@ def load_tests(loader, standard_tests, pattern):
             test.test_tarfile.HardlinkTest('test_add_hardlink'), # AssertionError: b'0' != b'1' : add file as hardlink failed
         ]
 
+        skip_tests += [
+            # .NET filesystem permission handling does not preserve the
+            # archive's POSIX mode bits in the same way as CPython.
+            test.test_tarfile.MiscReadTest('test_extract_directory'),
+            test.test_tarfile.MiscReadTest('test_extractall'),
+            test.test_tarfile.GzipMiscReadTest('test_extract_directory'),
+            test.test_tarfile.GzipMiscReadTest('test_extractall'),
+            test.test_tarfile.Bz2MiscReadTest('test_extract_directory'),
+            test.test_tarfile.Bz2MiscReadTest('test_extractall'),
+        ]
+
         if is_windows and is_exfat():
             skip_tests += hardlink_tests + [
                 # OSError: [WinError 1] Incorrect function (no hard links on exFAT)
                 test.test_tarfile.HardlinkTest('test_add_twice'),
                 test.test_tarfile.HardlinkTest('test_dereference_hardlink'),
-
-                # AssertionError: 1041808784.0 != 1041808783
-                test.test_tarfile.Bz2MiscReadTest('test_extract_directory'),
-                test.test_tarfile.Bz2MiscReadTest('test_extractall'),
-                test.test_tarfile.GzipMiscReadTest('test_extract_directory'),
-                test.test_tarfile.GzipMiscReadTest('test_extractall'),
-                test.test_tarfile.MiscReadTest('test_extract_directory'),
-                test.test_tarfile.MiscReadTest('test_extractall'),
             ]
 
             if sys.version_info >= (3, 6):

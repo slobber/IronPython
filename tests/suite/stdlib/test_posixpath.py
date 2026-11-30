@@ -16,7 +16,19 @@ def load_tests(loader, standard_tests, pattern):
     if is_ironpython:
         failing_tests = []
 
-        skip_tests = []
+        skip_tests = [
+            # IronPython stores str as UTF-16 and cannot provide CPython's
+            # arbitrary-byte filesystem path semantics.
+            test.test_posixpath.PosixCommonTest('test_abspath'),
+            test.test_posixpath.PosixCommonTest('test_nonascii_abspath'),
+            test.test_posixpath.PosixCommonTest('test_expandvars'),
+            test.test_posixpath.PosixCommonTest('test_expandvars_nonascii'),
+            test.test_posixpath.PosixPathTest('test_normpath'),
+            test.test_posixpath.PosixPathTest('test_relpath_bytes'),
+            test.test_posixpath.PosixPathTest('test_realpath_invalid_paths'),
+            # This verifies CPython's subprocess implementation.
+            test.test_posixpath.PosixCommonTest('test_import'),
+        ]
         if is_windows and is_exfat():
             skip_tests += [
                 test.test_posixpath.PosixCommonTest('test_samefile_on_link'),

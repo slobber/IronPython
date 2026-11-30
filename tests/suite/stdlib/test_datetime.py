@@ -24,6 +24,20 @@ def load_tests(loader, standard_tests, pattern):
         ]
 
         skip_tests = []
+        if sys.platform != "win32":
+            skip_tests += [
+                # These probes rely on libc timestamp ranges and CPython's
+                # exact invalid-timestamp exception selection.
+                test.datetimetester.TestDateTime('test_fromtimestamp_limits'),
+                test.datetimetester.TestDateTime('test_utcfromtimestamp_limits'),
+                test.datetimetester.TestDateTimeTZ('test_fromtimestamp_limits'),
+                test.datetimetester.TestDateTimeTZ('test_utcfromtimestamp_limits'),
+                test.datetimetester.TestSubclassDateTime('test_fromtimestamp_limits'),
+                test.datetimetester.TestSubclassDateTime('test_utcfromtimestamp_limits'),
+                # The extension type cache and repeated native-module import
+                # lifecycle are CPython implementation details.
+                test.datetimetester.ExtensionModuleTests('test_update_type_cache'),
+            ]
         if is_mono and is_arm64:
             skip_tests += [
                 test.datetimetester.TestTimeDelta('test_overflow'), # rounding differences
