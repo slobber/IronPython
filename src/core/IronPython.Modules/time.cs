@@ -246,7 +246,7 @@ namespace IronPython.Modules {
             }
         }
 
-        public static void sleep(object seconds) {
+        public static void sleep([NotNone] object seconds) {
             double tm;
             try {
                 tm = Converter.ConvertToDouble(seconds);
@@ -993,7 +993,7 @@ namespace IronPython.Modules {
                 string? zone,
                 object? gmtoff)
                 : base(
-                    new object[] {
+                    new object?[] {
                         sequence[0],
                         sequence[1],
                         sequence[2],
@@ -1054,7 +1054,7 @@ namespace IronPython.Modules {
                 object? gmtoff = count == 11 ? sequence[10] : null;
                 if (dict is not null) {
                     foreach (object keyObject in dict.Keys) {
-                        string key = keyObject as string;
+                        string? key = keyObject as string;
                         if (key is null
                             || key is not ("tm_zone" or "tm_gmtoff")
                             || key == "tm_zone" && count >= 10
@@ -1110,7 +1110,7 @@ namespace IronPython.Modules {
 
             public struct_time __deepcopy__(
                 CodeContext context,
-                object memo) {
+                [NotNone] object memo) {
                 object copy = Importer.ImportModule(context, null, "copy", false, 0);
                 object deepcopy = PythonOps.GetBoundAttr(context, copy, "deepcopy");
                 var values = new object[_data.Length];
@@ -1138,7 +1138,7 @@ namespace IronPython.Modules {
                 string? zone = _tmZone;
                 object? gmtoff = _tmGmtoff;
                 foreach (object keyObject in kwargs.Keys) {
-                    string key = keyObject as string;
+                    string? key = keyObject as string;
                     int index = Array.IndexOf(
                         new[] {
                             "tm_year", "tm_mon", "tm_mday", "tm_hour", "tm_min",

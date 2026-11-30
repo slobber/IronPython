@@ -148,8 +148,8 @@ namespace IronPython.Runtime {
         private static int _builtinProfileScopeDepth;
         private Debugging.TracePipeline _tracePipeline;
         private readonly Microsoft.Scripting.Utils.ThreadLocal<PythonTracebackListener> _tracebackListeners = new Microsoft.Scripting.Utils.ThreadLocal<PythonTracebackListener>();
-        private object? _allThreadsTrace;
-        private object? _allThreadsProfile;
+        private object _allThreadsTrace;
+        private object _allThreadsProfile;
         private int _tracebackListenersCount;
 
         internal FunctionCode.CodeList _allCodes;

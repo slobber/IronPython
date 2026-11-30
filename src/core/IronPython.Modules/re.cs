@@ -101,7 +101,7 @@ namespace IronPython.Modules {
             StringBuilder? sb = null;
             for (int i = 0; i < text.Length; i++) {
                 char ch = text[i];
-                if (special.IndexOf(ch) >= 0) {
+                if (special.Contains(ch)) {
                     if (sb is null) {
                         sb = new StringBuilder(text.Length + 1);
                         sb.Append(text, 0, i);

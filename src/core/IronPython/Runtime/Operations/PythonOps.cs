@@ -402,7 +402,7 @@ namespace IronPython.Runtime.Operations {
             if (res is string || res is Extensible<string> || res is Bytes) return true;
 
             if (path is not null
-                && TryGetBoundAttr(context, path, "__fspath__", out object fsPath)
+                && TryGetBoundAttr(context, path, "__fspath__", out object? fsPath)
                 && fsPath is not null
                 && IsCallable(context, fsPath)) {
                 res = PythonCalls.Call(context, fsPath);
@@ -3521,7 +3521,7 @@ namespace IronPython.Runtime.Operations {
                 // TODO: allow CLR exceptions as a cause
 
                 if (cause is PythonType ptCause && typeof(PythonExceptions.BaseException).IsAssignableFrom(ptCause.UnderlyingSystemType)) {
-                    object called = PythonCalls.Call(context, ptCause);
+                    object? called = PythonCalls.Call(context, ptCause);
                     if (called is PythonExceptions.BaseException calledException) {
                         return calledException;
                     }
@@ -5582,7 +5582,7 @@ namespace IronPython.Runtime.Operations {
         public static object LookupNameFromCurrentFrame(string name) {
             TraceBackFrame frame =
                 SysModule._getframeImpl(DefaultContext.Default);
-            return LookupName(frame.Context, name);
+            return LookupName(frame.Context, name)!;
         }
 
         /// <summary>

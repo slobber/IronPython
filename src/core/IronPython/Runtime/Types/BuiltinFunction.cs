@@ -5,6 +5,7 @@
 using System.Linq.Expressions;
 
 using System;
+using System.Buffers;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -38,6 +39,9 @@ namespace IronPython.Runtime.Types {
     /// </summary>    
     [PythonType("builtin_function_or_method"), DontMapGetMemberNamesToDir]
     public partial class BuiltinFunction : PythonTypeSlot, ICodeFormattable, IDynamicMetaObjectProvider, IDelegateConvertible, IFastInvokable {
+        private static readonly SearchValues<char> s_newLineSearchValues =
+            SearchValues.Create("\r\n");
+
         internal readonly BuiltinFunctionData/*!*/ _data;            // information describing the BuiltinFunction
         internal readonly object _instance;                          // the bound instance or null if unbound
         private static readonly object _noInstance = new object();
@@ -687,7 +691,7 @@ namespace IronPython.Runtime.Types {
         public string __text_signature__ {
             get {
                 string firstLine = __doc__;
-                int newline = firstLine.IndexOfAny(new[] { '\r', '\n' });
+                int newline = firstLine.AsSpan().IndexOfAny(s_newLineSearchValues);
                 if (newline >= 0) {
                     firstLine = firstLine.Substring(0, newline);
                 }

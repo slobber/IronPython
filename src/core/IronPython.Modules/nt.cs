@@ -574,7 +574,7 @@ namespace IronPython.Modules {
             }
         }
 
-        public static void fsync(CodeContext context, object fdObject) {
+        public static void fsync(CodeContext context, [NotNone] object fdObject) {
             if (fdObject is bool) {
                 PythonOps.WarnWithStackLevel(
                     context,
@@ -965,8 +965,8 @@ namespace IronPython.Modules {
                 throw PythonOps.TypeError(
                     "symlink() takes at most 3 positional arguments");
             }
-            if (!TryGetSymlinkArgument(kwargs, args, 0, "src", out object src)
-                || !TryGetSymlinkArgument(kwargs, args, 1, "dst", out object dst)) {
+            if (!TryGetSymlinkArgument(kwargs, args, 0, "src", out object? src)
+                || !TryGetSymlinkArgument(kwargs, args, 1, "dst", out object? dst)) {
                 throw PythonOps.TypeError(
                     "symlink() missing required argument");
             }
@@ -975,9 +975,9 @@ namespace IronPython.Modules {
                 args,
                 2,
                 "target_is_directory",
-                out object target)
+                out object? target)
                 && Converter.ConvertToBoolean(target);
-            if (kwargs.TryGetValue("dir_fd", out object dirFd)
+            if (kwargs.TryGetValue("dir_fd", out object? dirFd)
                 && dirFd is not null) {
                 throw PythonOps.NotImplementedError(
                     "dir_fd unavailable on this platform");
@@ -994,7 +994,7 @@ namespace IronPython.Modules {
             object[] args,
             int index,
             string name,
-            out object value) {
+            out object? value) {
             bool hasPositional = index < args.Length;
             bool hasKeyword = kwargs.TryGetValue(name, out value);
             if (hasPositional && hasKeyword) {
@@ -1159,7 +1159,7 @@ namespace IronPython.Modules {
                     args,
                     0,
                     "path",
-                    out object pathValue)) {
+                    out object? pathValue)) {
                 throw PythonOps.TypeError(
                     "open() missing required argument: 'path'");
             }
@@ -1168,7 +1168,7 @@ namespace IronPython.Modules {
                     args,
                     1,
                     "flags",
-                    out object flagsValue)) {
+                    out object? flagsValue)) {
                 throw PythonOps.TypeError(
                     "open() missing required argument: 'flags'");
             }
@@ -1182,10 +1182,10 @@ namespace IronPython.Modules {
                 args,
                 2,
                 "mode",
-                out object modeValue)
-                ? [modeValue]
+                out object? modeValue)
+                ? [modeValue!]
                 : [];
-            if (kwargs.TryGetValue("dir_fd", out object dirFd)
+            if (kwargs.TryGetValue("dir_fd", out object? dirFd)
                 && dirFd is not null) {
                 throw PythonOps.NotImplementedError(
                     "dir_fd unavailable on this platform");
@@ -1203,7 +1203,7 @@ namespace IronPython.Modules {
             object[] args,
             int index,
             string name,
-            out object value) {
+            out object? value) {
             bool hasPositional = index < args.Length;
             bool hasKeyword = kwargs.TryGetValue(name, out value);
             if (hasPositional && hasKeyword) {
@@ -1371,7 +1371,7 @@ namespace IronPython.Modules {
 
         public static void putenv([NotNone] string name, [NotNone] string value) {
             ValidateEnvironmentName(name);
-            if (value.IndexOf('\0') >= 0 || value.Length >= 32768) {
+            if (value.Contains('\0') || value.Length >= 32768) {
                 throw PythonOps.ValueError(
                     "illegal environment variable value");
             }
@@ -1676,7 +1676,7 @@ namespace IronPython.Modules {
                             argument,
                             "elements of 'args'",
                             methodname);
-                        if (converted.IndexOf('\0') >= 0) {
+                        if (converted.Contains('\0')) {
                             throw PythonOps.ValueError(
                                 "embedded null character");
                         }
@@ -1705,9 +1705,9 @@ namespace IronPython.Modules {
                 strKey = ConvertToFsString(context, kvp.Key, "environment variable name", "spawnve");
                 strValue = ConvertToFsString(context, kvp.Value, "environment variable value", "spawnve");
                 if (strKey.Length == 0
-                    || strKey.IndexOf('=') >= 0
-                    || strKey.IndexOf('\0') >= 0
-                    || strValue.IndexOf('\0') >= 0) {
+                    || strKey.Contains('=')
+                    || strKey.Contains('\0')
+                    || strValue.Contains('\0')) {
                     throw PythonOps.ValueError(
                         "illegal environment variable name or value");
                 }
@@ -1815,7 +1815,7 @@ namespace IronPython.Modules {
                     elapsed,
                 };
                 foreach (object keyObject in kwargs.Keys) {
-                    string key = keyObject as string;
+                    string? key = keyObject as string;
                     int index = Array.IndexOf(
                         new[] {
                             "user",
@@ -1924,7 +1924,7 @@ namespace IronPython.Modules {
                     throw PythonOps.TypeError($"os.stat_result() takes an at least {n_sequence_fields}-sequence ({statResult.Length}-sequence given)");
                 }
                 if (dict is not null) {
-                    string[] fieldNames = {
+                    string?[] fieldNames = {
                         "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid",
                         "st_gid", "st_size",
                         null, null, null,
@@ -1933,7 +1933,7 @@ namespace IronPython.Modules {
                         "st_blksize", "st_blocks", "st_rdev",
                     };
                     foreach (object keyObject in dict.Keys) {
-                        string key = keyObject as string;
+                        string? key = keyObject as string;
                         int index = Array.IndexOf(fieldNames, key);
                         if (key is not null && index >= 0 && index < statResult.Length) {
                             throw PythonOps.TypeError(
@@ -2078,7 +2078,7 @@ namespace IronPython.Modules {
                 timeDict["st_atime_ns"] = st_atime_ns;
                 timeDict["st_mtime_ns"] = st_mtime_ns;
                 timeDict["st_ctime_ns"] = st_ctime_ns;
-                if (st_file_attributes is not null) {
+                if (OperatingSystem.IsWindows() && st_file_attributes is not null) {
                     timeDict["st_file_attributes"] = st_file_attributes;
                 }
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
@@ -2567,8 +2567,8 @@ namespace IronPython.Modules {
         private static void ValidateEnvironmentName(string name) {
             if (name.Length == 0
                 || name.Length >= 32768
-                || name.IndexOf('=') >= 0
-                || name.IndexOf('\0') >= 0) {
+                || name.Contains('=')
+                || name.Contains('\0')) {
                 throw PythonOps.ValueError(
                     "illegal environment variable name");
             }
@@ -2731,7 +2731,7 @@ namespace IronPython.Modules {
             return res;
         }
 
-        public static object waitstatus_to_exitcode(object status) {
+        public static object waitstatus_to_exitcode([NotNone] object status) {
             if (status is double or float or decimal) {
                 throw PythonOps.TypeError(
                     "'{0}' object cannot be interpreted as an integer",

@@ -860,9 +860,9 @@ namespace IronPython.Runtime.Types {
         public void Dispose() { }
 
         public PythonTuple __reduce__(CodeContext context) {
-            context.TryLookupBuiltin("iter", out object iter);
+            context.TryLookupBuiltin("iter", out object? iter);
             return PythonTuple.MakeTuple(
-                iter,
+                iter!,
                 PythonTuple.MakeTuple(
                     _index < 0
                         ? PythonTuple.MakeTuple(_item)

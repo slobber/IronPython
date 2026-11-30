@@ -22,7 +22,7 @@ namespace IronPython.Modules {
             private readonly CodeContext _context;
             private readonly List<LexiconEntry> _entries = [];
 
-            public Scanner(CodeContext context, object lexicon, int flags = 0) {
+            public Scanner(CodeContext context, [NotNone] object lexicon, int flags = 0) {
                 _context = context;
                 this.lexicon = lexicon;
 
@@ -49,7 +49,7 @@ namespace IronPython.Modules {
 
             public Match? match { get; private set; }
 
-            public PythonTuple scan(object @string) {
+            public PythonTuple scan([NotNone] object @string) {
                 var result = new PythonList();
                 int position = 0;
                 int length = GetInputLength(@string);

@@ -71,7 +71,7 @@ namespace IronPython.Modules {
                     }
                     return null!;
                 }
-                return _source.GetBuffer(flags, throwOnError);
+                return _source.GetBuffer(flags, throwOnError)!;
             }
 
             private void CheckReleased() {
@@ -81,7 +81,7 @@ namespace IronPython.Modules {
                 }
             }
 
-            WeakRefTracker IWeakReferenceable.GetWeakRef() => _weakref;
+            WeakRefTracker IWeakReferenceable.GetWeakRef() => _weakref!;
 
             bool IWeakReferenceable.SetWeakRef(WeakRefTracker value) {
                 _weakref = value;

@@ -45,10 +45,14 @@ namespace IronPython.Runtime {
         private readonly bool _isFContig;
         private bool _releasing;
 
-        private int ByteLength
-            => _itemSize == 0
+        private int ByteLength {
+            get {
+                CheckBuffer();
+                return _itemSize == 0
                 ? _buffer.AsReadOnlySpan().Length - _offset
                 : checked(_itemSize * _numItems);
+            }
+        }
 
         /// <seealso href="https://docs.python.org/3/c-api/memoryview.html#c.PyMemoryView_FromObject"/>
         public MemoryView(
@@ -810,7 +814,7 @@ namespace IronPython.Runtime {
             UnpackBytes(typecode, value, _buffer!.AsSpan().Slice(offset, _itemSize));
         }
 
-        public object? this[object index] {
+        public object? this[[NotNone] object index] {
             get {
                 return this[ConvertIndex(index)];
             }

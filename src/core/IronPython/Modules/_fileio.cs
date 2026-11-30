@@ -376,7 +376,7 @@ namespace IronPython.Modules {
                 }
                 try {
                     EnsureDescriptorOpen();
-                } catch (Exception exception) {
+                } catch (Exception) {
                     _closed = true;
                     if (!_closefd) {
                         return;

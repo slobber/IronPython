@@ -100,7 +100,7 @@ For flag values, ored together, see module documentation.")]
                         context,
                         sound,
                         "__fspath__",
-                        out object fsPath)) {
+                        out object? fsPath)) {
                     soundPath = PythonCalls.Call(context, fsPath) as string
                         ?? throw PythonOps.TypeError(
                             "__fspath__() must return a str");

@@ -449,12 +449,12 @@ namespace IronPython.Runtime {
 
             try {
                 for (int i = 0; i < _data.Length; i += 2) {
-                    hash1 = ((hash1 << 27) + ((hash2 + 1) << 1) + (hash1 >> 5)) ^ dlg(_data[i], ref dlg);
+                    hash1 = ((hash1 << 27) + ((hash2 + 1) << 1) + (hash1 >> 5)) ^ dlg(_data[i]!, ref dlg);
 
                     if (i == _data.Length - 1) {
                         break;
                     }
-                    hash2 = ((hash2 << 5) + ((hash1 - 1) >> 1) + (hash2 >> 27)) ^ dlg(_data[i + 1], ref dlg);
+                    hash2 = ((hash2 << 5) + ((hash1 - 1) >> 1) + (hash2 >> 27)) ^ dlg(_data[i + 1]!, ref dlg);
                 }
                 return hash1 + (hash2 * 1566083941);
             } finally {

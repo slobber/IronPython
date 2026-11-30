@@ -62,7 +62,7 @@ namespace IronPython.Runtime {
         /// </summary>
         internal static StringFormatSpec/*!*/ FromString(
             string/*!*/ formatSpec,
-            string? objectType = null) {
+            string objectType = null) {
             Assert.NotNull(formatSpec);
 
             char? fill = null, sign = null, align = null, type = null;
@@ -271,7 +271,7 @@ namespace IronPython.Runtime {
 
         private static Exception InvalidFormatSpecifier(
             string formatSpec,
-            string? objectType) {
+            string objectType) {
             return objectType is null
                 ? PythonOps.ValueError(
                     "Invalid format specifier '{0}'",

@@ -15,7 +15,7 @@ namespace IronPython.Modules {
         public partial class Pattern {
             public ScannerView scanner(
                 CodeContext context,
-                object @string,
+                [NotNone] object @string,
                 int pos = 0,
                 int endpos = -1) {
                 string input = ValidateString(@string);

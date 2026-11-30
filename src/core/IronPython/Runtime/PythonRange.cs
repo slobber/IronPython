@@ -33,9 +33,9 @@ namespace IronPython.Runtime {
 
         public static PythonRange __new__(
             CodeContext context,
-            PythonType cls,
+            [NotNone] PythonType cls,
             [ParamDictionary] IDictionary<object, object> kwargs,
-            params object[] args) {
+            [NotNone] params object[] args) {
             if (kwargs.Count != 0) {
                 throw PythonOps.TypeError("range() takes no keyword arguments");
             }

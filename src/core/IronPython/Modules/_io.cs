@@ -945,7 +945,7 @@ namespace IronPython.Modules {
                 object raw,
                 int buffer_size,
                 object extra,
-                params object[] remaining) {
+                [NotNone] params object[] remaining) {
                 throw PythonOps.TypeError(
                     "BufferedReader() takes at most 2 arguments ({0} given)",
                     remaining.Length + 4);
@@ -1538,7 +1538,7 @@ namespace IronPython.Modules {
                 object raw,
                 int buffer_size,
                 object extra,
-                params object[] remaining) {
+                [NotNone] params object[] remaining) {
                 throw PythonOps.TypeError(
                     "BufferedWriter() takes at most 2 arguments ({0} given)",
                     remaining.Length + 4);
@@ -1922,7 +1922,7 @@ namespace IronPython.Modules {
                 object raw,
                 int buffer_size,
                 object extra,
-                params object[] remaining) {
+                [NotNone] params object[] remaining) {
                 throw PythonOps.TypeError(
                     "BufferedRandom() takes at most 2 arguments ({0} given)",
                     remaining.Length + 4);

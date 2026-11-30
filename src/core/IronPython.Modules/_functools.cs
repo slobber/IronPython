@@ -427,7 +427,7 @@ namespace IronPython.Modules {
                         context,
                         parameterType,
                         "obj",
-                        parameterKind);
+                        parameterKind)!;
                     object signatureType = PythonOps.GetBoundAttr(
                         context,
                         inspect,
@@ -435,7 +435,7 @@ namespace IronPython.Modules {
                     return PythonCalls.Call(
                         context,
                         signatureType,
-                        PythonTuple.MakeTuple(parameter));
+                        PythonTuple.MakeTuple(parameter))!;
                 }
             }
 
