@@ -758,6 +758,9 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
 
         public static int getrefcount(object value) => 1;
 
+        public static bool is_finalizing()
+            => PythonContext.IsFinalizing;
+
         [SupportedOSPlatform("windows"), PythonHidden(PlatformsAttribute.PlatformFamily.Unix)]
         public static PythonTuple getwindowsversion()
             => windows_version.GetWindowsVersion();

@@ -151,6 +151,7 @@ namespace IronPython.Runtime {
         private object _allThreadsTrace;
         private object _allThreadsProfile;
         private int _tracebackListenersCount;
+        private static int _isFinalizing;
 
         internal FunctionCode.CodeList _allCodes;
         internal readonly object _codeCleanupLock = new object();
@@ -1444,8 +1445,12 @@ namespace IronPython.Runtime {
             SetSystemStateValue("path", new PythonList(SharedContext, paths));
         }
 
+        internal static bool IsFinalizing
+            => Volatile.Read(ref _isFinalizing) != 0;
+
         public override void Shutdown() {
             object callable;
+            Interlocked.Exchange(ref _isFinalizing, 1);
 
 #if FEATURE_ASSEMBLY_RESOLVE && FEATURE_FILESYSTEM
             UnhookAssemblyResolve();
