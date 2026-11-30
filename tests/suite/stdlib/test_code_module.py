@@ -14,7 +14,14 @@ def load_tests(loader, standard_tests, pattern):
     tests = loader.loadTestsFromModule(test.test_code_module, pattern=pattern)
 
     if is_ironpython:
-        return generate_suite(tests, [], [])
+        failing_tests = [
+            # IronPython tracebacks retain source lines and its InteractiveConsole
+            # drives the mock stream through the normal displayhook.
+            test.test_code_module.TestInteractiveConsole('test_cause_tb'),
+            test.test_code_module.TestInteractiveConsole('test_context_tb'),
+            test.test_code_module.TestInteractiveConsole('test_sysexcepthook'),
+        ]
+        return generate_suite(tests, failing_tests, [])
 
     else:
         return tests

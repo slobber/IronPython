@@ -429,6 +429,32 @@ namespace IronPython.Tests {
         }
 
         [Test]
+        public void SupportsUnpackingInComprehensions() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "list_result = [*values for values in ([1, 2], [], [3])]\n" +
+                "set_result = {*values for values in ([1, 2], [2, 3])}\n" +
+                "dict_result = {**value for value in ({'a': 1}, {'b': 2})}\n" +
+                "generator_result = list(\n" +
+                "    *value for value in ([1, 2], [], [3])\n" +
+                ")\n" +
+                "type Recursive = dict[str, Recursive]\n" +
+                "unpacking_ok = (\n" +
+                "    list_result == [1, 2, 3]\n" +
+                "    and set_result == {1, 2, 3}\n" +
+                "    and dict_result == {'a': 1, 'b': 2}\n" +
+                "    and generator_result == [1, 2, 3]\n" +
+                "    and Recursive.__name__ == 'Recursive'\n" +
+                ")\n",
+                scope);
+
+            Assert.That(
+                scope.GetVariable<bool>("unpacking_ok"),
+                Is.True);
+        }
+
+        [Test]
         public void TypeParametersAreNotInheritedOrRecursive() {
             ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();

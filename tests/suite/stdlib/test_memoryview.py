@@ -11,7 +11,6 @@ import test.test_memoryview as test_memoryview
 
 _INTERNAL_METHODS = {
     "test_buffer_reference_loop",
-    "test_complex_types",
     "test_gc",
     "test_hash_use_after_free",
     "test_racing_getbuf_and_releasebuf",

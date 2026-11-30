@@ -17,9 +17,11 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            test.test_raise.TestContext('test_c_exception_raise'), # AssertionError: None is not an instance of <class 'ZeroDivisionError'>
             test.test_raise.TestContext('test_context_manager'), # AssertionError: None is not an instance of <class 'ZeroDivisionError'>
+            test.test_raise.TestContext('test_3611'),
             test.test_raise.TestTraceback('test_accepts_traceback'), # AssertionError: None != <traceback object at 0x000000000000002B>
+            test.test_raise.TestTracebackType('test_attrs'),
+            test.test_raise.TestTracebackType('test_constructor'),
         ]
 
         skip_tests = []

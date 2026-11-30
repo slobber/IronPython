@@ -29,6 +29,7 @@ def load_tests(loader, standard_tests, pattern):
             test.test_dict.DictTest('test_update_type_error'), # CPython exception notes and wording
             test.test_dict.DictTest('test_reversed_dict_keys_changed_during_iteration'), # CPython table-position diagnostics
             test.test_dict.DictTest('test_unhashable_key'), # CPython dict-specific key error wording
+            test.test_dict.FrozenDictTests('test_hash'), # .NET tuple hashing reports the outer tuple for nested unhashable values
         ]
 
         skip_tests = []

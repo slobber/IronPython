@@ -23,42 +23,27 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            _existing_case(test.test_typing, 'GenericTests', 'test_generic_hashes'), # https://github.com/IronLanguages/ironpython3/issues/30
-            _existing_case(test.test_typing, 'GenericTests', 'test_repr_2'), # https://github.com/IronLanguages/ironpython3/issues/30
-            _existing_case(test.test_typing, 'GenericTests', 'test_parameterized_slots_dict'), # TypeError: slots must be one string or a list of strings
-            _existing_case(test.test_typing, 'GenericTests', 'test_type_erasure_special'), # TypeError: Parameterized Tuple cannot be used with isinstance().
-            _existing_case(test.test_typing, 'IOTests', 'test_io_submodule'), # ImportError: Cannot import name __name__
-            _existing_case(test.test_typing, 'RETests', 'test_basics'), # TypeError: issubclass(): _TypeAlias is not a class nor a tuple of classes
-            _existing_case(test.test_typing, 'RETests', 'test_cannot_subclass'), # AssertionError
-            _existing_case(test.test_typing, 'RETests', 'test_re_submodule'), # ImportError: Cannot import name __name__
-
-            # TypeError: Parameterized generics cannot be used with class or instance checks
-            _existing_case(test.test_typing, 'CollectionsAbcTests', 'test_chainmap_instantiation'),
-            _existing_case(test.test_typing, 'CollectionsAbcTests', 'test_counter_instantiation'),
-            _existing_case(test.test_typing, 'CollectionsAbcTests', 'test_defaultdict_instantiation'),
-            _existing_case(test.test_typing, 'CollectionsAbcTests', 'test_deque_instantiation'),
-            _existing_case(test.test_typing, 'CollectionsAbcTests', 'test_subclassing'),
-            _existing_case(test.test_typing, 'GenericTests', 'test_copy_generic_instances'),
-            _existing_case(test.test_typing, 'GenericTests', 'test_naive_runtime_checks'),
-            _existing_case(test.test_typing, 'GenericTests', 'test_parameterized_slots'),
-            _existing_case(test.test_typing, 'GenericTests', 'test_subscripted_generics_as_proxies'),
-            _existing_case(test.test_typing, 'GenericTests', 'test_substitution_helper'),
-            _existing_case(test.test_typing, 'GenericTests', 'test_type_erasure'),
+            # Python 3.15 typing coverage still relies on CPython's native
+            # _typing type-parameter and alias object representation.
+            _existing_case(test.test_typing, 'CollectionsCallableTests', 'test_concatenate'),
+            _existing_case(test.test_typing, 'CollectionsCallableTests', 'test_paramspec'),
+            _existing_case(test.test_typing, 'CollectionsCallableTests', 'test_repr'),
+            _existing_case(test.test_typing, 'CollectionsCallableTests', 'test_var_substitution'),
+            _existing_case(test.test_typing, 'GenericTests', 'test_generic_init_subclass_not_called_error'),
+            _existing_case(test.test_typing, 'GetTypeHintsTests', 'test_stringified_typeddict'),
+            _existing_case(test.test_typing, 'GetUtilitiesTestCase', 'test_get_args'),
+            _existing_case(test.test_typing, 'NamedTupleTests', 'test_generic_pep695'),
+            _existing_case(test.test_typing, 'NoTypeCheckTests', 'test_no_type_check_nested_types'),
+            _existing_case(test.test_typing, 'ParamSpecTests', 'test_paramspec_in_nested_generics'),
+            _existing_case(test.test_typing, 'ParamSpecTests', 'test_stringized'),
+            _existing_case(test.test_typing, 'ProtocolTests', 'test_implicit_issubclass_between_two_protocols'),
+            _existing_case(test.test_typing, 'ProtocolTests', 'test_protocol_parameter_order'),
+            _existing_case(test.test_typing, 'TypeAliasTests', 'test_stringized_usage'),
+            _existing_case(test.test_typing, 'TypedDictTests', 'test_combine_qualifiers'),
+            _existing_case(test.test_typing, 'TypedDictTests', 'test_get_type_hints'),
+            _existing_case(test.test_typing, 'TypedDictTests', 'test_get_type_hints_generic'),
+            _existing_case(test.test_typing, 'TypedDictTests', 'test_pep695_generic_typeddict'),
         ]
-        if sys.version_info >= (3, 6):
-            failing_tests += [
-                _existing_case(test.test_typing, 'GenericTests', 'test_init_subclass'), # AttributeError: 'GenericMeta' object has no attribute 'attr'
-                _existing_case(test.test_typing, 'GetTypeHintsTests', 'test_get_type_hints_ClassVar'), # AssertionError
-                _existing_case(test.test_typing, 'GetTypeHintsTests', 'test_get_type_hints_classes'), # AssertionError
-                _existing_case(test.test_typing, 'GetTypeHintsTests', 'test_get_type_hints_modules'), # AssertionError
-                _existing_case(test.test_typing, 'NamedTupleTests', 'test_annotation_usage'), # TypeError: __new__() takes exactly 1 argument (3 given)
-                _existing_case(test.test_typing, 'NamedTupleTests', 'test_annotation_usage_with_default'), # TypeError: __new__() takes exactly 1 argument (2 given)
-                _existing_case(test.test_typing, 'NamedTupleTests', 'test_annotation_usage_with_methods'), # TypeError: __new__() takes exactly 1 argument (2 given)
-            ]
-            if is_netcoreapp:
-                failing_tests += [
-                    _existing_case(test.test_typing, 'CollectionsAbcTests', 'test_awaitable'), # https://github.com/IronLanguages/ironpython3/issues/2054
-                ]
 
         skip_tests = []
         if sys.version_info >= (3, 6):

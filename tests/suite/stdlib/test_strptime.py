@@ -19,8 +19,7 @@ def load_tests(loader, standard_tests, pattern):
         failing_tests = []
         if sys.version_info >= (3, 6):
             failing_tests += [
-                test.test_strptime.CalculationTests('test_week_of_year_and_day_of_week_calculation'), # TODO: figure out
-                test.test_strptime.StrptimeTests('test_weekday'), # TODO: figure out
+                test.test_strptime.StrptimeTests('test_date_locale2'), # .NET culture formats %x with a two-digit year that maps 00 to 2000
                 test.test_strptime.TimeRETests('test_compile'),
             ]
 

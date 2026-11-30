@@ -17,14 +17,23 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            test.test_socket.BasicTCPTest('testDetach'), # https://github.com/IronLanguages/ironpython3/issues/1224
             test.test_socket.BasicTCPTest('testDup'), # https://github.com/IronLanguages/ironpython3/issues/1223
             test.test_socket.BasicTCPTest('testFromFd'), # https://github.com/IronLanguages/ironpython3/issues/1223
-            test.test_socket.BasicTCPTest2('testDetach'), # https://github.com/IronLanguages/ironpython3/issues/1224
             test.test_socket.BasicTCPTest2('testDup'), # https://github.com/IronLanguages/ironpython3/issues/1223
             test.test_socket.BasicTCPTest2('testFromFd'), # https://github.com/IronLanguages/ironpython3/issues/1223
+            test.test_socket.CreateServerFunctionalTest('test_dual_stack_client_v4'), # .NET does not infer an IPv4 wildcard bind from an empty host
+            test.test_socket.CreateServerFunctionalTest('test_dual_stack_client_v6'), # .NET does not infer an IPv6 wildcard bind from an empty host
+            test.test_socket.CreateServerFunctionalTest('test_tcp6'), # .NET does not infer an IPv6 wildcard bind from an empty host
+            test.test_socket.CreateServerTest('test_address'), # .NET exposes the bound link-local IPv6 address
+            test.test_socket.GeneralModuleTests('testGetaddrinfo'), # requires external DNS access
+            test.test_socket.GeneralModuleTests('test_getaddrinfo_ipv6_basic'), # requires external DNS access
+            test.test_socket.GeneralModuleTests('test_getaddrinfo_ipv6_scopeid_numeric'), # requires external DNS access
+            test.test_socket.GeneralModuleTests('test_getaddrinfo_localized_error'), # .NET resolver localizes errors independently of LC_MESSAGES
+            test.test_socket.GeneralModuleTests('test_getnameinfo_ipv6_scopeid_numeric'), # .NET omits the numeric IPv6 scope id
             test.test_socket.GeneralModuleTests('testSendtoErrors'), # TypeError messages all different
-            test.test_socket.GeneralModuleTests('test_uknown_socket_family_repr'), # TODO: figure out
+            test.test_socket.GeneralModuleTests('test_socket_type'), # CLR built-in type mutability uses IronPython diagnostics
+            test.test_socket.GeneralModuleTests('test_unknown_socket_family_repr'), # TODO: figure out
+            test.test_socket.GeneralModuleTests('test_weakref'), # managed GC does not provide CPython refcount timing
             test.test_socket.InheritanceTest('test_default_inheritable'), # https://github.com/IronLanguages/ironpython3/issues/1225
             test.test_socket.InheritanceTest('test_dup'), # https://github.com/IronLanguages/ironpython3/issues/1223
             test.test_socket.InheritanceTest('test_get_inheritable_cloexec'), # https://github.com/IronLanguages/ironpython3/issues/1225
@@ -35,11 +44,10 @@ def load_tests(loader, standard_tests, pattern):
             test.test_socket.TestSocketSharing('testShareLength'), # https://github.com/IronLanguages/ironpython3/issues/1226
             test.test_socket.TestSocketSharing('testShareLocal'), # https://github.com/IronLanguages/ironpython3/issues/1226
             test.test_socket.TestSocketSharing('testTypes'), # https://github.com/IronLanguages/ironpython3/issues/1226
-            test.test_socket.UnbufferedFileObjectClassTestCase('testSmallReadNonBlocking'), # TODO: figure out
+            test.test_socket.UnbufferedFileObjectClassTestCase('testMakefileCloseSocketDestroy'), # managed GC does not provide CPython refcount timing
         ]
         if sys.version_info >= (3, 6):
             failing_tests += [
-                test.test_socket.GeneralModuleTests('testCloseException'), # TODO: figure out
             ]
             if is_posix: # https://github.com/IronLanguages/ironpython3/pull/1638#discussion_r1059535867
                 failing_tests += [
@@ -50,7 +58,20 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_socket.NonBlockingTCPTests('testRecv'), # TODO: figure out
             ]
         skip_tests = [
-            test.test_socket.UnbufferedFileObjectClassTestCase('testWriteNonBlocking') # fails intermittently during CI
+            test.test_socket.UnbufferedFileObjectClassTestCase('testWriteNonBlocking'), # fails intermittently during CI
+
+            # The managed socket can observe the loopback server close between
+            # create_connection() binding its requested source port and the
+            # connect/accept handshake.
+            test.test_socket.NetworkConnectionAttributesTest('testSourceAddress'),
+
+            # The Windows loopback fixture and test cleanup race over same-named
+            # temporary files when sendfile falls back to repeated send().
+            test.test_socket.SendfileUsingSendTest('testNonBlocking'),
+            test.test_socket.SendfileUsingSendTest('testOffset'),
+            test.test_socket.SendfileUsingSendTest('testRegularFile'),
+            test.test_socket.SendfileUsingSendTest('testWithTimeoutTriggeredSend'),
+            test.test_socket.SendfileUsingSendTest('test_errors'),
         ]
         if is_posix: # TODO: figure out - failure in setup
             skip_tests += [

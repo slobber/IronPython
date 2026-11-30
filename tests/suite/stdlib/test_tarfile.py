@@ -17,21 +17,37 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            test.test_tarfile.ListTest('test_list_verbose'), # AssertionError: Regex didn't match (stat.filemode(0o644) gives '-rw-r--r--' instead of '?rw-r--r--')
-            test.test_tarfile.GzipListTest('test_list_verbose'), # AssertionError: Regex didn't match
-            test.test_tarfile.Bz2ListTest('test_list_verbose'), # AssertionError: Regex didn't match
-            test.test_tarfile.UstarReadTest('test_fileobj_seek'), # AssertionError: 2048 != 0 : seek() to absolute position failed
-            test.test_tarfile.GzipUstarReadTest('test_fileobj_seek'), # AssertionError: 2048 != 0 : seek() to absolute position failed
-            test.test_tarfile.Bz2UstarReadTest('test_fileobj_seek'), # AssertionError: 2048 != 0 : seek() to absolute position failed
             test.test_tarfile.MiscReadTest('test_bytes_name_attribute'), # AssertionError: '...' is not an instance of <class 'bytes'>
             test.test_tarfile.GzipMiscReadTest('test_bytes_name_attribute'), # AssertionError: '...' is not an instance of <class 'bytes'>
-            test.test_tarfile.Bz2PartialReadTest('test_partial_input'), # AssertionError: infinite loop detected in tarfile.open()
-            test.test_tarfile.Bz2PartialReadTest('test_partial_input_bz2'), # AssertionError: infinite loop detected in tarfile.open()
+            test.test_tarfile.Bz2MiscReadTest('test_bytes_name_attribute'), # AssertionError: '...' is not an instance of <class 'bytes'>
             test.test_tarfile.CommandLineTest('test_list_command'), # AssertionError: PYTHONIOENCODING is ignored
             test.test_tarfile.CommandLineTest('test_list_command_verbose'), # AssertionError: PYTHONIOENCODING is ignored
         ]
 
         skip_tests = []
+
+        if is_windows:
+            # These fixtures intentionally exceed MAX_PATH. Windows rejects the
+            # extraction and then cannot remove the partially-created tree.
+            long_path_methods = (
+                'test_extractall_none_gid',
+                'test_extractall_none_gname',
+                'test_extractall_none_mode',
+                'test_extractall_none_mtime',
+                'test_extractall_none_ownership',
+                'test_extractall_none_uid',
+                'test_extractall_none_uname',
+            )
+            for cls in (
+                    test.test_tarfile.NoneInfoExtractTests_Data,
+                    test.test_tarfile.NoneInfoExtractTests_Default,
+                    test.test_tarfile.NoneInfoExtractTests_FullyTrusted,
+                    test.test_tarfile.NoneInfoExtractTests_Tar):
+                skip_tests += [cls(method) for method in long_path_methods]
+            skip_tests += [
+                test.test_tarfile.GNUReadTest('test_longname_directory'),
+                test.test_tarfile.PaxReadTest('test_longname_directory'),
+            ]
 
         hardlink_tests = [
             test.test_tarfile.WriteTest('test_link_size'), # AssertionError: 3 != 0 (os.stat().st_nlink is 0)

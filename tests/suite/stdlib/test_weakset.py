@@ -22,6 +22,11 @@ def load_tests(loader, standard_tests, pattern):
         ]
 
         skip_tests = []
+        skip_tests += [
+            # The CLR GC does not provide CPython's synchronous refcount
+            # finalization while a weak iterator is still alive.
+            test.test_weakset.TestWeakSet('test_weak_destroy_while_iterating'),
+        ]
         if is_mono:
             skip_tests += [
                 test.test_weakset.TestWeakSet('test_union'), # https://github.com/IronLanguages/ironpython3/issues/544

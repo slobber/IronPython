@@ -23,10 +23,8 @@ def load_tests(loader, standard_tests, pattern):
             test.test_grammar.GrammarTests('test_warn_missed_comma'),
             test.test_grammar.GrammarTests('test_yield_in_comprehensions'),
             test.test_grammar.TokenTests('test_bad_numerical_literals'),
-            test.test_grammar.TokenTests('test_bytes_prefixes'),
             test.test_grammar.TokenTests('test_end_of_numerical_literals'),
             test.test_grammar.TokenTests('test_max_level'),
-            test.test_grammar.TokenTests('test_string_prefixes'),
             test.test_grammar.TokenTests('test_underscore_literals'),
         ]
         failing_tests = [

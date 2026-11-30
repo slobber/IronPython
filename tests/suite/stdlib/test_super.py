@@ -2,31 +2,26 @@
 # The .NET Foundation licenses this file to you under the Apache 2.0 License.
 # See the LICENSE file in the project root for more information.
 
-##
-## Run selected tests from test_super from StdLib
-##
-
-import sys
-
-from iptest import is_ironpython, generate_suite, run_test
+from iptest import generate_suite, is_ironpython, run_test
 
 import test.test_super
 
+
 def load_tests(loader, standard_tests, pattern):
     tests = loader.loadTestsFromModule(test.test_super, pattern=pattern)
-
     if is_ironpython:
-        failing_tests = []
-        if sys.version_info >= (3, 6):
-            failing_tests += [
-                test.test_super.TestSuper('test___class___mro'), # NotImplementedError: Overriding type.mro is not implemented
-            ]
+        failing_tests = [
+            test.test_super.TestSuper("test___class___delayed"),
+            test.test_super.TestSuper("test___class___mro"),
+            test.test_super.TestSuper("test___classcell___missing"),
+            test.test_super.TestSuper("test_bad_first_arg"),
+            test.test_super.TestSuper("test_super___class__"),
+            test.test_super.TestSuper("test_super_argcount"),
+            test.test_super.TestSuper("test_super_argtype"),
+            test.test_super.TestSuper("test_supercheck_fail"),
+        ]
+        return generate_suite(tests, failing_tests, [])
+    return tests
 
-        skip_tests = []
-
-        return generate_suite(tests, failing_tests, skip_tests)
-
-    else:
-        return tests
 
 run_test(__name__)

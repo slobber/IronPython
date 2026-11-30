@@ -17,12 +17,11 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            test.test_sax.BytesXmlgenTest('test_xmlgen_encoding'), # AssertionError
-            test.test_sax.BytesXmlgenTest('test_xmlgen_encoding_bytes'), # AssertionError
-            test.test_sax.ErrorReportingTest('test_expat_incomplete'), # AttributeError: 'xmlparser' object has no attribute 'ErrorColumnNumber'
-            test.test_sax.ErrorReportingTest('test_expat_inpsource_location'), # AttributeError: 'xmlparser' object has no attribute 'ErrorColumnNumber'
+            test.test_sax.CDATAHandlerTest('test_handlers'), # .NET XmlReader merges character and CDATA sections
+            test.test_sax.ErrorReportingTest('test_expat_incomplete'), # .NET XmlReader reports different end-of-input location
             test.test_sax.ExpatReaderTest('test_expat_dtdhandler'), # AssertionError
             test.test_sax.ExpatReaderTest('test_expat_text_file'), # AssertionError
+            test.test_sax.LexicalHandlerTest('test_handlers'), # .NET XmlReader merges character and CDATA sections
             test.test_sax.ParseTest('test_parseString_bytes'), # UnicodeEncodeError
             test.test_sax.ParseTest('test_parse_InputSource'), # AttributeError: 'xmlparser' object has no attribute 'ErrorColumnNumber'
             test.test_sax.ParseTest('test_parse_bytes'), # UnicodeEncodeError
@@ -49,6 +48,7 @@ def load_tests(loader, standard_tests, pattern):
             test.test_sax.WriterXmlgenTest('test_xmlgen_ignorable_empty'), # TypeError: expected long, got NoneType
             test.test_sax.WriterXmlgenTest('test_xmlgen_ns'), # TypeError: expected long, got NoneType
             test.test_sax.WriterXmlgenTest('test_xmlgen_ns_empty'), # TypeError: expected long, got NoneType
+            test.test_sax.WriterXmlgenTest('test_xmlgen_ns_escaped_uri'), # TypeError: expected long, got NoneType
             test.test_sax.WriterXmlgenTest('test_xmlgen_pi'), # TypeError: expected long, got NoneType
             test.test_sax.WriterXmlgenTest('test_xmlgen_unencodable'), # TypeError: expected long, got NoneType
         ]
@@ -61,8 +61,8 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_sax.ExpatReaderTest('test_expat_entityresolver_enabled'), # AssertionError
                 test.test_sax.ExpatReaderTest('test_expat_external_dtd_enabled'), # AssertionError
                 test.test_sax.ExpatReaderTest('test_expat_inpsource_character_stream'), # AssertionError
+            test.test_sax.ExpatReaderTest('test_flush_reparse_deferral_disabled'), # .NET XmlReader cannot disable reparse deferral
                 test.test_sax.ParseTest('test_parseString_text'), # UnicodeEncodeError
-                test.test_sax.ParseTest('test_parse_close_source'), # AttributeError: 'xmlparser' object has no attribute 'ErrorColumnNumber'
             ]
 
         skip_tests = []

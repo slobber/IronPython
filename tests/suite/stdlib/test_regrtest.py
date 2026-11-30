@@ -16,7 +16,44 @@ def load_tests(loader, standard_tests, pattern):
     tests = loader.loadTestsFromModule(test.test_regrtest, pattern=pattern)
 
     if is_ironpython:
-        failing_tests = []
+        failing_tests = [
+            # CPython's regression-test driver depends on private _xoptions,
+            # faulthandler worker controls, and CPython process/count APIs.
+            test.test_regrtest.ArgsTestCase('test_add_python_opts'),
+            test.test_regrtest.ArgsTestCase('test_cleanup'),
+            test.test_regrtest.ArgsTestCase('test_doctest'),
+            test.test_regrtest.ArgsTestCase('test_ignorefile'),
+            test.test_regrtest.ArgsTestCase('test_leak_tmp_file'),
+            test.test_regrtest.ArgsTestCase('test_multiprocessing_timeout'),
+            test.test_regrtest.ArgsTestCase('test_no_tests_ran_skip'),
+            test.test_regrtest.ArgsTestCase('test_nonascii'),
+            test.test_regrtest.ArgsTestCase('test_pgo_exclude'),
+            test.test_regrtest.ArgsTestCase('test_print_warning'),
+            test.test_regrtest.ArgsTestCase('test_python_command'),
+            test.test_regrtest.ArgsTestCase('test_pythoninfo'),
+            test.test_regrtest.ArgsTestCase('test_random_seed'),
+            test.test_regrtest.ArgsTestCase('test_random_seed_workers'),
+            test.test_regrtest.ArgsTestCase('test_rerun_async_setup_hook_failure'),
+            test.test_regrtest.ArgsTestCase('test_rerun_async_teardown_hook_failure'),
+            test.test_regrtest.ArgsTestCase('test_rerun_setup_class_hook_failure'),
+            test.test_regrtest.ArgsTestCase('test_rerun_setup_hook_failure'),
+            test.test_regrtest.ArgsTestCase('test_rerun_setup_module_hook_failure'),
+            test.test_regrtest.ArgsTestCase('test_rerun_success'),
+            test.test_regrtest.ArgsTestCase('test_rerun_teardown_class_hook_failure'),
+            test.test_regrtest.ArgsTestCase('test_rerun_teardown_hook_failure'),
+            test.test_regrtest.ArgsTestCase('test_rerun_teardown_module_hook_failure'),
+            test.test_regrtest.ArgsTestCase('test_skip'),
+            test.test_regrtest.ArgsTestCase('test_success'),
+            test.test_regrtest.ArgsTestCase('test_threading_excepthook'),
+            test.test_regrtest.ArgsTestCase('test_unicode_guard_env'),
+            test.test_regrtest.ArgsTestCase('test_unload_tests'),
+            test.test_regrtest.ArgsTestCase('test_unraisable_exc'),
+            test.test_regrtest.ArgsTestCase('test_verbose3'),
+            test.test_regrtest.ArgsTestCase('test_worker_decode_error'),
+            test.test_regrtest.ArgsTestCase('test_worker_output_on_failure'),
+            test.test_regrtest.ArgsTestCase('test_xml'),
+            test.test_regrtest.CheckActualTests('test_finds_expected_number_of_tests'),
+        ]
 
         skip_tests = []
         if sys.version_info >= (3, 6):
@@ -40,7 +77,7 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_regrtest.ArgsTestCase('test_random'),
                 test.test_regrtest.ArgsTestCase('test_rerun_fail'),
                 test.test_regrtest.ArgsTestCase('test_resources'),
-                test.test_regrtest.ArgsTestCase('test_slow_interrupted'),
+                test.test_regrtest.ArgsTestCase('test_slowest_interrupted'),
                 test.test_regrtest.ArgsTestCase('test_slowest'),
                 test.test_regrtest.ArgsTestCase('test_wait'),
                 test.test_regrtest.ProgramsTestCase('test_module_autotest'),
@@ -51,7 +88,6 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_regrtest.ProgramsTestCase('test_script_autotest'),
                 test.test_regrtest.ProgramsTestCase('test_script_regrtest'),
                 test.test_regrtest.ProgramsTestCase('test_tools_buildbot_test'),
-                test.test_regrtest.ProgramsTestCase('test_tools_script_run_tests'),
             ]
 
         return generate_suite(tests, failing_tests, skip_tests)

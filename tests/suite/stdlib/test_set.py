@@ -19,13 +19,16 @@ def load_tests(loader, standard_tests, pattern):
         failing_tests = []
         if sys.version_info >= (3, 6):
             failing_tests += [
+                test.test_set.TestFrozenSet('test_container_iterator'), # managed GC does not provide CPython refcount collection guarantees
                 test.test_set.TestFrozenSet('test_do_not_rehash_dict_keys'), # https://github.com/IronLanguages/ironpython3/issues/848
+                test.test_set.TestFrozenSet('test_free_after_iterating'), # managed GC does not provide CPython refcount timing guarantees
                 test.test_set.TestFrozenSet('test_hash_effectiveness'), # https://github.com/IronLanguages/ironpython3/issues/1538
                 test.test_set.TestFrozenSetSubclass('test_do_not_rehash_dict_keys'), # https://github.com/IronLanguages/ironpython3/issues/848
                 test.test_set.TestFrozenSetSubclass('test_hash_effectiveness'), # https://github.com/IronLanguages/ironpython3/issues/1538
+                test.test_set.TestSet('test_container_iterator'), # managed GC does not provide CPython refcount collection guarantees
                 test.test_set.TestSet('test_do_not_rehash_dict_keys'), # https://github.com/IronLanguages/ironpython3/issues/848
+                test.test_set.TestSet('test_free_after_iterating'), # managed GC does not provide CPython refcount timing guarantees
                 test.test_set.TestSetSubclass('test_do_not_rehash_dict_keys'), # https://github.com/IronLanguages/ironpython3/issues/848
-                test.test_set.TestSetSubclassWithKeywordArgs('test_do_not_rehash_dict_keys'), # https://github.com/IronLanguages/ironpython3/issues/848
             ]
 
         skip_tests = []

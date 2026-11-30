@@ -30,7 +30,6 @@ def load_tests(loader, standard_tests, pattern):
             test.test_re.ReTests('test_locale_caching'), # fails on .NET Core linux/macos
             test.test_re.ReTests('test_lookbehind'),
             test.test_re.ReTests('test_pickling'),
-            test.test_re.ReTests('test_re_escape'),
             test.test_re.ReTests('test_re_escape_bytes'),
             test.test_re.ReTests('test_re_escape_non_ascii_bytes'),
             test.test_re.ReTests('test_repeat_minmax_overflow'),
@@ -82,7 +81,6 @@ def load_tests(loader, standard_tests, pattern):
             test.test_re.ReTests('test_possessive_quantifiers'),
             test.test_re.ReTests('test_prefixmatch_getitem'),
             test.test_re.ReTests('test_qualified_re_sub'),
-            test.test_re.ReTests('test_re_escape_non_ascii'),
             test.test_re.ReTests('test_re_findall'),
             test.test_re.ReTests('test_re_fullmatch'),
             test.test_re.ReTests('test_re_groupref_exists_errors'),
