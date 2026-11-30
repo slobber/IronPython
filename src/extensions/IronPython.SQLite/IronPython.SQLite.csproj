@@ -29,6 +29,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <LateStageItem Include="$(TargetDir)SQLitePCLRaw*.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="../../core/IronPython/FakeInteropServices.cs" />
   </ItemGroup>
 
@@ -39,6 +43,16 @@
   </ItemGroup>
 
   <Import Project="$(AfterTargetFiles)" />
+  <Target Name="StageSQLiteNativeAssets"
+          AfterTargets="Stage"
+          Condition=" '$(Staging)' == 'true' ">
+    <ItemGroup>
+      <SQLiteNativeAsset Include="$(TargetDir)runtimes\**\*" />
+    </ItemGroup>
+    <Copy
+        SourceFiles="@(SQLiteNativeAsset)"
+        DestinationFiles="@(SQLiteNativeAsset->'$(MainStageDir)\runtimes\%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
   <Target Name="AfterBuildEnds" AfterTargets="AfterBuild" DependsOnTargets="$(AfterTargets)" />
 
 </Project>

@@ -30,6 +30,10 @@
     <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
   </ItemGroup>
 
+  <ItemGroup Condition=" '$(IsFullFramework)' != 'true' ">
+    <LateStageItem Include="$(TargetDir)ZstdSharp.dll" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\IronPython\IronPython.csproj" />
   </ItemGroup>

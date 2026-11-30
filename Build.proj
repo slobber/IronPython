@@ -90,6 +90,10 @@
       <DlrMainReferenceFiles
           Include="$(BinDir)\$(Configuration)\*\Microsoft.Scripting.xml" />
       <DlrMainReferenceFiles
+          Include="$(BinDir)\$(Configuration)\*\Microsoft.Scripting.Metadata.dll" />
+      <DlrMainReferenceFiles
+          Include="$(BinDir)\$(Configuration)\*\Microsoft.Scripting.Metadata.xml" />
+      <DlrMainReferenceFiles
           Include="$(BinDir)\$(Configuration)\*\Microsoft.Dynamic.dll" />
       <DlrMainReferenceFiles
           Include="$(BinDir)\$(Configuration)\*\Microsoft.Dynamic.xml" />

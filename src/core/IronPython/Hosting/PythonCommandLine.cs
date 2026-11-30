@@ -201,7 +201,6 @@ namespace IronPython.Hosting {
             InitializePath(ref pathIndex);
             InitializeEnvironmentVariables();
             InitializeModules();
-            InitializeExtensionDLLs();
 
             // ensure the warnings module loads
             var warnOptions = PythonContext.GetSystemStateValue("warnoptions") as PythonList;
@@ -210,6 +209,7 @@ namespace IronPython.Hosting {
             }
 
             ImportSite();
+            InitializeExtensionDLLs();
 
             // Equivalent to -i command line option
             // Check if IRONPYTHONINSPECT was set before execution
@@ -432,16 +432,36 @@ namespace IronPython.Hosting {
         /// (exposed via import), COM libraries, and pre-compiled Python code.
         /// </summary>
         private void InitializeExtensionDLLs() {
-            string dir = Path.Combine(PythonContext.InitialPrefix, "DLLs");
-            if (Directory.Exists(dir)) {
-                foreach (string file in Directory.EnumerateFiles(dir, "*.dll")) {
-                    if (file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) {
-                        try {
-                            ClrModule.AddReferenceToFile(PythonContext.SharedContext, new FileInfo(file).Name);
-                        } catch {
-                        }
+            var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+                Path.Combine(PythonContext.InitialPrefix, "DLLs"),
+            };
+            string? runtimeDirectory = Path.GetDirectoryName(
+                typeof(PythonCommandLine).Assembly.Location);
+            if (!string.IsNullOrEmpty(runtimeDirectory)) {
+                directories.Add(Path.Combine(runtimeDirectory, "DLLs"));
+            }
+
+            var candidates = directories
+                .Where(Directory.Exists)
+                .SelectMany(dir => Directory.EnumerateFiles(dir, "*.dll"))
+                .Select(Path.GetFullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            // Dependency assemblies may sort after the extensions that use them.
+            // Retry failures once all candidates have been loaded into the domain.
+            for (int pass = 0; pass < 2 && candidates.Count > 0; pass++) {
+                var failures = new List<string>();
+                foreach (string file in candidates) {
+                    try {
+                        ClrModule.AddReferenceToFile(
+                            PythonContext.SharedContext,
+                            new FileInfo(file).Name);
+                    } catch {
+                        failures.Add(file);
                     }
                 }
+                candidates = failures;
             }
         }
 
