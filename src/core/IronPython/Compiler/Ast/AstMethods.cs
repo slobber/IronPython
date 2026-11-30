@@ -36,7 +36,7 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo MakeInterpolation = GetMethod((Func<object, string, string, object, object>)PythonOps.MakeInterpolation);
         public static readonly MethodInfo MakeTemplate = GetMethod((Func<string[], object[], object>)PythonOps.MakeTemplate);
         public static readonly MethodInfo MakeTypeParameter = GetMethod((Func<CodeContext, string, string, bool, object, bool, string, bool, object, object>)PythonOps.MakeTypeParameter);
-        public static readonly MethodInfo MakeTypeAlias = GetMethod((Func<CodeContext, string, object, object[], object>)PythonOps.MakeTypeAlias);
+        public static readonly MethodInfo MakeTypeAlias = GetMethod((Func<CodeContext, string, string, string, object[], object>)PythonOps.MakeTypeAlias);
         public static readonly MethodInfo SetFunctionTypeParameters = GetMethod((Func<CodeContext, object, PythonTuple, object>)PythonOps.SetFunctionTypeParameters);
         public static readonly MethodInfo SaveName = GetMethod((Func<CodeContext, string, PythonTuple>)PythonOps.SaveName);
         public static readonly MethodInfo RestoreName = GetMethod((Action<CodeContext, string, PythonTuple>)PythonOps.RestoreName);
@@ -57,7 +57,9 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo RestoreCurrentExceptionState = GetMethod((Action<object>)PythonOps.RestoreCurrentExceptionState);
         public static readonly MethodInfo MakeGeneratorExpression = GetMethod((Func<CodeContext, object, object, object>)PythonOps.MakeGeneratorExpression);
         public static readonly MethodInfo ListAddForComprehension = GetMethod((Action<PythonList, object>)PythonOps.ListAddForComprehension);
+        public static readonly MethodInfo ListExtendForComprehension = GetMethod((Action<PythonList, object>)PythonOps.ListExtend);
         public static readonly MethodInfo SetAddForComprehension = GetMethod((Action<SetCollection, object>)PythonOps.SetAddForComprehension);
+        public static readonly MethodInfo SetUpdateForComprehension = GetMethod((Action<SetCollection, object>)PythonOps.SetUpdateForComprehension);
         public static readonly MethodInfo DictAddForComprehension = GetMethod((Action<PythonDictionary, object, object>)PythonOps.DictAddForComprehension);
         public static readonly MethodInfo DictMergeOne = GetMethod((Action<CodeContext, PythonDictionary, object, object>)PythonOps.DictMergeOne);
         public static readonly MethodInfo CheckUninitializedFree = GetMethod((Func<object, string, object>)PythonOps.CheckUninitializedFree);
@@ -114,6 +116,7 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo MakeDictFromKeyValueItems = GetMethod((Func<object[], PythonDictionary>)PythonOps.MakeDictFromKeyValueItems);
         public static readonly MethodInfo MakeHomogeneousDictFromKeyValueItems = GetMethod((Func<object[], PythonDictionary>)PythonOps.MakeHomogeneousDictFromKeyValueItems);
         public static readonly MethodInfo CreateLocalContext = GetMethod((Func<CodeContext, MutableTuple, string[], int, int, bool, CodeContext>)PythonOps.CreateLocalContext);
+        public static readonly MethodInfo CreateClassLocalContext = GetMethod((Func<CodeContext, MutableTuple, string[], int, int, bool, CodeContext>)PythonOps.CreateClassLocalContext);
         public static readonly MethodInfo UpdateStackTrace = GetMethod((Action<Exception, CodeContext, FunctionCode, int>)PythonOps.UpdateStackTrace);
         public static readonly MethodInfo ForLoopDispose = GetMethod((Action<KeyValuePair<IEnumerator, IDisposable>>)PythonOps.ForLoopDispose);
         public static readonly MethodInfo GetClosureTupleFromContext = GetMethod((Func<CodeContext, MutableTuple>)PythonOps.GetClosureTupleFromContext);
@@ -122,6 +125,7 @@ namespace IronPython.Compiler.Ast {
 #if DEBUG
         public static readonly MethodInfo PopFrame = GetMethod((Action<CodeContext, FunctionCode, List<FunctionStack>>)PythonOps.PopFrame);
 #endif
+        public static readonly MethodInfo PopFrameTop = GetMethod((Action<List<FunctionStack>>)PythonOps.PopFrameTop);
         public static readonly MethodInfo PushGeneratorFrame = GetMethod((Action<CodeContext, PythonGenerator, FunctionCode>)PythonOps.PushGeneratorFrame);
         public static readonly MethodInfo FormatString = GetMethod((Func<CodeContext, string, object, string>)PythonOps.FormatString);
         public static readonly MethodInfo GeneratorCheckThrowableAndReturnSendValue = GetMethod((Func<object, object>)PythonOps.GeneratorCheckThrowableAndReturnSendValue);

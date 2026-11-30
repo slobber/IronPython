@@ -40,7 +40,7 @@ namespace IronPython.Modules {
             public blake2b([NotNone] IBufferProtocol data = null!, int digest_size = MAX_DIGEST_SIZE,
                 IBufferProtocol? key = null, IBufferProtocol? salt = null, IBufferProtocol? person = null,
                 int fanout = 1, int depth = 1, long leaf_size = 0, long node_offset = 0, int node_depth = 0,
-                int inner_size = 0, bool last_node = false)
+                int inner_size = 0, bool last_node = false, bool usedforsecurity = true)
                 : base("blake2b", CreateDigest(digest_size, key, salt, person, fanout, depth, leaf_size, node_offset, node_depth, inner_size, last_node)) {
 
                 if (data != null) update(data);
@@ -49,7 +49,7 @@ namespace IronPython.Modules {
             public blake2b([NotNone] string data, int digest_size = MAX_DIGEST_SIZE,
                 IBufferProtocol? key = null, IBufferProtocol? salt = null, IBufferProtocol? person = null,
                 int fanout = 1, int depth = 1, long leaf_size = 0, long node_offset = 0, int node_depth = 0,
-                int inner_size = 0, bool last_node = false) : this()
+                int inner_size = 0, bool last_node = false, bool usedforsecurity = true) : this()
                 => update(data);
 
             private protected override IDigest CloneDigest(IDigest digest) => new Blake2bDigest((Blake2bDigest)digest);
@@ -78,7 +78,7 @@ namespace IronPython.Modules {
             public blake2s([NotNone] IBufferProtocol data = null!, int digest_size = MAX_DIGEST_SIZE,
                 IBufferProtocol? key = null, IBufferProtocol? salt = null, IBufferProtocol? person = null,
                 int fanout = 1, int depth = 1, long leaf_size = 0, long node_offset = 0, int node_depth = 0,
-                int inner_size = 0, bool last_node = false)
+                int inner_size = 0, bool last_node = false, bool usedforsecurity = true)
                 : base("blake2s", CreateDigest(digest_size, key, salt, person, fanout, depth, leaf_size, node_offset, node_depth, inner_size, last_node)) {
 
                 if (data != null) update(data);
@@ -87,7 +87,7 @@ namespace IronPython.Modules {
             public blake2s([NotNone] string data, int digest_size = MAX_DIGEST_SIZE,
                 IBufferProtocol? key = null, IBufferProtocol? salt = null, IBufferProtocol? person = null,
                 int fanout = 1, int depth = 1, long leaf_size = 0, long node_offset = 0, int node_depth = 0,
-                int inner_size = 0, bool last_node = false) : this()
+                int inner_size = 0, bool last_node = false, bool usedforsecurity = true) : this()
                 => update(data);
 
             private protected override IDigest CloneDigest(IDigest digest) => new Blake2sDigest((Blake2sDigest)digest);

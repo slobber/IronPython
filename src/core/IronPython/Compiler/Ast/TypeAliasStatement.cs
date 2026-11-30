@@ -27,6 +27,10 @@ namespace IronPython.Compiler.Ast {
 
         public string Name { get; }
 
+        public string QualName { get; set; } = string.Empty;
+
+        public string Source { get; set; } = string.Empty;
+
         public IReadOnlyList<TypeParameterExpression> TypeParameters { get; }
 
         public Expression Value { get; }
@@ -71,7 +75,8 @@ namespace IronPython.Compiler.Ast {
                 AstMethods.MakeTypeAlias,
                 Parent.LocalContext,
                 Ast.Constant(Name),
-                AstUtils.Convert(Value, typeof(object)),
+                Ast.Constant(QualName),
+                Ast.Constant(Source),
                 Ast.NewArrayInit(
                     typeof(object),
                     ToObjectValues(typeParameterValues)));

@@ -48,6 +48,8 @@ Beep(frequency, duration) - Make a beep through the PC speaker.";
         public const int SND_RESOURCE = 0x00040004; /* name is resource name or atom */
         public const int SND_PURGE = 0x0040;  /* purge non-static events for task */
         public const int SND_APPLICATION = 0x0080;  /* look for application specific association */
+        public const int SND_SENTRY = 0x00008000;
+        public const int SND_SYSTEM = 0x00200000;
 
 
         public const int MB_OK = 0x00000000;
@@ -55,6 +57,10 @@ Beep(frequency, duration) - Make a beep through the PC speaker.";
         public const int MB_ICONEXCLAMATION = 0x00000030;
         public const int MB_ICONHAND = 0x00000010;
         public const int MB_ICONQUESTION = 0x00000020;
+        public const int MB_ICONERROR = MB_ICONHAND;
+        public const int MB_ICONINFORMATION = MB_ICONASTERISK;
+        public const int MB_ICONSTOP = MB_ICONHAND;
+        public const int MB_ICONWARNING = MB_ICONEXCLAMATION;
 
         #region Private Implementation Details
 
@@ -81,18 +87,34 @@ Beep(frequency, duration) - Make a beep through the PC speaker.";
 
 The sound argument can be a filename, data, or None.
 For flag values, ored together, see module documentation.")]
-        public static void PlaySound(CodeContext/*!*/ context, string? sound, int flags) {
+        public static void PlaySound(CodeContext/*!*/ context, object? sound, int flags) {
             if (sound is null) {
                 if (!PlaySound(IntPtr.Zero, IntPtr.Zero, flags)) {
                     throw PythonOps.RuntimeError("Failed to play sound");
                 }
             } else {
+                string soundPath;
+                if (sound is string text) {
+                    soundPath = text;
+                } else if (PythonOps.TryGetBoundAttr(
+                        context,
+                        sound,
+                        "__fspath__",
+                        out object fsPath)) {
+                    soundPath = PythonCalls.Call(context, fsPath) as string
+                        ?? throw PythonOps.TypeError(
+                            "__fspath__() must return a str");
+                } else {
+                    throw PythonOps.TypeError(
+                        "expected str, bytes or os.PathLike object, not {0}",
+                        PythonOps.GetPythonTypeName(sound));
+                }
                 if (((flags & SND_ASYNC) == SND_ASYNC) && ((flags & SND_MEMORY) == SND_MEMORY)) throw PythonOps.RuntimeError("Cannot play asynchronously from memory");
                 if ((flags & SND_MEMORY) == SND_MEMORY) throw PythonOps.TypeError($"a bytes-like object is required, not '{PythonOps.GetPythonTypeName(sound)}'");
 
-                if (sound.Contains((char)0)) throw PythonOps.ValueError("embedded null character");
+                if (soundPath.Contains((char)0)) throw PythonOps.ValueError("embedded null character");
 
-                if (!PlaySound(sound, IntPtr.Zero, flags)) {
+                if (!PlaySound(soundPath, IntPtr.Zero, flags)) {
                     throw PythonOps.RuntimeError("Failed to play sound");
                 }
             }

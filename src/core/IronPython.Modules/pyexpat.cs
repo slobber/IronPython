@@ -25,6 +25,8 @@ using Microsoft.Scripting.Runtime;
 [assembly: PythonModule("pyexpat.model", typeof(IronPython.Modules.PythonExpat.PyExpatModel))]
 namespace IronPython.Modules {
     public static class PythonExpat {
+        public static readonly PythonTuple version_info = PythonTuple.MakeTuple(2, 5, 0);
+
         public const int XML_PARAM_ENTITY_PARSING_NEVER = 0;
         public const int XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE = 1;
         public const int XML_PARAM_ENTITY_PARSING_ALWAYS = 2;
@@ -358,6 +360,17 @@ namespace IronPython.Modules {
             public int CurrentLineNumber => (xmlReader as IXmlLineInfo)?.LineNumber ?? 0;
 
             public int CurrentByteIndex { get; private set; } = 0;
+            public int ErrorByteIndex => CurrentByteIndex;
+            public int ErrorColumnNumber => CurrentColumnNumber;
+            public int ErrorLineNumber => CurrentLineNumber;
+
+            private bool _reparseDeferralEnabled;
+
+            public bool GetReparseDeferralEnabled() => _reparseDeferralEnabled;
+
+            public void SetReparseDeferralEnabled(bool enabled) {
+                _reparseDeferralEnabled = enabled;
+            }
 
             private void parse(CodeContext context) {
                 try {

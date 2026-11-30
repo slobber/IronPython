@@ -54,6 +54,10 @@ namespace IronPython.Compiler {
                 value);
             result.NameStartIndex = nameStart;
             result.NameEndIndex = nameEnd;
+            result.QualName = GetQualifiedName(result.Name);
+            result.Source = _sourceCode.Substring(
+                value.StartIndex,
+                value.EndIndex - value.StartIndex);
             result.SetLoc(_globalParent, start, GetEnd());
             return result;
         }

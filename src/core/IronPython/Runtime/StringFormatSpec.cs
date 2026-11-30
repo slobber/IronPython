@@ -117,12 +117,18 @@ namespace IronPython.Runtime {
             // zero padding
             if (curOffset != formatSpec.Length &&
                 formatSpec[curOffset] == '0') {
-                if (align == null) {
-                    align = '=';
+                if (curOffset + 1 < formatSpec.Length
+                    && char.IsDigit(formatSpec[curOffset + 1])) {
+                    if (align == null) {
+                        align = '=';
+                    }
+                    fill ??= '0';
+                    fillText = "0";
+                    curOffset++;
+                } else {
+                    width = 0;
+                    curOffset++;
                 }
-                fill ??= '0';
-                fillText = "0";
-                curOffset++;
             }
 
             // read width

@@ -112,8 +112,9 @@ namespace IronPython.Runtime {
                 return;
             }
 
-            try {
-                if (kind == Debugging.TraceEventKind.FrameEnter) {
+            lock (thread) {
+                try {
+                    if (kind == Debugging.TraceEventKind.FrameEnter) {
                     traceDispatch = _traceDispatch;
                     traceDispatchObject = _traceObject;
 
@@ -149,7 +150,11 @@ namespace IronPython.Runtime {
 
                     if (pushedByCaller) {
                         FunctionStack entry = thread[thread.Count - 1];
-                        thread[thread.Count - 1] = new FunctionStack(entry.Context, entry.Code, pyFrame);
+                        try {
+                            thread[thread.Count - 1] = new FunctionStack(entry.Context, entry.Code, pyFrame);
+                        } catch (ArgumentOutOfRangeException) {
+                            return;
+                        }
                     } else {
                         thread.Add(new FunctionStack(pyFrame));
                     }
@@ -185,14 +190,19 @@ namespace IronPython.Runtime {
                     DispatchProfile(kind, payload, pyFrame);
                 }
             } finally {
-                if (kind == Debugging.TraceEventKind.FrameExit && thread.Count > 0) {
-                    // don't pop frames we didn't push, nor an entry that the caller of module code pushed (the caller pops it)
-                    FunctionStack top = thread[thread.Count - 1];
-                    if (top.Code == ((PythonDebuggingPayload)customPayload).Code && top.Frame is not { PushedByCaller: true }) {
-                        thread.RemoveAt(thread.Count - 1);
+                    if (kind == Debugging.TraceEventKind.FrameExit && thread.Count > 0) {
+                        // don't pop frames we didn't push, nor an entry that the caller of module code pushed (the caller pops it)
+                        FunctionStack top = thread[thread.Count - 1];
+                        if (top.Code == ((PythonDebuggingPayload)customPayload).Code && top.Frame is not { PushedByCaller: true }) {
+                            try {
+                                thread.RemoveAt(thread.Count - 1);
+                            } catch (ArgumentOutOfRangeException) {
+                                // A concurrent suspension already moved the entry.
+                            }
+                        }
                     }
                 }
-            }            
+            }
         }
 
         #endregion

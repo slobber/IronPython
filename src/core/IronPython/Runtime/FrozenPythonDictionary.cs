@@ -206,6 +206,7 @@ namespace IronPython.Runtime {
                 : !PythonOps.IsTrue(result);
         }
 
+        [return: MaybeNotImplemented]
         public object __or__(CodeContext context, [NotNone] object other) {
             if (other is not IDictionary<object, object> mapping) {
                 return NotImplementedType.Value;
@@ -222,6 +223,7 @@ namespace IronPython.Runtime {
             return new FrozenPythonDictionary(result);
         }
 
+        [return: MaybeNotImplemented]
         public object __ror__(CodeContext context, [NotNone] object other) {
             if (other is not IDictionary<object, object> mapping) {
                 return NotImplementedType.Value;
@@ -254,7 +256,7 @@ namespace IronPython.Runtime {
         }
 
         public int __hash__(CodeContext context) {
-            if (_hashDepth >= 500) {
+            if (_hashDepth >= context.LanguageContext.RecursionLimit) {
                 throw PythonOps.RecursionError(
                     "while hashing a frozendict");
             }

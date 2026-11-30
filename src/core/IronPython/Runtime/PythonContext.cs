@@ -148,6 +148,8 @@ namespace IronPython.Runtime {
         private static int _builtinProfileScopeDepth;
         private Debugging.TracePipeline _tracePipeline;
         private readonly Microsoft.Scripting.Utils.ThreadLocal<PythonTracebackListener> _tracebackListeners = new Microsoft.Scripting.Utils.ThreadLocal<PythonTracebackListener>();
+        private object? _allThreadsTrace;
+        private object? _allThreadsProfile;
         private int _tracebackListenersCount;
 
         internal FunctionCode.CodeList _allCodes;
@@ -195,6 +197,7 @@ namespace IronPython.Runtime {
             }
 
             InitializeBuiltins();
+            IronPython.Runtime.Operations.PythonOps.InitializeTemplateTypes();
             InitializeSystemState();
             SystemState.__dict__["lazy_modules"] = SysModule.GetLazyModules(this);
 
@@ -203,6 +206,14 @@ namespace IronPython.Runtime {
                 new PythonList(new object[] { string.Empty }) :
                 new PythonList(PythonOptions.Arguments)
             );
+            string[] commandLine = Environment.GetCommandLineArgs();
+            var originalArguments = new PythonList {
+                Environment.ProcessPath ?? commandLine[0]
+            };
+            for (int i = 1; i < commandLine.Length; i++) {
+                originalArguments.Add(commandLine[i]);
+            }
+            SetSystemStateValue("orig_argv", originalArguments);
 
             if (PythonOptions.WarningFilters.Count > 0) {
                 SystemState.__dict__["warnoptions"] = new PythonList(PythonOptions.WarningFilters);
@@ -283,6 +294,19 @@ namespace IronPython.Runtime {
                 }
             } catch (SecurityException) { }
 #endif
+
+            string runtimeDirectory = Path.GetDirectoryName(
+                typeof(PythonContext).Assembly.Location);
+            if (!string.IsNullOrEmpty(runtimeDirectory)) {
+                string runtimeLib = Path.Combine(runtimeDirectory, "lib");
+                if (Directory.Exists(runtimeLib) && !path.Contains(runtimeLib)) {
+                    path.append(runtimeLib);
+                }
+                string runtimeDlls = Path.Combine(runtimeDirectory, "DLLs");
+                if (Directory.Exists(runtimeDlls) && !path.Contains(runtimeDlls)) {
+                    path.append(runtimeDlls);
+                }
+            }
 
             SystemState.__dict__["path"] = path;
 
@@ -974,7 +998,7 @@ namespace IronPython.Runtime {
 
             // read the magic comments (PEP-263)
             string line;
-            int maxMagicLineLen = 512;
+            int maxMagicLineLen = 1024 * 1024;
             line = ReadOneLine(stream, maxMagicLineLen);
             linesRead++;
 
@@ -4042,6 +4066,11 @@ namespace IronPython.Runtime {
             }
         }
 
+        internal void SetTraceAllThreads(object o) {
+            _allThreadsTrace = o;
+            SetTrace(o);
+        }
+
         internal void SetProfile(object o) {
             if (o == null && _debugContext == null) {
                 _builtinProfileScopeDepth = 0;
@@ -4090,9 +4119,15 @@ namespace IronPython.Runtime {
             }
         }
 
+        internal void SetProfileAllThreads(object o) {
+            _allThreadsProfile = o;
+            SetProfile(o);
+        }
+
         internal object GetProfile() {
             return _debugContext != null
                 ? _tracebackListeners.Value?.ProfileObject
+                    ?? _allThreadsProfile
                 : null;
         }
 
@@ -4144,7 +4179,7 @@ namespace IronPython.Runtime {
 
             var listener = _tracebackListeners.Value;
 
-            return listener?.TraceObject;
+            return listener?.TraceObject ?? _allThreadsTrace;
         }
 
         #endregion

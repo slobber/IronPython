@@ -126,7 +126,11 @@ namespace IronPython.Runtime {
             return PythonTuple.MakeTuple(
                 DynamicHelpers.GetPythonType(this),
                 PythonTuple.MakeTuple(_items.GetItems()),
-                GetType() == typeof(SetCollection) ? null : PythonOps.GetBoundAttr(context, this, "__dict__")
+                GetType() == typeof(SetCollection)
+                    ? null
+                    : PythonCalls.Call(
+                        context,
+                        PythonOps.GetBoundAttr(context, this, "__getstate__"))
             );
         }
 
@@ -286,9 +290,9 @@ namespace IronPython.Runtime {
             }
 
             SetStorage items = SetStorage.GetItems(set);
-            lock (_items) {
-                _items.IntersectionUpdate(items);
-            }
+            SetStorage result = _items.Clone();
+            result.IntersectionUpdate(items);
+            _items = result;
         }
 
         public void intersection_update([NotNone] params object[] sets) {
@@ -296,15 +300,15 @@ namespace IronPython.Runtime {
                 return;
             }
 
-            lock (_items) {
-                foreach (object set in sets) {
-                    if (object.ReferenceEquals(set, this)) {
-                        continue;
-                    }
-
-                    _items.IntersectionUpdate(SetStorage.GetItems(set));
+            SetStorage result = _items.Clone();
+            foreach (object set in sets) {
+                if (object.ReferenceEquals(set, this)) {
+                    continue;
                 }
+
+                result.IntersectionUpdate(SetStorage.GetItems(set));
             }
+            _items = result;
         }
 
         public void difference_update([NotNone] SetCollection set) {
@@ -313,15 +317,15 @@ namespace IronPython.Runtime {
                 return;
             }
 
-            lock (_items) {
-                _items.DifferenceUpdate(set._items);
-            }
+            SetStorage result = _items.Clone();
+            result.DifferenceUpdate(set._items);
+            _items = result;
         }
 
         public void difference_update([NotNone] FrozenSetCollection set) {
-            lock (_items) {
-                _items.DifferenceUpdate(set._items);
-            }
+            SetStorage result = _items.Clone();
+            result.DifferenceUpdate(set._items);
+            _items = result;
         }
 
         public void difference_update(object? set) {
@@ -331,9 +335,9 @@ namespace IronPython.Runtime {
             }
 
             SetStorage items = SetStorage.GetItems(set);
-            lock (_items) {
-                _items.DifferenceUpdate(items);
-            }
+            SetStorage result = _items.Clone();
+            result.DifferenceUpdate(items);
+            _items = result;
         }
 
         public void difference_update([NotNone] params object[] sets) {
@@ -341,16 +345,16 @@ namespace IronPython.Runtime {
                 return;
             }
 
-            lock (_items) {
-                foreach (object set in sets) {
-                    if (object.ReferenceEquals(set, this)) {
-                        _items.ClearNoLock();
-                        return;
-                    }
-
-                    _items.DifferenceUpdate(SetStorage.GetItems(set));
+            SetStorage result = _items.Clone();
+            foreach (object set in sets) {
+                if (object.ReferenceEquals(set, this)) {
+                    _items.Clear();
+                    return;
                 }
+
+                result.DifferenceUpdate(SetStorage.GetItems(set));
             }
+            _items = result;
         }
 
         public void symmetric_difference_update([NotNone] SetCollection set) {
@@ -359,15 +363,15 @@ namespace IronPython.Runtime {
                 return;
             }
 
-            lock (_items) {
-                _items.SymmetricDifferenceUpdate(set._items);
-            }
+            SetStorage result = _items.Clone();
+            result.SymmetricDifferenceUpdate(set._items);
+            _items = result;
         }
 
         public void symmetric_difference_update([NotNone] FrozenSetCollection set) {
-            lock (_items) {
-                _items.SymmetricDifferenceUpdate(set._items);
-            }
+            SetStorage result = _items.Clone();
+            result.SymmetricDifferenceUpdate(set._items);
+            _items = result;
         }
 
         public void symmetric_difference_update(object? set) {
@@ -377,9 +381,9 @@ namespace IronPython.Runtime {
             }
 
             SetStorage items = SetStorage.GetItems(set);
-            lock (_items) {
-                _items.SymmetricDifferenceUpdate(items);
-            }
+            SetStorage result = _items.Clone();
+            result.SymmetricDifferenceUpdate(items);
+            _items = result;
         }
 
         #endregion
@@ -869,6 +873,12 @@ namespace IronPython.Runtime {
             // nop
         }
 
+        public void __init__(
+            [ParamDictionary] IDictionary<object, object> kwargs,
+            [NotNone] params object?[] o) {
+            // nop
+        }
+
         public static FrozenSetCollection __new__(CodeContext/*!*/ context, [NotNone] PythonType cls) {
             if (cls == TypeCache.FrozenSet) {
                 return Empty;
@@ -887,6 +897,27 @@ namespace IronPython.Runtime {
                 if (res is FrozenSetCollection fs) return fs;
                 throw PythonOps.TypeError("{0} is not a subclass of frozenset", res);
             }
+        }
+
+        public static FrozenSetCollection __new__(
+            CodeContext context,
+            [NotNone] PythonType cls,
+            [ParamDictionary] IDictionary<object, object> kwargs,
+            [NotNone] params object?[] args) {
+            if (args.Length > 1) {
+                throw PythonOps.TypeError(
+                    "frozenset expected at most 1 argument, got {0}",
+                    args.Length);
+            }
+            if (cls == TypeCache.FrozenSet) {
+                throw PythonOps.TypeError(
+                    "frozenset() takes no keyword arguments");
+            }
+
+            object? set = args.Length > 0 ? args[0] : null;
+            object res = cls.CreateInstance(context, set);
+            if (res is FrozenSetCollection fs) return fs;
+            throw PythonOps.TypeError("{0} is not a subclass of frozenset", res);
         }
 
         protected internal FrozenSetCollection() : this(new SetStorage()) { }
@@ -942,7 +973,11 @@ namespace IronPython.Runtime {
             return PythonTuple.MakeTuple(
                 DynamicHelpers.GetPythonType(this),
                 PythonTuple.MakeTuple(_items.GetItems()),
-                GetType() == typeof(FrozenSetCollection) ? null : PythonOps.GetBoundAttr(context, this, "__dict__")
+                GetType() == typeof(FrozenSetCollection)
+                    ? null
+                    : PythonCalls.Call(
+                        context,
+                        PythonOps.GetBoundAttr(context, this, "__getstate__"))
             );
         }
 
@@ -1372,7 +1407,7 @@ namespace IronPython.Runtime {
     [PythonType("set_iterator")]
     public sealed class SetIterator : IEnumerable, IEnumerable<object?>, IEnumerator, IEnumerator<object?> {
         private readonly SetStorage _items;
-        private readonly int _version;
+        private int _version;
         private readonly int _maxIndex;
         private int _index = -2;
         private int _cnt = 0;
@@ -1422,6 +1457,9 @@ namespace IronPython.Runtime {
                 return false;
             }
 
+            if (_cnt == 0) {
+                _version = _items.Version;
+            }
             _cnt++;
 
             _index++;

@@ -97,31 +97,20 @@ namespace IronPython.Modules {
         public static string escape(string? text) {
             if (text == null) throw PythonOps.TypeError("text must not be None");
 
+            const string special = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f";
+            StringBuilder? sb = null;
             for (int i = 0; i < text.Length; i++) {
                 char ch = text[i];
-                if (!char.IsLetterOrDigit(ch) && ch != '_') {
-                    StringBuilder sb = new StringBuilder(text, 0, i, text.Length);
-
-                    do {
-                        sb.Append('\\');
-                        sb.Append(ch);
-                        i++;
-
-                        int last = i;
-                        while (i < text.Length) {
-                            ch = text[i];
-                            if (!char.IsLetterOrDigit(ch) && ch != '_') {
-                                break;
-                            }
-                            i++;
-                        }
-                        sb.Append(text, last, i - last);
-                    } while (i < text.Length);
-
-                    return sb.ToString();
+                if (special.IndexOf(ch) >= 0) {
+                    if (sb is null) {
+                        sb = new StringBuilder(text.Length + 1);
+                        sb.Append(text, 0, i);
+                    }
+                    sb.Append('\\');
                 }
+                sb?.Append(ch);
             }
-            return text;
+            return sb?.ToString() ?? text;
         }
 
         public static PythonList findall(CodeContext/*!*/ context, object? pattern, object? @string, int flags = 0)

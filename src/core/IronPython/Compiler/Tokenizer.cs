@@ -822,7 +822,9 @@ namespace IronPython.Compiler {
                                 : HasTemplateExpression(contents)
                                 ? "t-string: expecting '}'"
                                 : "'{' was never closed"
-                            : "unterminated t-string literal";
+                            : isTriple
+                                ? "unterminated triple-quoted t-string literal"
+                                : "unterminated t-string literal";
                         ReportSyntaxError(
                             BufferTokenSpan,
                             message,

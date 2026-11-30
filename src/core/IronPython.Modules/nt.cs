@@ -574,7 +574,15 @@ namespace IronPython.Modules {
             }
         }
 
-        public static void fsync(CodeContext context, int fd) {
+        public static void fsync(CodeContext context, object fdObject) {
+            if (fdObject is bool) {
+                PythonOps.WarnWithStackLevel(
+                    context,
+                    PythonExceptions.RuntimeWarning,
+                    2,
+                    "bool is used as a file descriptor; use an integer file descriptor");
+            }
+            int fd = Converter.ConvertToInt32(fdObject);
             PythonFileManager fileManager = context.LanguageContext.FileManager;
             StreamBox streams = fileManager.GetStreams(fd);
             try {
@@ -1710,11 +1718,19 @@ namespace IronPython.Modules {
 
 #if FEATURE_PROCESS
         [SupportedOSPlatform("windows"), PythonHidden(PlatformsAttribute.PlatformFamily.Unix)]
-        public static void startfile([NotNone] string filepath, string operation = "open") {
+        public static void startfile(
+            [NotNone] string filepath,
+            string operation = "open",
+            string? arguments = null,
+            string? cwd = null,
+            int show_cmd = 1) {
             System.Diagnostics.Process process = new System.Diagnostics.Process();
             process.StartInfo.FileName = filepath;
             process.StartInfo.UseShellExecute = true;
             process.StartInfo.Verb = operation;
+            if (arguments is not null) process.StartInfo.Arguments = arguments;
+            if (cwd is not null) process.StartInfo.WorkingDirectory = cwd;
+            if (show_cmd == 0) process.StartInfo.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
             try {
                 process.Start();
             } catch (Exception e) {
@@ -1723,12 +1739,24 @@ namespace IronPython.Modules {
         }
 
         [SupportedOSPlatform("windows"), PythonHidden(PlatformsAttribute.PlatformFamily.Unix)]
-        public static void startfile(CodeContext context, [NotNone] Bytes filepath, string operation = "open")
-            => startfile(filepath.ToFsString(context), operation);
+        public static void startfile(
+            CodeContext context,
+            [NotNone] Bytes filepath,
+            string operation = "open",
+            string? arguments = null,
+            string? cwd = null,
+            int show_cmd = 1)
+            => startfile(filepath.ToFsString(context), operation, arguments, cwd, show_cmd);
 
         [SupportedOSPlatform("windows"), PythonHidden(PlatformsAttribute.PlatformFamily.Unix)]
-        public static void startfile(CodeContext context, object? filepath, string operation = "open")
-            => startfile(ConvertToFsString(context, filepath, nameof(filepath)), operation);
+        public static void startfile(
+            CodeContext context,
+            object? filepath,
+            string operation = "open",
+            string? arguments = null,
+            string? cwd = null,
+            int show_cmd = 1)
+            => startfile(ConvertToFsString(context, filepath, nameof(filepath)), operation, arguments, cwd, show_cmd);
 
 #endif
 
@@ -1737,6 +1765,12 @@ namespace IronPython.Modules {
             public const int n_fields = 5;
             public const int n_sequence_fields = 5;
             public const int n_unnamed_fields = 0;
+            public static readonly PythonTuple __match_args__ = PythonTuple.MakeTuple(
+                "user",
+                "system",
+                "children_user",
+                "children_system",
+                "elapsed");
 
             internal times_result(
                 double user,
@@ -1769,6 +1803,42 @@ namespace IronPython.Modules {
             public double children_user => Converter.ConvertToDouble(this[2]);
             public double children_system => Converter.ConvertToDouble(this[3]);
             public double elapsed => Converter.ConvertToDouble(this[4]);
+
+            public times_result __replace__(
+                CodeContext context,
+                [ParamDictionary] IDictionary<object, object> kwargs) {
+                var values = new object[5] {
+                    user,
+                    system,
+                    children_user,
+                    children_system,
+                    elapsed,
+                };
+                foreach (object keyObject in kwargs.Keys) {
+                    string key = keyObject as string;
+                    int index = Array.IndexOf(
+                        new[] {
+                            "user",
+                            "system",
+                            "children_user",
+                            "children_system",
+                            "elapsed",
+                        },
+                        key);
+                    if (index < 0) {
+                        throw PythonOps.TypeError(
+                            "unexpected field name '{0}'",
+                            key ?? PythonOps.Repr(context, keyObject));
+                    }
+                    values[index] = kwargs[keyObject];
+                }
+                return new times_result(
+                    Converter.ConvertToDouble(values[0]),
+                    Converter.ConvertToDouble(values[1]),
+                    Converter.ConvertToDouble(values[2]),
+                    Converter.ConvertToDouble(values[3]),
+                    Converter.ConvertToDouble(values[4]));
+            }
         }
 
         [PythonType]
@@ -1777,6 +1847,14 @@ namespace IronPython.Modules {
             public static readonly int n_fields = RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? 19 : 16;
             public const int n_sequence_fields = 10;
             public const int n_unnamed_fields = 3;
+            public static readonly PythonTuple __match_args__ = PythonTuple.MakeTuple(
+                "st_mode",
+                "st_ino",
+                "st_dev",
+                "st_nlink",
+                "st_uid",
+                "st_gid",
+                "st_size");
 
             private const long nanosecondsPerSeconds = 1_000_000_000;
 
@@ -1844,6 +1922,24 @@ namespace IronPython.Modules {
                     throw PythonOps.TypeError($"os.stat_result() takes an at least {n_sequence_fields}-sequence ({statResult.Length}-sequence given)");
                 } else if (statResult.Length > n_fields) {
                     throw PythonOps.TypeError($"os.stat_result() takes an at least {n_sequence_fields}-sequence ({statResult.Length}-sequence given)");
+                }
+                if (dict is not null) {
+                    string[] fieldNames = {
+                        "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid",
+                        "st_gid", "st_size",
+                        null, null, null,
+                        "st_atime", "st_mtime", "st_ctime",
+                        "st_atime_ns", "st_mtime_ns", "st_ctime_ns",
+                        "st_blksize", "st_blocks", "st_rdev",
+                    };
+                    foreach (object keyObject in dict.Keys) {
+                        string key = keyObject as string;
+                        int index = Array.IndexOf(fieldNames, key);
+                        if (key is not null && index >= 0 && index < statResult.Length) {
+                            throw PythonOps.TypeError(
+                                "os.stat_result() got duplicate or unexpected field name(s)");
+                        }
+                    }
                 }
 
                 object? obj;
@@ -1952,6 +2048,13 @@ namespace IronPython.Modules {
             [SupportedOSPlatform("linux")]
             [SupportedOSPlatform("macos")]
             public object? st_rdev { get; }
+
+            public object __replace__(
+                CodeContext context,
+                [ParamDictionary] IDictionary<object, object> kwargs) {
+                throw PythonOps.TypeError(
+                    "__replace__() is not supported for os.stat_result");
+            }
 
             public override string/*!*/ __repr__(CodeContext/*!*/ context) {
                 return string.Format("os.stat_result("
@@ -2292,6 +2395,9 @@ namespace IronPython.Modules {
             => get_terminal_size(1); // stdout
 
         public static terminal_size get_terminal_size(int fd) {
+            if (fd is not (0 or 1 or 2)) {
+                throw GetOsError(PythonErrno.EBADF);
+            }
             // TODO: use the fd
             int columns = Console.WindowWidth;
             int lines = Console.WindowHeight;

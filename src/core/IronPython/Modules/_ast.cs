@@ -182,6 +182,7 @@ namespace IronPython.Modules {
                 (PythonOptions)context.LanguageContext.Options)) {
 
                 parser.AllowTopLevelAwait = true;
+                parser.AllowTopLevelFlowControl = true;
                 PythonAst ast = parser.ParseFile(true);
                 PythonAst previousParent = _conversionGlobalParent;
                 string previousSource = _conversionSource;
@@ -2525,8 +2526,8 @@ namespace IronPython.Modules {
 
             internal DictComp(DictionaryComprehension comp)
                 : this() {
-                key = Convert(comp.Key);
-                value = Convert(comp.Value);
+                key = comp.Key is null ? null : Convert(comp.Key);
+                value = comp.Value is null ? null : Convert(comp.Value);
                 generators = Convert(comp.Iterators);
             }
 

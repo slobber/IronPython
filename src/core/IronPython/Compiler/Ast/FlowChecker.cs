@@ -276,7 +276,7 @@ namespace IronPython.Compiler.Ast {
             foreach (ComprehensionIterator iter in node.Iterators) {
                 iter.Walk(this);
             }
-            node.Key.Walk(this);
+            node.Key?.Walk(this);
             node.Value.Walk(this);
 
             _bits = save;

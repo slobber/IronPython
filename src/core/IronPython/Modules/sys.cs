@@ -605,10 +605,11 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
         public static readonly BuiltinFunction __unraisablehook__ =
             unraisablehook;
 
-        internal static void ReportUnraisable(
+        public static void ReportUnraisable(
             CodeContext context,
             Exception exception,
-            object obj) {
+            object obj,
+            string errMsg = null) {
             object hook = context.LanguageContext.GetSystemStateValue(
                 "unraisablehook");
             if (ReferenceEquals(hook, unraisablehook)) {
@@ -620,7 +621,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
                 DynamicHelpers.GetPythonType(value),
                 value,
                 value.Traceback,
-                "Exception ignored in",
+                errMsg ?? "Exception ignored in",
                 obj);
             PythonCalls.Call(context, hook, args);
         }
@@ -692,7 +693,10 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             return "mbcs";
         }
 
-        public static string getfilesystemencodeerrors() {
+        public static string getfilesystemencodeerrors(CodeContext context) {
+            if (context.LanguageContext.PythonOptions.LegacyWindowsFsEncoding) {
+                return "replace";
+            }
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
                 return "surrogatepass";
             } else {
@@ -711,32 +715,38 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
         }
 
         internal static TraceBackFrame/*!*/ _getframeImpl(CodeContext/*!*/ context, int depth, List<FunctionStack> stack) {
-            if (depth < stack.Count) {
-                TraceBackFrame cur = null;
+            lock (stack) {
+                if (depth < stack.Count) {
+                    TraceBackFrame cur = null;
 
-                for (int i = 0; i < stack.Count - depth; i++) {
-                    var elem = stack[i];
-                    if (elem.Frame != null) {
-                        // we previously handed out a frame here, hand out the same one now
-                        cur = elem.Frame;
-                    } else {
-                        // create a new frame and save it for future calls
-                        cur = new TraceBackFrame(
-                            elem.Context,
-                            Builtin.globals(elem.Context),
-                            Builtin.locals(elem.Context),
-                            elem.Code,
-                            cur
-                        );
+                    for (int i = 0; i < stack.Count - depth; i++) {
+                        var elem = stack[i];
+                        if (elem.Frame != null) {
+                            // we previously handed out a frame here, hand out the same one now
+                            cur = elem.Frame;
+                        } else {
+                            // create a new frame and save it for future calls
+                            cur = new TraceBackFrame(
+                                elem.Context,
+                                Builtin.globals(elem.Context),
+                                Builtin.locals(elem.Context),
+                                elem.Code,
+                                cur
+                            );
 
-                        stack[i] = new FunctionStack(elem.Context, elem.Code, cur, elem.Line);
+                            try {
+                                stack[i] = new FunctionStack(elem.Context, elem.Code, cur, elem.Line);
+                            } catch (ArgumentOutOfRangeException) {
+                                throw PythonOps.ValueError("call stack is not deep enough");
+                            }
+                        }
+
+                        if (elem.Line > 0) {
+                            cur._lineNo = elem.Line;
+                        }
                     }
-
-                    if (elem.Line > 0) {
-                        cur._lineNo = elem.Line;
-                    }
+                    return cur;
                 }
-                return cur;
             }
 
             throw PythonOps.ValueError("call stack is not deep enough");
@@ -834,12 +844,24 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             context.LanguageContext.SetProfile(o);
         }
 
+        public static void _setprofileallthreads(
+            CodeContext context,
+            object o) {
+            context.LanguageContext.SetProfileAllThreads(o);
+        }
+
         public static object getprofile(CodeContext/*!*/ context) {
             return context.LanguageContext.GetProfile();
         }
 
         public static void settrace(CodeContext/*!*/ context, object o) {
             context.LanguageContext.SetTrace(o);
+        }
+
+        public static void _settraceallthreads(
+            CodeContext context,
+            object o) {
+            context.LanguageContext.SetTraceAllThreads(o);
         }
 
         public static object call_tracing(CodeContext/*!*/ context, object func, PythonTuple args) {

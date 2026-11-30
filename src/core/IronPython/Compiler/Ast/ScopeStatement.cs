@@ -611,7 +611,10 @@ namespace IronPython.Compiler.Ast {
             }
         }
 
-        internal MSAst.MethodCallExpression CreateLocalContext(MSAst.Expression parentContext, bool newNamespace = true) {
+        internal MSAst.MethodCallExpression CreateLocalContext(
+            MSAst.Expression parentContext,
+            bool newNamespace = true,
+            MethodInfo? createContextMethod = null) {
             var closureVariables = _closureVariables ?? Array.Empty<ClosureInfo>();
 
             int numFreeVars = FreeVariables?.Count ?? 0;
@@ -626,7 +629,7 @@ namespace IronPython.Compiler.Ast {
             }
 
             return Ast.Call(
-                AstMethods.CreateLocalContext,
+                createContextMethod ?? AstMethods.CreateLocalContext,
                 parentContext,
                 MutableTuple.Create(ArrayUtils.ConvertAll(closureVariables, x => GetClosureCell(x))),
                 Ast.Constant(ArrayUtils.ConvertAll(closureVariables, x => x.AccessedInScope ? x.Variable.Name : null)),

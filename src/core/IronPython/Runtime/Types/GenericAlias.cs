@@ -979,13 +979,18 @@ namespace IronPython.Runtime.Types {
             }
         }
 
-        public object __getitem__(CodeContext context, [NotNone] object item) {
+        public object __getitem__(
+            CodeContext context,
+            [NotNone] params object?[] items) {
             PythonTuple parameters = __parameters__;
             if (parameters.Count == 0) {
                 throw PythonOps.TypeError(
                     "{0} is not a generic class",
                     PythonOps.Repr(context, this));
             }
+            object item = items.Length == 1
+                ? items[0]!
+                : PythonTuple.MakeTuple(items);
             PythonTuple replacements = item is PythonTuple tuple
                 ? tuple
                 : PythonTuple.MakeTuple(item);

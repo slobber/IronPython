@@ -70,10 +70,6 @@ namespace IronPython.Runtime {
 
             FieldName fieldName = ParseFieldName(name, false);
 
-            if (String.IsNullOrEmpty(fieldName.ArgumentName)) {
-                throw PythonOps.ValueError("empty field name");
-            }
-
             int val;
             object argName = fieldName.ArgumentName;
             if (Int32.TryParse(fieldName.ArgumentName, out val)) {

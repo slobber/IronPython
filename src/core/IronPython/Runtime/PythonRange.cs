@@ -18,6 +18,7 @@ using IronPython.Runtime.Binding;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
+using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
@@ -29,6 +30,25 @@ namespace IronPython.Runtime {
         internal readonly BigInteger _stop;
         internal readonly BigInteger _step;
         internal readonly BigInteger _length;
+
+        public static PythonRange __new__(
+            CodeContext context,
+            PythonType cls,
+            [ParamDictionary] IDictionary<object, object> kwargs,
+            params object[] args) {
+            if (kwargs.Count != 0) {
+                throw PythonOps.TypeError("range() takes no keyword arguments");
+            }
+            return args.Length switch {
+                0 => throw PythonOps.TypeError("range expected at least 1 argument, got 0"),
+                1 => new PythonRange(args[0]),
+                2 => new PythonRange(args[0], args[1]),
+                3 => new PythonRange(args[0], args[1], args[2]),
+                _ => throw PythonOps.TypeError(
+                    "range expected at most 3 arguments, got {0}",
+                    args.Length),
+            };
+        }
 
         public PythonRange([AllowNull] object stop) : this(0, stop, 1) { }
         public PythonRange([AllowNull] object start, [AllowNull] object stop) : this(start, stop, 1) { }
@@ -83,7 +103,12 @@ namespace IronPython.Runtime {
             );
         }
 
-        public BigInteger __len__() => _length;
+        public BigInteger __len__() {
+            if (_length > long.MaxValue) {
+                throw PythonOps.OverflowError("Python int too large to convert to C ssize_t");
+            }
+            return _length;
+        }
 
         public bool __bool__() => _length != 0;
 

@@ -342,7 +342,31 @@ namespace IronPython.Runtime {
                 return
                     $"t-string: invalid conversion character '{trimmed[conversionIndex + 1]}': expected 's', 'r', or 'a'";
             }
+            if (error?.StartsWith(
+                    "f-string: invalid conversion character ",
+                    StringComparison.Ordinal) == true) {
+                int conversionIndex = trimmed.IndexOf('!');
+                if (conversionIndex < 0
+                    || conversionIndex + 1 >= trimmed.Length
+                    || trimmed[conversionIndex + 1] is '}' or '!') {
+                    return "t-string: missing conversion character";
+                }
+                char conversion = trimmed[conversionIndex + 1];
+                if (conversion is 's' or 'r' or 'a'
+                    && conversionIndex + 2 < trimmed.Length
+                    && trimmed[conversionIndex + 2] is not ':' and not '}') {
+                    return "t-string: expecting ':' or '}'";
+                }
+                return
+                    $"t-string: invalid conversion character '{conversion}': expected 's', 'r', or 'a'";
+            }
+            if (error == "f-string: missing conversion character") {
+                return "t-string: missing conversion character";
+            }
             if (error == "f-string: expecting '}'") {
+                if (trimmed.EndsWith(':')) {
+                    return "t-string: expecting '}', or format specs";
+                }
                 if (trimmed.Contains('!')) {
                     return "t-string: expecting ':' or '}'";
                 }
@@ -361,6 +385,9 @@ namespace IronPython.Runtime {
                     return "t-string: expecting '!', or ':', or '}'";
                 }
                 return "t-string: expecting a valid expression after '{'";
+            }
+            if (error?.StartsWith("f-string:", StringComparison.Ordinal) == true) {
+                return "t-string:" + error.Substring("f-string:".Length);
             }
             return error ?? "t-string: invalid syntax";
         }

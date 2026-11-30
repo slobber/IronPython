@@ -463,7 +463,10 @@ namespace IronPython.Runtime {
 
             // The entry never keeps a frame object, since the frame's f_back changes whenever the body resumes.
             var entry = new FunctionStack(context, code);
-            PythonOps.GetFunctionStack().Add(entry);
+            var stack = PythonOps.GetFunctionStack();
+            lock (stack) {
+                stack.Add(entry);
+            }
             _stackEntry = entry;
         }
 
@@ -479,7 +482,10 @@ namespace IronPython.Runtime {
 
         private void RestoreFunctionStack() {
             if (_stackEntry is { } entry) {
-                PythonOps.GetFunctionStack().Add(entry);
+                var stack = PythonOps.GetFunctionStack();
+                lock (stack) {
+                    stack.Add(entry);
+                }
             }
         }
 

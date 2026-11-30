@@ -14,6 +14,7 @@ using System.Threading;
 using Microsoft.Scripting;
 using Microsoft.Scripting.Utils;
 
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
@@ -131,7 +132,14 @@ namespace IronPython.Runtime {
                     UpdateHelperFunctions(item.GetType(), item);
                 }
 
-                AddWorker(item, Hash(item));
+                try {
+                    AddWorker(item, Hash(item));
+                } catch (TypeErrorException) {
+                    string typeName = PythonOps.GetPythonTypeName(item);
+                    throw PythonOps.TypeError(
+                        "cannot use '{0}' as a set element (unhashable type: '{0}')",
+                        typeName);
+                }
             } else {
                 _hasNull = true;
             }
@@ -190,7 +198,9 @@ namespace IronPython.Runtime {
             Debug.Assert(_buckets != null);
             Debug.Assert(item != null);
             
-            for (int index = hashCode & (_buckets.Length - 1); ; ProbeNext(_buckets, ref index)) {
+            for (int count = 0, index = hashCode & (_buckets.Length - 1);
+                 count < _buckets.Length;
+                 count++, ProbeNext(_buckets, ref index)) {
                 Bucket bucket = _buckets[index];
                 if (bucket.Item == null) {
                     _version++;
@@ -208,6 +218,7 @@ namespace IronPython.Runtime {
                     return;
                 }
             }
+            throw PythonOps.RuntimeError("set changed size during iteration");
         }
 
         /// <summary>
@@ -281,21 +292,25 @@ namespace IronPython.Runtime {
                 return _hasNull;
             }
 
-            if (_count == 0) {
-                return false;
-            }
+            try {
+                int hashCode;
+                Func<object, object, bool> eqFunc;
+                if (item.GetType() == _itemType || _itemType == HeterogeneousType) {
+                    hashCode = _hashFunc(item);
+                    eqFunc = _eqFunc;
+                } else {
+                    hashCode = _genericHash(item);
+                    eqFunc = _genericEquals;
+                }
 
-            int hashCode;
-            Func<object, object, bool> eqFunc;
-            if (item.GetType() == _itemType || _itemType == HeterogeneousType) {
-                hashCode = _hashFunc(item);
-                eqFunc = _eqFunc;
-            } else {
-                hashCode = _genericHash(item);
-                eqFunc = _genericEquals;
+                if (_count == 0) {
+                    return false;
+                }
+                return ContainsWorker(_buckets, item, hashCode, eqFunc);
+            } catch (TypeErrorException) {
+                ThrowSetElementTypeError(item);
+                throw;
             }
-
-            return ContainsWorker(_buckets, item, hashCode, eqFunc);
         }
 
         /// <summary>
@@ -309,17 +324,22 @@ namespace IronPython.Runtime {
                 return _hasNull;
             }
 
-            int hashCode;
-            Func<object, object, bool> eqFunc;
-            if (item.GetType() == _itemType || _itemType == HeterogeneousType) {
-                hashCode = _hashFunc(item);
-                eqFunc = _eqFunc;
-            } else {
-                hashCode = _genericHash(item);
-                eqFunc = _genericEquals;
+            try {
+                int hashCode;
+                Func<object, object, bool> eqFunc;
+                if (item.GetType() == _itemType || _itemType == HeterogeneousType) {
+                    hashCode = _hashFunc(item);
+                    eqFunc = _eqFunc;
+                } else {
+                    hashCode = _genericHash(item);
+                    eqFunc = _genericEquals;
+                }
+
+                return _count > 0 && ContainsWorker(_buckets, item, hashCode, eqFunc);
+            } catch (TypeErrorException) {
+                ThrowSetElementTypeError(item);
+                throw;
             }
-            
-            return _count > 0 && ContainsWorker(_buckets, item, hashCode, eqFunc);
         }
 
         private static bool ContainsWorker(
@@ -449,7 +469,12 @@ namespace IronPython.Runtime {
                 return false;
             }
 
-            return RemoveItem(item);
+            try {
+                return RemoveItem(item);
+            } catch (TypeErrorException) {
+                ThrowSetElementTypeError(item);
+                throw;
+            }
         }
 
         /// <summary>
@@ -461,8 +486,20 @@ namespace IronPython.Runtime {
                 if (item == null) {
                     return RemoveNull();
                 }
-                return RemoveItem(item);
+                try {
+                    return RemoveItem(item);
+                } catch (TypeErrorException) {
+                    ThrowSetElementTypeError(item);
+                    throw;
+                }
             }
+        }
+
+        private static void ThrowSetElementTypeError(object item) {
+            string typeName = PythonOps.GetPythonTypeName(item);
+            throw PythonOps.TypeError(
+                "cannot use '{0}' as a set element (unhashable type: '{0}')",
+                typeName);
         }
 
         private bool RemoveNull() {

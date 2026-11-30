@@ -175,8 +175,40 @@ namespace IronPython.Compiler.Ast {
 
         public override bool Walk(TupleExpression node) => WalkItems(node.Items);
 
+        public override bool Walk(ListComprehension node) {
+            WalkComprehension(node.Iterators, node.Item);
+            return false;
+        }
+
+        public override bool Walk(SetComprehension node) {
+            WalkComprehension(node.Iterators, node.Item);
+            return false;
+        }
+
+        public override bool Walk(DictionaryComprehension node) {
+            foreach (ComprehensionIterator iterator in node.Iterators) {
+                iterator.Walk(this);
+            }
+            node.Key?.Walk(this);
+            node.Value.Walk(this);
+            return false;
+        }
+
         private void ReportSyntaxError(string message, Node node) {
             context.Errors.Add(context.SourceUnit, message, node.Span, ErrorCodes.SyntaxError, Severity.FatalError);
+        }
+
+        private void WalkComprehension(
+            IReadOnlyList<ComprehensionIterator> iterators,
+            Expression item) {
+            foreach (ComprehensionIterator iterator in iterators) {
+                iterator.Walk(this);
+            }
+            if (item is StarredExpression starred) {
+                starred.Value.Walk(this);
+            } else {
+                item.Walk(this);
+            }
         }
 
         private void WalkAssignmentTarget(Expression expr) {

@@ -248,6 +248,15 @@ namespace IronPython.Runtime.Types {
                 && !ReferenceEquals(result, NotImplementedType.Value)) {
                 return result!;
             }
+            if (PythonTypeOps.TryInvokeBinaryOperator(
+                    context,
+                    value,
+                    GetMapping(context),
+                    "__ror__",
+                    out result)
+                && !ReferenceEquals(result, NotImplementedType.Value)) {
+                return result!;
+            }
             throw PythonOps.TypeError(
                 "unsupported operand type(s) for |: 'mappingproxy' and '{0}'",
                 PythonOps.GetPythonTypeName(other));
@@ -266,9 +275,7 @@ namespace IronPython.Runtime.Types {
                 && !ReferenceEquals(result, NotImplementedType.Value)) {
                 return result!;
             }
-            throw PythonOps.TypeError(
-                "unsupported operand type(s) for |: '{0}' and 'mappingproxy'",
-                PythonOps.GetPythonTypeName(other));
+            return NotImplementedType.Value;
         }
 
         public object __ior__(CodeContext context, object? other) {

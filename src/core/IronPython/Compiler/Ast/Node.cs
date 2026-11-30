@@ -446,15 +446,8 @@ namespace IronPython.Compiler.Ast {
                     Body
                 ).Finally(
                     Ast.Call(
-                        FunctionStackVariable,
-                        typeof(List<FunctionStack>).GetMethod(nameof(List<FunctionStack>.RemoveAt))!,
-                        Ast.Add(
-                            Ast.Property(
-                                FunctionStackVariable,
-                                "Count"
-                            ),
-                            Ast.Constant(-1)
-                        )
+                        AstMethods.PopFrameTop,
+                        FunctionStackVariable
                     )
                 );
 #endif

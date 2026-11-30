@@ -158,10 +158,13 @@ namespace IronPython.Modules {
 
                 if (opener is null) {
                     if (Directory.Exists(name)) {
-                        throw PythonOps.OSError(
-                            PythonErrno.EISDIR,
-                            "Is a directory",
-                            name);
+                        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
+                            throw PythonOps.OSError(
+                                PythonErrno.EACCES,
+                                "Permission denied",
+                                name);
+                        }
+                        throw PythonOps.OSError(PythonErrno.EISDIR, "Is a directory", name);
                     }
                     if ((RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) && !ClrModule.IsMono) {
                         // Use PosixFileStream to operate on fd directly

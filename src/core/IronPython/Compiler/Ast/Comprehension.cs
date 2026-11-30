@@ -95,6 +95,16 @@ namespace IronPython.Compiler.Ast {
         public override Ast Reduce() => Scope.AddVariables(base.Reduce());
 
         protected override Ast Body(MSAst.ParameterExpression res) {
+            if (Item is StarredExpression starred) {
+                return GlobalParent.AddDebugInfo(
+                    Ast.Call(
+                        AstMethods.ListExtendForComprehension,
+                        res,
+                        AstUtils.Convert(starred.Value, typeof(object))
+                    ),
+                    Item.Span
+                );
+            }
             return GlobalParent.AddDebugInfo(
                 Ast.Call(
                     AstMethods.ListAddForComprehension,
@@ -144,6 +154,16 @@ namespace IronPython.Compiler.Ast {
         public override Ast Reduce() => Scope.AddVariables(base.Reduce());
 
         protected override Ast Body(MSAst.ParameterExpression res) {
+            if (Item is StarredExpression starred) {
+                return GlobalParent.AddDebugInfo(
+                    Ast.Call(
+                        AstMethods.SetUpdateForComprehension,
+                        res,
+                        AstUtils.Convert(starred.Value, typeof(object))
+                    ),
+                    Item.Span
+                );
+            }
             return GlobalParent.AddDebugInfo(
                 Ast.Call(
                     AstMethods.SetAddForComprehension,
@@ -196,6 +216,17 @@ namespace IronPython.Compiler.Ast {
         public override Ast Reduce() => Scope.AddVariables(base.Reduce());
 
         protected override Ast Body(MSAst.ParameterExpression res) {
+            if (Value is null) {
+                return GlobalParent.AddDebugInfo(
+                    Ast.Call(
+                        AstMethods.DictUpdate,
+                        GlobalParent.LocalContext,
+                        res,
+                        AstUtils.Convert(Key, typeof(object))
+                    ),
+                    Key.Span
+                );
+            }
             return GlobalParent.AddDebugInfo(
                 Ast.Call(
                     AstMethods.DictAddForComprehension,

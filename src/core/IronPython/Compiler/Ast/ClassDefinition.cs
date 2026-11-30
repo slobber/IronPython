@@ -316,7 +316,10 @@ namespace IronPython.Compiler.Ast {
 
             CreateVariables(locals, init);
 
-            var createLocal = CreateLocalContext(_outerContextParam, newNamespace: false);
+            var createLocal = CreateLocalContext(
+                _outerContextParam,
+                newNamespace: false,
+                createContextMethod: AstMethods.CreateClassLocalContext);
 
             init.Add(Ast.Assign(LocalCodeContextVariable, createLocal));
 

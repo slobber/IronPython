@@ -376,7 +376,7 @@ namespace IronPython.Compiler.Ast {
 
         public override bool Walk(DictionaryComprehension node) {
             WalkComprehensionIterators(node);
-            node.Key.Walk(this);
+            node.Key?.Walk(this);
             node.Value.Walk(this);
             return false;
         }

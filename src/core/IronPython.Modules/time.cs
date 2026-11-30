@@ -7,12 +7,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
@@ -169,9 +171,53 @@ namespace IronPython.Modules {
                 Process.GetCurrentProcess().TotalProcessorTime.Ticks
                 * 100);
 
-        public static double thread_time() => process_time();
+        public static double thread_time() => GetThreadProcessorTimeTicks() / ticksPerSecond;
 
-        public static BigInteger thread_time_ns() => process_time_ns();
+        public static BigInteger thread_time_ns() => (BigInteger)GetThreadProcessorTimeTicks() * 100;
+
+        private static long GetThreadProcessorTimeTicks() {
+            if (OperatingSystem.IsWindows()) {
+                if (!GetThreadTimes(GetCurrentThread(), out _, out _, out FileTime kernel, out FileTime user)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                return checked((long)(kernel.Value + user.Value));
+            }
+
+            int clockId = OperatingSystem.IsMacOS() ? 16 : 3;
+            if (ClockGetTime(clockId, out Timespec value) != 0) {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            return checked(value.Seconds * TimeSpan.TicksPerSecond + value.Nanoseconds / 100);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private readonly struct FileTime {
+            private readonly uint low;
+            private readonly uint high;
+
+            internal ulong Value => ((ulong)high << 32) | low;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private readonly struct Timespec {
+            internal readonly long Seconds;
+            internal readonly long Nanoseconds;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentThread();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetThreadTimes(
+            IntPtr thread,
+            out FileTime creationTime,
+            out FileTime exitTime,
+            out FileTime kernelTime,
+            out FileTime userTime);
+
+        [DllImport("libc", EntryPoint = "clock_gettime", SetLastError = true)]
+        private static extern int ClockGetTime(int clockId, out Timespec value);
 
         public static string ctime(CodeContext/*!*/ context)
             => asctime(context, localtime());
@@ -490,6 +536,11 @@ namespace IronPython.Modules {
                             ((value.DayOfWeek + 1) % 7)
                                 .ToString(CultureInfo.InvariantCulture));
                         break;
+                    case 'u':
+                        result.Append(
+                            (value.DayOfWeek + 1)
+                                .ToString(CultureInfo.InvariantCulture));
+                        break;
                     case 'W': {
                         int firstMonday = (7 - DayOfWeekOfFirstDay(value.Year)) % 7;
                         result.Append(((dayOfYear + 6 - firstMonday) / 7)
@@ -511,6 +562,16 @@ namespace IronPython.Modules {
                             value.Hour,
                             value.Minute,
                             value.Second);
+                        break;
+                    case 'G':
+                        result.Append(ISOWeek.GetYear(
+                            new DateTime(value.Year, value.Month, value.Day))
+                            .ToString(CultureInfo.InvariantCulture));
+                        break;
+                    case 'V':
+                        result.Append(ISOWeek.GetWeekOfYear(
+                            new DateTime(value.Year, value.Month, value.Day))
+                            .ToString("D2", CultureInfo.InvariantCulture));
                         break;
                     case 'y':
                         result.Append(NormalizeTwoDigitYear(value.Year)
@@ -756,6 +817,9 @@ namespace IronPython.Modules {
                         case 'W': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "W")); break; // week number (Monday-based)
                         case 'U': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "U")); break; // week number (Sunday-based)
                         case 'w': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "w")); break; // weekday number
+                        case 'u': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "u")); break; // weekday number (Monday=1)
+                        case 'G': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "G")); break; // ISO year
+                        case 'V': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "V")); break; // ISO week
                         case 'z': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "z")); break; // UTC offset
                         case 'Z': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "Z")); break; // time zone name
 
@@ -841,7 +905,7 @@ namespace IronPython.Modules {
 
             if (year < DateTime.MinValue.Year) throw PythonOps.OverflowError("year is too low");
             if (year > DateTime.MaxValue.Year) throw PythonOps.OverflowError("year is too high");
-            if (weekday < 0 || weekday >= 7) throw PythonOps.ValueError("day of week is outside of 0-6 range");
+            if (weekday < -1 || weekday >= 7) throw PythonOps.ValueError("day of week is outside of 0-6 range");
 
             if (month == 0) month = 1;
             if (day == 0) day = 1;
@@ -860,8 +924,18 @@ namespace IronPython.Modules {
         [PythonType]
         public class struct_time : PythonTuple {
             private static readonly PythonType _StructTimeType = DynamicHelpers.GetPythonTypeFromType(typeof(struct_time));
+            public static readonly PythonTuple __match_args__ = PythonTuple.MakeTuple(
+                "tm_year",
+                "tm_mon",
+                "tm_mday",
+                "tm_hour",
+                "tm_min",
+                "tm_sec",
+                "tm_wday",
+                "tm_yday",
+                "tm_isdst");
             private readonly string? _tmZone;
-            private readonly int? _tmGmtoff;
+            private readonly object? _tmGmtoff;
 
             public object? tm_year => _data[0];
             public object? tm_mon => _data[1];
@@ -872,12 +946,19 @@ namespace IronPython.Modules {
             public object? tm_wday => _data[6];
             public object? tm_yday => _data[7];
             public object? tm_isdst => _data[8];
-            public object? tm_zone => _tmZone;
-            public object? tm_gmtoff => _tmGmtoff;
+            public object? tm_zone {
+                get => _tmZone;
+                set => throw PythonOps.UnsetableProperty();
+            }
 
-            public int n_fields => 11;
-            public int n_sequence_fields => 9;
-            public int n_unnamed_fields => 2;
+            public object? tm_gmtoff {
+                get => _tmGmtoff;
+                set => throw PythonOps.UnsetableProperty();
+            }
+
+            public static int n_fields => 11;
+            public static int n_sequence_fields => 9;
+            public static int n_unnamed_fields => 0;
 
             internal struct_time(
                 int year,
@@ -890,7 +971,7 @@ namespace IronPython.Modules {
                 int dayOfYear,
                 int isDst,
                 string? tmZone = null,
-                int? tmGmtoff = null)
+                object? tmGmtoff = null)
                 : base(new object[] { year, month, day, hour, minute, second, dayOfWeek, dayOfYear, isDst }) {
                 _tmZone = tmZone;
                 _tmGmtoff = tmGmtoff;
@@ -899,16 +980,18 @@ namespace IronPython.Modules {
             internal struct_time(PythonTuple sequence)
                 : this(
                     sequence,
-                    sequence.Count == 11 ? sequence[9] as string : null,
-                    sequence.Count == 11 && sequence[10] is not null
-                        ? ToInt32(sequence[10])
-                        : null) {
+                    sequence.Count >= 10
+                        ? sequence[9] is char zoneChar
+                            ? zoneChar.ToString()
+                            : sequence[9] as string
+                        : null,
+                    sequence.Count == 11 ? sequence[10] : null) {
             }
 
             private struct_time(
                 PythonTuple sequence,
                 string? zone,
-                int? gmtoff)
+                object? gmtoff)
                 : base(
                     new object[] {
                         sequence[0],
@@ -937,9 +1020,9 @@ namespace IronPython.Modules {
 
             public static struct_time __new__(CodeContext context, [NotNone] PythonType cls, [NotNone] PythonTuple sequence) {
                 int count = sequence.__len__();
-                if (count != 9 && count != 11) {
+                if (count < 9 || count > 11) {
                     throw PythonOps.TypeError(
-                        "time.struct_time() takes a 9-sequence or 11-sequence ({0}-sequence given)",
+                        "time.struct_time() takes a 9 to 11-sequence ({0}-sequence given)",
                         count);
                 }
                 if (cls == _StructTimeType) {
@@ -955,24 +1038,43 @@ namespace IronPython.Modules {
                 CodeContext context,
                 [NotNone] PythonType cls,
                 [NotNone] PythonTuple sequence,
-                PythonDictionary state) {
-                if (sequence.__len__() != 9) {
+                [NotNone] PythonDictionary dict) {
+                int count = sequence.__len__();
+                if (count < 9 || count > 11) {
                     throw PythonOps.TypeError(
-                        "time.struct_time() takes a 9-sequence ({0}-sequence given)",
-                        sequence.__len__());
+                        "time.struct_time() takes a 9 to 11-sequence ({0}-sequence given)",
+                        count);
                 }
 
-                string? zone = state?.TryGetValue("tm_zone", out object? zoneValue) == true
-                    ? zoneValue as string
+                string? zone = count >= 10
+                    ? sequence[9] is char zoneChar
+                        ? zoneChar.ToString()
+                        : sequence[9] as string
                     : null;
-                int? gmtoff = state?.TryGetValue("tm_gmtoff", out object? gmtoffValue) == true
-                    && gmtoffValue is not null
-                    ? ToInt32(gmtoffValue)
-                    : null;
+                object? gmtoff = count == 11 ? sequence[10] : null;
+                if (dict is not null) {
+                    foreach (object keyObject in dict.Keys) {
+                        string key = keyObject as string;
+                        if (key is null
+                            || key is not ("tm_zone" or "tm_gmtoff")
+                            || key == "tm_zone" && count >= 10
+                            || key == "tm_gmtoff" && count == 11) {
+                            throw PythonOps.TypeError(
+                                "time.struct_time() got duplicate or unexpected field name(s)");
+                        }
+                    }
+                    if (dict.TryGetValue("tm_zone", out object zoneValue)) {
+                        zone = zoneValue as string;
+                    }
+                    if (dict.TryGetValue("tm_gmtoff", out object gmtoffValue)
+                        && gmtoffValue is not null) {
+                        gmtoff = gmtoffValue;
+                    }
+                }
                 if (cls == _StructTimeType) {
                     return new struct_time(sequence, zone, gmtoff);
                 }
-                if (cls.CreateInstance(context, sequence, state) is struct_time st) {
+                if (cls.CreateInstance(context, sequence, dict) is struct_time st) {
                     return st;
                 }
                 throw PythonOps.TypeError(
@@ -981,7 +1083,84 @@ namespace IronPython.Modules {
             }
 
             public static struct_time __new__(CodeContext context, [NotNone] PythonType cls, [NotNone] IEnumerable sequence) {
-                return __new__(context, cls, PythonTuple.Make(sequence));
+                return __new__(
+                    context,
+                    cls,
+                    PythonTuple.MakeTuple(sequence.Cast<object>().ToArray()));
+            }
+
+            public static struct_time __new__(
+                CodeContext context,
+                [NotNone] PythonType cls,
+                [NotNone] IEnumerable sequence,
+                [NotNone] PythonDictionary dict) {
+                return __new__(
+                    context,
+                    cls,
+                    PythonTuple.MakeTuple(sequence.Cast<object>().ToArray()),
+                    dict);
+            }
+
+            public struct_time __copy__() {
+                return new struct_time(
+                    PythonTuple.MakeTuple(_data),
+                    _tmZone,
+                    _tmGmtoff);
+            }
+
+            public struct_time __deepcopy__(
+                CodeContext context,
+                object memo) {
+                object copy = Importer.ImportModule(context, null, "copy", false, 0);
+                object deepcopy = PythonOps.GetBoundAttr(context, copy, "deepcopy");
+                var values = new object[_data.Length];
+                for (int i = 0; i < values.Length; i++) {
+                    values[i] = PythonCalls.Call(
+                        context,
+                        deepcopy,
+                        _data[i],
+                        memo)!;
+                }
+                string? zone = _tmZone is null
+                    ? null
+                    : PythonCalls.Call(context, deepcopy, _tmZone, memo) as string;
+                return new struct_time(
+                    PythonTuple.MakeTuple(values),
+                    zone,
+                    _tmGmtoff);
+            }
+
+            public struct_time __replace__(
+                CodeContext context,
+                [ParamDictionary] IDictionary<object, object> kwargs) {
+                var values = new object[_data.Length];
+                Array.Copy(_data, values, values.Length);
+                string? zone = _tmZone;
+                object? gmtoff = _tmGmtoff;
+                foreach (object keyObject in kwargs.Keys) {
+                    string key = keyObject as string;
+                    int index = Array.IndexOf(
+                        new[] {
+                            "tm_year", "tm_mon", "tm_mday", "tm_hour", "tm_min",
+                            "tm_sec", "tm_wday", "tm_yday", "tm_isdst",
+                        },
+                        key);
+                    if (index >= 0) {
+                        values[index] = kwargs[keyObject];
+                    } else if (key == "tm_zone") {
+                        zone = kwargs[keyObject] as string;
+                    } else if (key == "tm_gmtoff") {
+                        gmtoff = kwargs[keyObject];
+                    } else {
+                        throw PythonOps.TypeError(
+                            "unexpected field name '{0}'",
+                            key ?? PythonOps.Repr(context, keyObject));
+                    }
+                }
+                return new struct_time(
+                    PythonTuple.MakeTuple(values),
+                    zone,
+                    gmtoff);
             }
 
             public PythonTuple __reduce__() {

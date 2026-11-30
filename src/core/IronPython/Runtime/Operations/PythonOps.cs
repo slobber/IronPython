@@ -430,7 +430,7 @@ namespace IronPython.Runtime.Operations {
             return obj switch {
                 string s => s,
                 Extensible<string> es => es,
-                Bytes b => b.decode(context, SysModule.getfilesystemencoding(context), SysModule.getfilesystemencodeerrors()),
+                Bytes b => b.decode(context, SysModule.getfilesystemencoding(context), SysModule.getfilesystemencodeerrors(context)),
                 _ => throw new InvalidOperationException(),
             };
         }
@@ -3521,7 +3521,15 @@ namespace IronPython.Runtime.Operations {
                 // TODO: allow CLR exceptions as a cause
 
                 if (cause is PythonType ptCause && typeof(PythonExceptions.BaseException).IsAssignableFrom(ptCause.UnderlyingSystemType)) {
-                    cause = PythonCalls.Call(context, ptCause);
+                    object called = PythonCalls.Call(context, ptCause);
+                    if (called is PythonExceptions.BaseException calledException) {
+                        return calledException;
+                    }
+
+                    throw TypeError(
+                        "calling {0} should have returned an instance of BaseException, not {1}",
+                        PythonOps.ToString(ptCause),
+                        PythonOps.GetPythonTypeName(called));
                 }
 
                 if (cause is PythonExceptions.BaseException be) return be;
@@ -6391,28 +6399,40 @@ namespace IronPython.Runtime.Operations {
 
         public static List<FunctionStack> PushFrame(CodeContext/*!*/ context, FunctionCode function) {
             List<FunctionStack> stack = GetFunctionStack();
-            stack.Add(new FunctionStack(context, function));
+            lock (stack) {
+                stack.Add(new FunctionStack(context, function));
+            }
             return stack;
         }
 
         public static void UpdateCurrentLine(int line) {
             List<FunctionStack>? stack = _funcStack;
-            if (stack is null || stack.Count == 0) {
+            if (stack is null) {
                 return;
             }
-            int index = stack.Count - 1;
-            FunctionStack current = stack[index];
-            if (current.Context is null || current.Code is null) {
-                return;
+            lock (stack) {
+                if (stack.Count == 0) {
+                    return;
+                }
+                int index = stack.Count - 1;
+                FunctionStack current = stack[index];
+                if (current.Context is null || current.Code is null) {
+                    return;
+                }
+                if (current.Frame is not null) {
+                    current.Frame._lineNo = line;
+                }
+                try {
+                    stack[index] = new FunctionStack(
+                        current.Context,
+                        current.Code,
+                        current.Frame,
+                        line);
+                } catch (ArgumentOutOfRangeException) {
+                    // Line tracking is best-effort when a suspended frame is
+                    // moving between managed threads.
+                }
             }
-            if (current.Frame is not null) {
-                current.Frame._lineNo = line;
-            }
-            stack[index] = new FunctionStack(
-                current.Context,
-                current.Code,
-                current.Frame,
-                line);
         }
 
         /// <summary>
@@ -6422,16 +6442,30 @@ namespace IronPython.Runtime.Operations {
         ///   Generated code calls this only in debug builds. In release builds it removes the top entry itself, without checking.
         /// </remarks>
         public static void PopFrame(CodeContext/*!*/ context, FunctionCode function, List<FunctionStack> stack) {
-            int index = stack.Count - 1;
-            while (index >= 0
-                && (stack[index].Code != function || stack[index].Context != context)) {
-                index--;
+            lock (stack) {
+                int index = stack.Count - 1;
+                while (index >= 0
+                    && (stack[index].Code != function || stack[index].Context != context)) {
+                    index--;
+                }
+                Debug.Assert(index >= 0, "the frame being removed should exist on the stack");
+                if (index >= 0) {
+                    // Completed nested scopes should already be gone. Remove any stale entries
+                    // they left behind so the caller restores the frame stack it started with.
+                    try {
+                        stack.RemoveRange(index, stack.Count - index);
+                    } catch (ArgumentException) {
+                        // Suspended frames can move while generated code unwinds.
+                    }
+                }
             }
-            Debug.Assert(index >= 0, "the frame being removed should exist on the stack");
-            if (index >= 0) {
-                // Completed nested scopes should already be gone. Remove any stale entries
-                // they left behind so the caller restores the frame stack it started with.
-                stack.RemoveRange(index, stack.Count - index);
+        }
+
+        public static void PopFrameTop(List<FunctionStack> stack) {
+            lock (stack) {
+                if (stack.Count > 0) {
+                    stack.RemoveAt(stack.Count - 1);
+                }
             }
         }
 
@@ -6479,15 +6513,21 @@ namespace IronPython.Runtime.Operations {
         internal static void PopOwnFrame(FunctionStack entry) {
             // sys._getframe replaces entries by copies with frame objects, so compare the parts.
             var stack = GetFunctionStack();
-            int index = stack.Count - 1;
-            while (index >= 0 && !(stack[index].Code == entry.Code && stack[index].Context == entry.Context)) {
-                index--;
-            }
-            // Async suspension notifications can race or become duplicate when
-            // multiple bodies resume on the same managed context. Removing the
-            // matching frame is therefore intentionally idempotent.
-            if (index >= 0) {
-                stack.RemoveAt(index);
+            lock (stack) {
+                int index = stack.Count - 1;
+                while (index >= 0 && !(stack[index].Code == entry.Code && stack[index].Context == entry.Context)) {
+                    index--;
+                }
+                // Async suspension notifications can race or become duplicate when
+                // multiple bodies resume on the same managed context. Removing the
+                // matching frame is therefore intentionally idempotent.
+                if (index >= 0) {
+                    try {
+                        stack.RemoveAt(index);
+                    } catch (ArgumentOutOfRangeException) {
+                        // Another suspension notification already removed it.
+                    }
+                }
             }
         }
 

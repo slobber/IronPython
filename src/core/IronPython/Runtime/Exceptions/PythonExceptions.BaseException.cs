@@ -167,14 +167,18 @@ namespace IronPython.Runtime.Exceptions {
                         || PythonOps.IsSubClass(_type, PythonExceptions.AttributeError)) {
                         return GetDiagnosticValue("name");
                     }
+                    if (_dict != null && _dict.TryGetValue("name", out object? value)) {
+                        return value;
+                    }
                     throw PythonOps.AttributeError("name");
                 }
                 set {
-                    if (!PythonOps.IsSubClass(_type, PythonExceptions.NameError)
-                        && !PythonOps.IsSubClass(_type, PythonExceptions.AttributeError)) {
-                        throw PythonOps.AttributeError("name");
+                    if (PythonOps.IsSubClass(_type, PythonExceptions.NameError)
+                        || PythonOps.IsSubClass(_type, PythonExceptions.AttributeError)) {
+                        SetDiagnosticValue("name", value!);
+                    } else {
+                        SetMemberAfter("name", value);
                     }
-                    SetDiagnosticValue("name", value!);
                 }
             }
 

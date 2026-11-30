@@ -99,11 +99,11 @@ namespace IronPython.Modules {
                     token,
                     strict: !extraTokens);
                 if (token.Kind == TokenKind.EndOfFile) {
-                    if (!extraTokens && brackets.Count > 0) {
+                    if (brackets.Count > 0) {
                         ThrowSyntaxError(
                             sourceUnit,
                             tokenizer,
-                            brackets.Peek().Span,
+                            tokenizer.TokenSpan,
                             "unexpected EOF while parsing");
                     }
 

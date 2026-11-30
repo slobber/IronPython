@@ -59,7 +59,10 @@ namespace IronPython.Runtime {
                 code,
                 _traceState);
             var entry = new FunctionStack(frame);
-            PythonOps.GetFunctionStack().Add(entry);
+            var stack = PythonOps.GetFunctionStack();
+            lock (stack) {
+                stack.Add(entry);
+            }
             _entry = entry;
             _onStack = true;
             _traceState.IsActive = true;
@@ -112,7 +115,10 @@ namespace IronPython.Runtime {
 
         private void AddEntry() {
             if (_entry is { } entry && !_onStack) {
-                PythonOps.GetFunctionStack().Add(entry);
+                var stack = PythonOps.GetFunctionStack();
+                lock (stack) {
+                    stack.Add(entry);
+                }
                 _onStack = true;
             }
         }

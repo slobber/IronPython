@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.MemoryMappedFiles;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -35,6 +36,50 @@ namespace IronPython.Hosting {
         private new PythonConsoleOptions Options => (PythonConsoleOptions)base.Options;
 
         public PythonCommandLine() {
+            string? runtimeLib = FindBootstrapLib(AppContext.BaseDirectory)
+                ?? FindBootstrapLib(Directory.GetCurrentDirectory());
+            if (runtimeLib is not null) {
+                string currentPath = Environment.GetEnvironmentVariable(
+                    "IRONPYTHONPATH") ?? "";
+                if (!currentPath.Split(Path.PathSeparator).Contains(
+                        runtimeLib,
+                        StringComparer.OrdinalIgnoreCase)) {
+                    Environment.SetEnvironmentVariable(
+                        "IRONPYTHONPATH",
+                        string.IsNullOrEmpty(currentPath)
+                            ? runtimeLib
+                            : runtimeLib + Path.PathSeparator + currentPath);
+                }
+            }
+
+            static string? FindBootstrapLib(string start) {
+                DirectoryInfo? directory = new(start);
+                for (int depth = 0; directory is not null && depth < 12; depth++) {
+                    string candidate = Path.Combine(directory.FullName, "lib");
+                    if (File.Exists(Path.Combine(candidate, "site.py"))
+                        && File.Exists(Path.Combine(
+                            candidate,
+                            "encodings",
+                            "__init__.py"))) {
+                        return candidate;
+                    }
+                    candidate = Path.Combine(
+                        directory.FullName,
+                        "src",
+                        "core",
+                        "IronPython.StdLib",
+                        "lib");
+                    if (File.Exists(Path.Combine(candidate, "site.py"))
+                        && File.Exists(Path.Combine(
+                            candidate,
+                            "encodings",
+                            "__init__.py"))) {
+                        return candidate;
+                    }
+                    directory = directory.Parent;
+                }
+                return null;
+            }
         }
 
         protected override string? Logo => PythonContext.PythonOptions.Quiet ? null : GetLogoDisplay();
@@ -468,7 +513,12 @@ namespace IronPython.Hosting {
             if (Options.IgnoreEnvironmentVariables)
                 return;
 
-            string? startup = Environment.GetEnvironmentVariable("IRONPYTHONSTARTUP");
+            string? startup = Environment.GetEnvironmentVariable(
+                "IRONPYTHONSTARTUP");
+            if (string.IsNullOrEmpty(startup)) {
+                startup = Environment.GetEnvironmentVariable(
+                    "PYTHONSTARTUP");
+            }
             if (!string.IsNullOrEmpty(startup)) {
                 if (Options.HandleExceptions) {
                     try {

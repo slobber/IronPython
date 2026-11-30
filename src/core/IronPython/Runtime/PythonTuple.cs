@@ -29,6 +29,9 @@ namespace IronPython.Runtime {
 
         internal static readonly PythonTuple EMPTY = new PythonTuple();
 
+        [ThreadStatic]
+        private static int _hashRecursionDepth;
+
         public PythonTuple(CodeContext context, [AllowNull]object o) {
             _data = MakeItems(context, o);
         }
@@ -419,48 +422,64 @@ namespace IronPython.Runtime {
             => obj is PythonTuple other && Equals(other);
 
         public override int GetHashCode() {
+            PythonContext context = DefaultContext.Default.LanguageContext;
+            EnterHash(context);
             int hash1 = 6551;
             int hash2 = hash1;
 
-            for (int i = 0; i < _data.Length; i += 2) {
-                hash1 = ((hash1 << 27) + ((hash2 + 1) << 1) + (hash1 >> 5)) ^ (_data[i]?.GetHashCode() ?? NoneTypeOps.NoneHashCode);
+            try {
+                for (int i = 0; i < _data.Length; i += 2) {
+                    hash1 = ((hash1 << 27) + ((hash2 + 1) << 1) + (hash1 >> 5)) ^ (_data[i]?.GetHashCode() ?? NoneTypeOps.NoneHashCode);
 
-                if (i == _data.Length - 1) {
-                    break;
+                    if (i == _data.Length - 1) {
+                        break;
+                    }
+                    hash2 = ((hash2 << 5) + ((hash1 - 1) >> 1) + (hash2 >> 27)) ^ (_data[i + 1]?.GetHashCode() ?? NoneTypeOps.NoneHashCode);
                 }
-                hash2 = ((hash2 << 5) + ((hash1 - 1) >> 1) + (hash2 >> 27)) ^ (_data[i + 1]?.GetHashCode() ?? NoneTypeOps.NoneHashCode);
+                return hash1 + (hash2 * 1566083941);
+            } finally {
+                ExitHash();
             }
-            return hash1 + (hash2 * 1566083941);
         }
 
-        private int GetHashCode(HashDelegate dlg) {
+        private int GetHashCode(HashDelegate dlg, PythonContext context) {
+            EnterHash(context);
             int hash1 = 6551;
             int hash2 = hash1;
 
-            for (int i = 0; i < _data.Length; i += 2) {
-                hash1 = ((hash1 << 27) + ((hash2 + 1) << 1) + (hash1 >> 5)) ^ dlg(_data[i], ref dlg);
+            try {
+                for (int i = 0; i < _data.Length; i += 2) {
+                    hash1 = ((hash1 << 27) + ((hash2 + 1) << 1) + (hash1 >> 5)) ^ dlg(_data[i], ref dlg);
 
-                if (i == _data.Length - 1) {
-                    break;
+                    if (i == _data.Length - 1) {
+                        break;
+                    }
+                    hash2 = ((hash2 << 5) + ((hash1 - 1) >> 1) + (hash2 >> 27)) ^ dlg(_data[i + 1], ref dlg);
                 }
-                hash2 = ((hash2 << 5) + ((hash1 - 1) >> 1) + (hash2 >> 27)) ^ dlg(_data[i + 1], ref dlg);
+                return hash1 + (hash2 * 1566083941);
+            } finally {
+                ExitHash();
             }
-            return hash1 + (hash2 * 1566083941);
         }
 
-        private int GetHashCode(IEqualityComparer comparer) {
+        private int GetHashCode(IEqualityComparer comparer, PythonContext context) {
+            EnterHash(context);
             int hash1 = 6551;
             int hash2 = hash1;
 
-            for (int i = 0; i < _data.Length; i += 2) {
-                hash1 = ((hash1 << 27) + ((hash2 + 1) << 1) + (hash1 >> 5)) ^ comparer.GetHashCode(_data[i]!);
+            try {
+                for (int i = 0; i < _data.Length; i += 2) {
+                    hash1 = ((hash1 << 27) + ((hash2 + 1) << 1) + (hash1 >> 5)) ^ comparer.GetHashCode(_data[i]!);
 
-                if (i == _data.Length - 1) {
-                    break;
+                    if (i == _data.Length - 1) {
+                        break;
+                    }
+                    hash2 = ((hash2 << 5) + ((hash1 - 1) >> 1) + (hash2 >> 27)) ^ comparer.GetHashCode(_data[i + 1]!);
                 }
-                hash2 = ((hash2 << 5) + ((hash1 - 1) >> 1) + (hash2 >> 27)) ^ comparer.GetHashCode(_data[i + 1]!);
+                return hash1 + (hash2 * 1566083941);
+            } finally {
+                ExitHash();
             }
-            return hash1 + (hash2 * 1566083941);
         }
 
         public override string ToString() {
@@ -472,10 +491,10 @@ namespace IronPython.Runtime {
         int IStructuralEquatable.GetHashCode(IEqualityComparer comparer) {
             // Optimization for when comparer is IronPython's default IEqualityComparer
             if (comparer is PythonContext.PythonEqualityComparer pythonComparer) {
-                return GetHashCode(pythonComparer.Context.InitialHasher);
+                return GetHashCode(pythonComparer.Context.InitialHasher, pythonComparer.Context);
             }
 
-            return GetHashCode(comparer);
+            return GetHashCode(comparer, DefaultContext.Default.LanguageContext);
         }
 
         bool IStructuralEquatable.Equals(object? other, IEqualityComparer comparer) {
@@ -576,6 +595,18 @@ namespace IronPython.Runtime {
         }
 
         #endregion
+
+        private static void EnterHash(PythonContext context) {
+            if (++_hashRecursionDepth > context.RecursionLimit) {
+                _hashRecursionDepth--;
+                throw PythonOps.RecursionError("maximum recursion depth exceeded while hashing a tuple");
+            }
+        }
+
+        private static void ExitHash() {
+            Debug.Assert(_hashRecursionDepth > 0);
+            _hashRecursionDepth--;
+        }
     }
 
     [PythonType("tuple_iterator")]

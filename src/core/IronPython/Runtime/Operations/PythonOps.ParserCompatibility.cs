@@ -72,20 +72,21 @@ namespace IronPython.Runtime.Operations {
         public static object MakeTypeAlias(
             CodeContext context,
             string name,
-            object value,
+            string qualname,
+            string source,
             object[] typeParameters) {
-            object typing = Importer.ImportModule(
+            return new TypeAliasObject(
+                name,
+                string.IsNullOrEmpty(qualname) ? name : qualname,
+                context.ModuleName,
+                thunk: null,
+                PythonTuple.MakeTuple(typeParameters),
                 context,
-                null,
-                "_typing",
-                false,
-                0);
-            object constructor = GetBoundAttr(context, typing, "TypeAliasType");
-            return PythonCalls.CallWithKeywordArgs(
-                context,
-                constructor,
-                [name, value, PythonTuple.MakeTuple(typeParameters)],
-                ["type_params"])!;
+                source,
+                useSource: true,
+                includeClassScope: true,
+                cacheValue: false,
+                evaluateThunk: false);
         }
 
         public static object SetFunctionTypeParameters(

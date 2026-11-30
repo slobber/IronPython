@@ -8,9 +8,12 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
 using System.Text.RegularExpressions;
 
 using Microsoft.Scripting;
+using Microsoft.Scripting.Hosting;
+using Microsoft.Scripting.Hosting.Shell;
 using Microsoft.Scripting.Runtime;
 
 namespace IronPython.Runtime {
@@ -76,6 +79,8 @@ namespace IronPython.Runtime {
         /// Run in UTF-8 mode.
         /// </summary>
         internal bool Utf8Mode { get; }
+
+        internal bool LegacyWindowsFsEncoding { get; }
 
         /// <summary>
         /// Enable Python development mode diagnostics.
@@ -186,19 +191,81 @@ namespace IronPython.Runtime {
             Quiet = GetOption(options, "Quiet", false);
             NoImportLib = GetOption(options, "NoImportLib", false);
             Isolated = GetOption(options, "Isolated", false);
-            Utf8Mode = GetOption(options, "Utf8Mode", false);
+            bool utf8ModeSpecified = options is not null
+                && options.ContainsKey("Utf8Mode");
+            bool utf8Mode = GetOption(options, "Utf8Mode", false);
+            LegacyWindowsFsEncoding = !IgnoreEnvironment
+                && OperatingSystem.IsWindows()
+                && Environment.GetEnvironmentVariable(
+                    "PYTHONLEGACYWINDOWSFSENCODING") == "1";
+            if (LegacyWindowsFsEncoding) {
+                utf8Mode = false;
+            } else if (!utf8ModeSpecified && !IgnoreEnvironment) {
+                string? pythonUtf8 = Environment.GetEnvironmentVariable(
+                    "PYTHONUTF8");
+                if (!string.IsNullOrEmpty(pythonUtf8)) {
+                    utf8Mode = pythonUtf8 switch {
+                        "0" => false,
+                        "1" => true,
+                        _ => throw new InvalidOptionException(
+                            "invalid PYTHONUTF8 environment variable value")
+                    };
+                }
+            }
+            Utf8Mode = utf8Mode;
             DevMode = GetOption(options, "DevMode", false);
             WarnDefaultEncoding = GetOption(options, "WarnDefaultEncoding", false);
             ConsoleSupportLevel = GetEnumOption(options, "ConsoleSupportLevel", SharedIO.SupportLevel.Full);
         }
 
         private static IDictionary<string, object> EnsureSearchPaths(IDictionary<string, object>? options) {
-            if (options == null) {
-                return new Dictionary<string, object>() { { "SearchPaths", new[] { "." } } };
-            } else if (!options.ContainsKey("SearchPaths")) {
-                options["SearchPaths"] = new [] { "." };
-            } 
+            options ??= new Dictionary<string, object>();
+
+            var searchPaths = new List<string> { "." };
+            if (options.TryGetValue(
+                    "SearchPaths",
+                    out object? configuredPaths)
+                && configuredPaths is IEnumerable<string> paths) {
+                searchPaths.Clear();
+                searchPaths.AddRange(paths);
+            }
+
+            AddRuntimePaths(AppContext.BaseDirectory);
+            AddRuntimePaths(
+                Path.GetDirectoryName(typeof(PythonOptions).Assembly.Location));
+
+            DirectoryInfo? current = new(Directory.GetCurrentDirectory());
+            for (int depth = 0; current is not null && depth < 8; depth++) {
+                string repositoryStdLib = Path.Combine(
+                    current.FullName,
+                    "src",
+                    "core",
+                    "IronPython.StdLib",
+                    "lib");
+                if (File.Exists(Path.Combine(repositoryStdLib, "os.py"))) {
+                    AddPath(repositoryStdLib);
+                    break;
+                }
+                current = current.Parent;
+            }
+
+            options["SearchPaths"] = searchPaths.ToArray();
             return options;
+
+            void AddRuntimePaths(string? directory) {
+                if (string.IsNullOrEmpty(directory)) {
+                    return;
+                }
+                AddPath(Path.Combine(directory, "lib"));
+                AddPath(Path.Combine(directory, "DLLs"));
+            }
+
+            void AddPath(string directory) {
+                if (Directory.Exists(directory)
+                    && !searchPaths.Contains(directory)) {
+                    searchPaths.Add(directory);
+                }
+            }
         }
 
         private static T GetEnumOption<T>(IDictionary<string, object>? options, string name, T defaultValue) where T : struct, Enum {

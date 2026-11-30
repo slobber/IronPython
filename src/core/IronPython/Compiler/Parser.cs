@@ -67,6 +67,7 @@ namespace IronPython.Compiler {
         private string _privatePrefix;
         private bool _parsingStarted, _allowIncomplete;
         internal bool AllowTopLevelAwait { get; set; }
+        internal bool AllowTopLevelFlowControl { get; set; }
         private bool _inLoop, _inFinally, _inFinallyLoop;
         private int _inTryExcept;
         private bool _hasNamedExpressions, _hasStarExpressions;
@@ -624,12 +625,12 @@ namespace IronPython.Compiler {
                 case TokenKind.KeywordPass:
                     return FinishSmallStmt(new EmptyStatement());
                 case TokenKind.KeywordBreak:
-                    if (!_inLoop) {
+                    if (!_inLoop && !AllowTopLevelFlowControl) {
                         ReportSyntaxError("'break' outside loop");
                     }
                     return FinishSmallStmt(new BreakStatement());
                 case TokenKind.KeywordContinue:
-                    if (!_inLoop) {
+                    if (!_inLoop && !AllowTopLevelFlowControl) {
                         ReportSyntaxError("'continue' not properly in loop");
                     }
                     return FinishSmallStmt(new ContinueStatement());
@@ -781,7 +782,7 @@ namespace IronPython.Compiler {
 
         // return_stmt: 'return' [testlist]
         private Statement ParseReturnStmt() {
-            if (CurrentFunction == null) {
+            if (CurrentFunction == null && !AllowTopLevelFlowControl) {
                 ReportSyntaxError(IronPython.Resources.MisplacedReturn);
             }
             NextToken();
@@ -3517,6 +3518,17 @@ namespace IronPython.Compiler {
                         starred = new ErrorExpression();
                     } else {
                         starred = ParseTest();
+                        if (IsCompForStart()) {
+                            var generatorItem = new StarredExpression(starred);
+                            generatorItem.SetLoc(_globalParent, start, GetEnd());
+                            Expression generator =
+                                ParseGeneratorExpression(generatorItem);
+                            generator.SetLoc(_globalParent, start, GetEnd());
+                            l.Add(generator);
+                            Eat(terminator);
+                            ParserSink?.EndParameters(GetSourceSpan());
+                            return l;
+                        }
                     }
                     if (MaybeEat(TokenKind.Assign)) {
                         ReportSyntaxError(
@@ -3770,7 +3782,6 @@ namespace IronPython.Compiler {
                         ret = FinishExpressionListAsExpr(expr);
                     } else if (IsCompForStart()) {
                         // "(" expression "for" ...
-                        if (expr is StarredExpression) ReportSyntaxError(expr.StartIndex, expr.EndIndex, "iterable unpacking cannot be used in comprehension");
                         ret = ParseGeneratorExpression(expr);
                     } else {
                         // "(" expression ")"
@@ -3832,7 +3843,10 @@ namespace IronPython.Compiler {
                     // becomes:
                     //   def f():
                     //     for i in R: yield (x)
-                    ExpressionStatement ys = new ExpressionStatement(new YieldExpression(expr));
+                    Expression yieldValue = expr is StarredExpression starred
+                        ? new YieldFromExpression(starred.Value)
+                        : new YieldExpression(expr);
+                    ExpressionStatement ys = new ExpressionStatement(yieldValue);
                     ys.Expression.SetLoc(_globalParent, expr.IndexSpan);
                     ys.SetLoc(_globalParent, expr.IndexSpan);
                     NestGenExpr(current, ys);
@@ -3989,6 +4003,10 @@ namespace IronPython.Compiler {
                         var se = new SliceExpression(null, expr, null);
                         se.SetLoc(_globalParent, expr.StartIndex, expr.EndIndex);
                         dictMembers?.Add(se);
+                        if (IsCompForStart()) {
+                            if (!first) ReportSyntaxError("invalid syntax");
+                            return FinishDictComp(expr, null, oStart, oEnd);
+                        }
                     } else if (PeekToken(TokenKind.Multiply)) {
                         if (dictMembers is not null) ReportSyntaxError("invalid syntax");
                         else if (setMembers is null) {
@@ -3997,11 +4015,11 @@ namespace IronPython.Compiler {
                         }
                         var expr = ParseStarExpr();
 
+                        setMembers?.Add(expr);
                         if (IsCompForStart()) {
                             if (!first) ReportSyntaxError("invalid syntax");
+                            return FinishSetComp(expr, oStart, oEnd);
                         }
-
-                        setMembers?.Add(expr);
                     } else {
                         Expression e1 = ParseNamedExprTest();
                         if (MaybeEat(TokenKind.Colon)) { // dict literal
@@ -4135,7 +4153,6 @@ namespace IronPython.Compiler {
                 new SourceSpan(_tokenizer.IndexToLocation(cStart), _tokenizer.IndexToLocation(cEnd)),
                 1);
 
-            if (item is StarredExpression) ReportSyntaxError(item.StartIndex, item.EndIndex, "iterable unpacking cannot be used in comprehension");
             var ret = new SetComprehension(item, iters);
             ret.SetLoc(_globalParent, oStart, cEnd);
             return ret;
@@ -4252,7 +4269,6 @@ namespace IronPython.Compiler {
                     if (IsCompForStart()) {
                         // although it's calling ParseCompIter(), because the peek token is a FOR it is going to
                         // do the right thing.
-                        if (expr is StarredExpression) ReportSyntaxError(expr.StartIndex, expr.EndIndex, "iterable unpacking cannot be used in comprehension");
                         ret = new ListComprehension(expr, ParseCompIter());
                     } else {
                         // (',' (test|star_expr))* [',']
@@ -4960,19 +4976,6 @@ namespace IronPython.Compiler {
             _parsingStarted = true;
 
             _sourceCode = _sourceUnit.GetCode();
-            for (int i = 0; i < _sourceCode.Length; i++) {
-                char ch = _sourceCode[i];
-                if (ch < '\x20'
-                    && ch is not ('\t' or '\n' or '\r' or '\f')
-                    || ch == '\x7f') {
-                    ReportSyntaxError(
-                        i,
-                        i + 1,
-                        $"invalid non-printable character U+{(int)ch:X4}");
-                    break;
-                }
-            }
-
             FetchLookahead();
         }
 

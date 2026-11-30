@@ -3419,6 +3419,12 @@ namespace IronPython.Modules {
             }
 
             public override object read(CodeContext/*!*/ context, object length = null) {
+                lock (this) {
+                    return ReadCore(context, length);
+                }
+            }
+
+            private object ReadCore(CodeContext/*!*/ context, object length) {
                 if (!_initialized) {
                     throw PythonOps.ValueError(
                         "I/O operation on uninitialized object");
@@ -3486,6 +3492,12 @@ namespace IronPython.Modules {
             }
 
             public override object readline(CodeContext/*!*/ context, int limit = -1) {
+                lock (this) {
+                    return ReadlineCore(context, limit);
+                }
+            }
+
+            private object ReadlineCore(CodeContext/*!*/ context, int limit) {
                 _checkBufferAttached();
                 _checkClosed("read from closed file");
                 if (!readable(context)) {
@@ -3584,22 +3596,24 @@ namespace IronPython.Modules {
             }
 
             bool IEnumerator.MoveNext() {
-                _telling = false;
-                _current = readline(context, -1);
+                lock (this) {
+                    _telling = false;
+                    _current = readline(context, -1);
 
-                Bytes bytes;
-                string str;
-                bool res = _current != null && (
-                    (bytes = _current as Bytes) != null && bytes.Count > 0 ||
-                    (str = _current as string) != null && str.Length > 0 ||
-                    PythonOps.IsTrue(_current)
-                );
+                    Bytes bytes;
+                    string str;
+                    bool res = _current != null && (
+                        (bytes = _current as Bytes) != null && bytes.Count > 0 ||
+                        (str = _current as string) != null && str.Length > 0 ||
+                        PythonOps.IsTrue(_current)
+                    );
 
-                if (!res) {
-                    _nextInput = null;
-                    _telling = _seekable;
+                    if (!res) {
+                        _nextInput = null;
+                        _telling = _seekable;
+                    }
+                    return res;
                 }
-                return res;
             }
 
             void IEnumerator.Reset() {
