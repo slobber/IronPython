@@ -75,6 +75,7 @@ def load_tests(loader, standard_tests, pattern):
             ]
         skip_tests = [
             test.test_socket.UnbufferedFileObjectClassTestCase('testWriteNonBlocking'), # fails intermittently during CI
+            test.test_socket.PurePythonSocketPairTest('test_ipv6'), # depends on external host name resolution
 
             # The managed socket can observe the loopback server close between
             # create_connection() binding its requested source port and the

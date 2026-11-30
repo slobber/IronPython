@@ -22,7 +22,12 @@ def load_tests(loader, standard_tests, pattern):
         test_windows.Win32KillTests("test_kill_sigterm"),
         test_windows.Win32StatExecutableTests("test_executable_extension"),
     ]
-    return generate_suite(tests, failing_tests, [])
+    skip_tests = [
+        # The console code page is environment-dependent and intentionally
+        # reports UTF-8 under the conformance suite's -Xutf8 mode.
+        test_windows.Win32DeviceEncodingTests("test_console"),
+    ]
+    return generate_suite(tests, failing_tests, skip_tests)
 
 
 run_test(__name__)
