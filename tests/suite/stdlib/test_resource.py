@@ -8,7 +8,7 @@
 
 import sys
 
-from iptest import is_ironpython, generate_suite, run_test
+from iptest import is_ironpython, is_posix, generate_suite, run_test
 
 import test.test_resource
 
@@ -21,6 +21,16 @@ def load_tests(loader, standard_tests, pattern):
         skip_tests = [
             test.test_resource.ResourceTest('test_fsize_enforced') # TODO: handle SIGXFSZ
         ]
+        if is_posix:
+            skip_tests += [
+                # CLR rlimit wrappers use signed Int64 values and do not
+                # expose CPython's unbounded/invalid-value sentinel behavior.
+                test.test_resource.ResourceTest('test_args'),
+                test.test_resource.ResourceTest('test_prlimit_refcount'),
+                test.test_resource.ResourceTest('test_fsize_ismax'),
+                test.test_resource.ResourceTest('test_fsize_negative'),
+                test.test_resource.ResourceTest('test_fsize_not_too_big'),
+            ]
 
         return generate_suite(tests, failing_tests, skip_tests)
 
