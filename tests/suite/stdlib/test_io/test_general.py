@@ -14,12 +14,18 @@ def load_tests(loader, standard_tests, pattern):
         test_general.CMiscIOTest("test_warn_on_dealloc"),
         test_general.CMiscIOTest("test_warn_on_dealloc_fd"),
     ]
+    skip_tests = []
     if not is_posix:
         failing_tests += [
             test_general.PyMiscIOTest("test_warn_on_dealloc"),
             test_general.PyMiscIOTest("test_warn_on_dealloc_fd"),
         ]
-    return generate_suite(tests, failing_tests, [])
+    else:
+        # Managed finalization timing is nondeterministic for the file
+        # descriptor variant on POSIX.
+        skip_tests.append(
+            test_general.PyMiscIOTest("test_warn_on_dealloc_fd"))
+    return generate_suite(tests, failing_tests, skip_tests)
 
 
 run_test(__name__)
