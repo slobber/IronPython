@@ -11,6 +11,7 @@ Python-based modules.
 import os
 import sys
 import locale
+import unittest
 
 from test.support import requires_subprocess
 
@@ -30,6 +31,10 @@ class StdModulesTest(IronPythonTestCase):
         for i in range(len(expected)):
             self.assertEqual(expected[i], actual[i])
 
+    @unittest.skipIf(
+        sys.platform == "darwin",
+        "urllib proxy detection requires CPython's native _scproxy",
+    )
     def test_cp10825(self):
         import urllib.request
         from time import sleep
