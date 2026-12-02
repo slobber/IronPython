@@ -14,6 +14,17 @@ def get_root_dir():
 
 root_dir = get_root_dir()
 
+
+def read_latin1(filename):
+    if sys.implementation.name == "ironpython":
+        from System.IO import File
+        from System.Text import Encoding
+        return File.ReadAllText(filename, Encoding.GetEncoding("iso-8859-1"))
+
+    with open(filename, encoding="latin-1") as stream:
+        return stream.read()
+
+
 source_directories = [
     os.path.join(root_dir, "src"),
     os.path.join(root_dir, "src", "dlr", "src"),
@@ -152,9 +163,8 @@ def find_candidates(dirname):
 
     res = []
     for file in listdir(dirname):
-        with open(file, encoding='latin-1') as f:
-            if START_COMMON in f.read():
-                res.append(file)
+        if START_COMMON in read_latin1(file):
+            res.append(file)
     return res
 
 class CodeGenerator:
@@ -296,8 +306,7 @@ class FileGenerator:
         self.generator = generator
         self.replacer = replacer
 
-        with open(filename, encoding='latin-1') as thefile:
-            self.text = thefile.read()
+        self.text = read_latin1(filename)
         self.indent = self.replacer.match(self.text)
         self.has_match = self.indent is not None
 
