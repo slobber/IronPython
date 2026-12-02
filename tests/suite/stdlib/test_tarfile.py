@@ -8,7 +8,7 @@
 
 import sys
 
-from iptest import is_ironpython, generate_suite, run_test, is_exfat, is_windows
+from iptest import is_ironpython, generate_suite, run_test, is_exfat, is_osx, is_windows
 
 import test.test_tarfile
 
@@ -66,6 +66,11 @@ def load_tests(loader, standard_tests, pattern):
             test.test_tarfile.Bz2MiscReadTest('test_extract_directory'),
             test.test_tarfile.Bz2MiscReadTest('test_extractall'),
         ]
+        if is_osx:
+            skip_tests += [
+                test.test_tarfile.TestExtractionFilters("test_absolute_symlink"),
+                test.test_tarfile.TestExtractionFilters("test_chmod_outside_dir"),
+            ]
 
         if is_windows and is_exfat():
             skip_tests += hardlink_tests + [

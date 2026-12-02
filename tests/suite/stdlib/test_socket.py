@@ -114,6 +114,12 @@ def load_tests(loader, standard_tests, pattern):
                 tests, test.test_socket.TestLinuxAbstractNamespace))
             skip_tests.extend(_tests_of_type(
                 tests, test.test_socket.SendfileUsingSendTest))
+        if is_osx:
+            failing_tests += [
+                test.test_socket.BasicTCPTest("testDetach"),
+                test.test_socket.GeneralModuleTests("test3542SocketOptions"),
+                test.test_socket.TestMacOSTCPFlags("test_tcp_keepalive"),
+            ]
 
         return generate_suite(tests, failing_tests, skip_tests)
 

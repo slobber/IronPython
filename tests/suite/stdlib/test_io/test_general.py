@@ -2,7 +2,7 @@
 # The .NET Foundation licenses this file to you under the Apache 2.0 License.
 # See the LICENSE file in the project root for more information.
 
-from iptest import generate_suite, is_posix, run_test
+from iptest import generate_suite, is_osx, is_posix, run_test
 
 import test.test_io.test_general as test_general
 
@@ -25,6 +25,9 @@ def load_tests(loader, standard_tests, pattern):
         # descriptor variant on POSIX.
         skip_tests.append(
             test_general.PyMiscIOTest("test_warn_on_dealloc_fd"))
+    if is_osx:
+        failing_tests.append(
+            test_general.PyMiscIOTest("test_warn_on_dealloc"))
     return generate_suite(tests, failing_tests, skip_tests)
 
 

@@ -8,6 +8,8 @@
 
 import sys
 
+from test.support import has_subprocess_support
+
 from iptest import is_ironpython, generate_suite, run_test
 
 import test.test_plistlib
@@ -30,6 +32,11 @@ def load_tests(loader, standard_tests, pattern):
         if sys.version_info >= (3, 6):
             skip_tests += [
                 test.test_plistlib.TestBinaryPlistlib('test_deep_nesting'), # StackOverflowException
+            ]
+        if not has_subprocess_support:
+            skip_tests += [
+                test.test_plistlib.TestPlutil("test_lint_status"),
+                test.test_plistlib.TestPlutil("test_octal_and_hex"),
             ]
 
         return generate_suite(tests, failing_tests, skip_tests)

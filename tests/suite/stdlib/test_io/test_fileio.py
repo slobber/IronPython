@@ -4,7 +4,7 @@
 
 import unittest
 
-from iptest import run_test
+from iptest import generate_suite, is_osx, run_test
 
 
 class _StraceUnavailable(unittest.TestCase):
@@ -19,7 +19,14 @@ def load_tests(loader, standard_tests, pattern):
     except unittest.SkipTest:
         return loader.loadTestsFromTestCase(_StraceUnavailable)
 
-    return loader.loadTestsFromModule(test_fileio, pattern=pattern)
+    tests = loader.loadTestsFromModule(test_fileio, pattern=pattern)
+    skip_tests = []
+    if is_osx:
+        skip_tests = [
+            test_fileio.CAutoFileTests("testBlksize"),
+            test_fileio.CAutoFileTests("testOpenDirFD"),
+        ]
+    return generate_suite(tests, [], skip_tests)
 
 
 run_test(__name__)

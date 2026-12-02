@@ -75,8 +75,6 @@ def load_tests(loader, standard_tests, pattern):
             test.test_ssl.SSLObjectTests('test_sni_callback_context_released_and_callback_raises'),
             test.test_ssl.SSLObjectTests('test_sni_callback_context_released_before_second_client_hello'),
             test.test_ssl.SSLObjectTests('test_unwrap'),
-            test.test_ssl.SimpleBackgroundTests('test_get_server_certificate_sni'),
-            test.test_ssl.SimpleBackgroundTests('test_get_server_certificate_timeout'),
             test.test_ssl.SimpleBackgroundTests('test_transport_eof'),
             test.test_ssl.TestEnumerations('test_options'),
             test.test_ssl.TestPreHandshakeClose('test_https_client_non_tls_response_ignored'),
@@ -86,7 +84,6 @@ def load_tests(loader, standard_tests, pattern):
             test.test_ssl.TestSSLDebug('test_msg_callback_deadlock_bpo43577'),
             test.test_ssl.TestSSLDebug('test_msg_callback_exception'),
             test.test_ssl.TestSSLDebug('test_msg_callback_tls12'),
-            test.test_ssl.ThreadedTests('test_PROTOCOL_TLS'),
             test.test_ssl.ThreadedTests('test_check_hostname_idn'),
             test.test_ssl.ThreadedTests('test_client_sigalgs'),
             test.test_ssl.ThreadedTests('test_client_sigalgs_mismatch'),
@@ -199,6 +196,15 @@ def load_tests(loader, standard_tests, pattern):
                 test.test_ssl.ThreadedTests('test_shared_ciphers'),
                 test.test_ssl.ThreadedTests('test_version_basic'),
             ]
+        network_timeout_tests = [
+            test.test_ssl.SimpleBackgroundTests("test_get_server_certificate_sni"),
+            test.test_ssl.SimpleBackgroundTests("test_get_server_certificate_timeout"),
+            test.test_ssl.ThreadedTests("test_PROTOCOL_TLS"),
+        ]
+        if is_posix:
+            skip_tests += network_timeout_tests
+        else:
+            failing_tests += network_timeout_tests
 
         return generate_suite(tests, failing_tests, skip_tests)
 

@@ -6,6 +6,8 @@
 ## Run selected tests from test_time from StdLib
 ##
 
+from test.support import has_subprocess_support
+
 from iptest import is_ironpython, is_osx, is_netcoreapp21, generate_suite, run_test
 
 import test.test_time
@@ -20,6 +22,9 @@ def load_tests(loader, standard_tests, pattern):
         skip_tests = [
             test.test_time.TimeTestCase('test_process_time'),
         ]
+        if not has_subprocess_support:
+            skip_tests.append(
+                test.test_time.TimeTestCase("test_strftime_invalid_format"))
 
         return generate_suite(tests, failing_tests, skip_tests)
 
