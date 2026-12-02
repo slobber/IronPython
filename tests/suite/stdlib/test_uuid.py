@@ -4,7 +4,7 @@
 
 from test.support import has_subprocess_support
 
-from iptest import generate_suite, run_test
+from iptest import generate_suite, is_posix, run_test
 
 import test.test_uuid
 
@@ -18,6 +18,11 @@ def load_tests(loader, standard_tests, pattern):
             test.test_uuid.TestInternalsWithoutExtModule("test_ifconfig_getnode"),
             test.test_uuid.TestInternalsWithoutExtModule("test_netstat_getnode"),
         ]
+    if is_posix:
+        # IronPython's managed subprocess support does not implement
+        # _posixsubprocess.fork_exec, which this introspection helper invokes.
+        skip_tests.append(
+            test.test_uuid.TestInternalsWithoutExtModule("test_ip_getnode"))
     return generate_suite(tests, [], skip_tests)
 
 
