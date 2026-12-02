@@ -108,7 +108,26 @@ jobs:
         dotnet "$ipy.dll" -VV
       shell: pwsh
     - name: Test ${{ matrix.suite }} (${{ matrix.framework }})
-      run: ./make.ps1 -frameworks ${{ matrix.framework }} test-${{ matrix.suite }}
+      run: |
+        if ('${{ matrix.runner }}' -eq 'macos-latest' -and '${{ matrix.suite }}' -eq 'cpython') {
+          $failed = $false
+          foreach ($shard in 0..3) {
+            $env:IRONPYTHON_TEST_SHARD_INDEX = "$shard"
+            Write-Host "::group::CPython shard $($shard + 1)/4"
+            ./make.ps1 -frameworks ${{ matrix.framework }} test-cpython
+            if ($LASTEXITCODE -ne 0) {
+              $failed = $true
+            }
+            Write-Host "::endgroup::"
+          }
+          if ($failed) {
+            exit 1
+          }
+        } else {
+          ./make.ps1 -frameworks ${{ matrix.framework }} test-${{ matrix.suite }}
+          exit $LASTEXITCODE
+        }
       shell: pwsh
       env:
         IRONPYTHON_TEST_TIMEOUT_MULTIPLIER: ${{ matrix.suite == 'cpython' && matrix.runner == 'macos-latest' && '3' || '1' }}
+        IRONPYTHON_TEST_SHARD_COUNT: ${{ matrix.suite == 'cpython' && matrix.runner == 'macos-latest' && '4' || '' }}
