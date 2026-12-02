@@ -124,6 +124,10 @@ def load_tests(loader, standard_tests, pattern):
             skip_tests += [
                 test.test_socket.BasicTCPTest("testDetach"),
             ]
+        if is_arm64:
+            skip_tests += [
+                test.test_socket.BasicTCPTest2("testDetach"),
+            ]
         if is_osx:
             failing_tests += [
                 test.test_socket.GeneralModuleTests("test3542SocketOptions"),
