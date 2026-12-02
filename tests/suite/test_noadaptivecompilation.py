@@ -11,6 +11,8 @@ import subprocess
 import sys
 import unittest
 
+from test.support import requires_subprocess
+
 from iptest import IronPythonTestCase, is_cli, run_test, skipUnlessIronPython
 
 if is_cli:
@@ -93,6 +95,7 @@ for func in (in_main, nac_filtered_module.f, ns['in_exec']):
 print(is_interpreted(in_main), is_interpreted(nac_filtered_module.f), is_interpreted(ns['in_exec']))
 '''
 
+@requires_subprocess()
 @skipUnlessIronPython()
 class NoAdaptiveCompilationFilterTest(IronPythonTestCase):
     def test_filter(self):

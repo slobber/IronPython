@@ -11,6 +11,8 @@ import subprocess
 import sys
 import unittest
 
+from test.support import requires_subprocess
+
 from iptest import IronPythonTestCase, run_test, skipUnlessIronPython
 
 checked_module = '''
@@ -49,6 +51,7 @@ engine.ExecuteFile(sys.argv[1], scope)
 print(scope.GetVariable('results'))
 '''
 
+@requires_subprocess()
 @skipUnlessIronPython()
 class DebugCompileTest(IronPythonTestCase):
     def setUp(self):
@@ -118,6 +121,7 @@ else:
     print(*(dc_imported_module.results + ns['results']))
 '''
 
+@requires_subprocess()
 @skipUnlessIronPython()
 class DebugImportTest(IronPythonTestCase):
     def setUp(self):

@@ -12,6 +12,8 @@ import os
 import sys
 import locale
 
+from test.support import requires_subprocess
+
 from iptest import IronPythonTestCase, is_cli, is_posix, run_test, skipUnlessIronPython
 
 class StdModulesTest(IronPythonTestCase):
@@ -162,6 +164,7 @@ class StdModulesTest(IronPythonTestCase):
                 os.unlink(os.path.join(t_dir, "stuff.txt"))
                 os.rmdir(t_dir)
 
+    @requires_subprocess()
     def test_cp17040(self):
         import subprocess
         ec = subprocess.call([sys.executable, "-tt", "-c", "import os"])

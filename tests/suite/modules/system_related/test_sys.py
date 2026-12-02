@@ -10,6 +10,8 @@ import os
 import sys
 import unittest
 
+from test.support import requires_subprocess
+
 from iptest import IronPythonTestCase, is_cli, path_modifier, run_test, skipUnlessIronPython
 
 class SysTest(IronPythonTestCase):
@@ -416,6 +418,7 @@ f()
         # sys.settrace(None) gave the class body a function's call target.
         self.assertTrue(issubclass(f(), Exception))
 
+    @requires_subprocess()
     @skipUnlessIronPython()
     def test_settrace_function_Xdebug(self):
         """With -X:Debug, a function defined while tracing is on is traced."""
@@ -611,6 +614,7 @@ print(('call', 'f') in events)
         self.assertEqual(results, {'tracer': 'tracer', 'tracer f_back': 'traced', 'function': 'g', 'eval': '<string>', 'exec': '<string>'})
         self.assertNotIn(('call', 'g'), events)
 
+    @requires_subprocess()
     @skipUnlessIronPython()
     def test_settrace_Xtracing_module_frame(self):
         # With -X:Tracing, the main module has a single frame
@@ -651,6 +655,7 @@ print(('call', 'f') in events)
             See issue https://github.com/IronLanguages/ironpython3/issues/875 for full details '''
         self.assertTrue(sys.builtin_module_names == tuple(sorted(sys.builtin_module_names)))
 
+    @requires_subprocess()
     def test_setrecursionlimit_existing_function(self):
         # Setting a recursion limit is enforced also for functions that were already called before
         # (in a new process, where IronPython enforces no limit by default)

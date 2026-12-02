@@ -5,6 +5,8 @@
 import unittest
 import sys
 
+from test.support import requires_subprocess
+
 from iptest import IronPythonTestCase, is_cli, is_mono, is_netcoreapp, is_posix, big, run_test, skipUnlessIronPython
 from types import FunctionType, MethodType
 
@@ -67,7 +69,7 @@ class FunctionTest(IronPythonTestCase):
         def foo(): pass
 
         self.assertEqual(foo.__code__.co_filename.lower().endswith('test_function.py'), True)
-        self.assertEqual(foo.__code__.co_firstlineno, 67)  # if you added lines to the top of this file you need to update this number.
+        self.assertEqual(foo.__code__.co_firstlineno, 69)  # if you added lines to the top of this file you need to update this number.
 
     def test_inherit_function(self):
         def foo(): pass
@@ -626,6 +628,7 @@ class FunctionTest(IronPythonTestCase):
 
         self.assertEqual(foo('', 'index'), True)
 
+    @requires_subprocess()
     @skipUnlessIronPython()
     def test_dispatch_to_ReflectOptimized(self):
         """dispatch to a ReflectOptimized method"""

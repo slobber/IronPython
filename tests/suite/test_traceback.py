@@ -7,6 +7,7 @@ import sys
 import unittest
 
 from iptest import IronPythonTestCase, is_cli, run_test, skipUnlessIronPython
+from test.support import requires_subprocess
 
 try:
     from test.support.script_helper import assert_python_failure
@@ -581,6 +582,7 @@ def f():
                             (line_num + 3, 3, FILE, 'a'),
                             (line_num + 9, 3, FILE, 'f')])
 
+    @requires_subprocess()
     def test_cp11923_second(self):
         try:
             #Test setup

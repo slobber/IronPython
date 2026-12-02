@@ -24,6 +24,8 @@ import subprocess
 import sys
 import unittest
 
+from test.support import requires_subprocess
+
 from iptest import IronPythonTestCase, is_cli, is_cpython, is_mono, is_netcoreapp, is_posix, is_windows, run_test, skipUnlessIronPython
 from iptest.misc_util import ip_supported_encodings
 
@@ -1911,6 +1913,7 @@ class CodecTest(IronPythonTestCase):
         finally:
             sys.path.remove(os.path.join(self.test_dir, "encoded_files"))
 
+    @requires_subprocess()
     def test_cp11334(self):
         def run_python(filename):
             p = subprocess.Popen([sys.executable, os.path.join(self.test_dir, "encoded_files", filename)], shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1994,6 +1997,7 @@ class CodecTest(IronPythonTestCase):
 
         self.assertRaises(TypeError, codecs.lookup, None)
 
+    @requires_subprocess()
     def test_cp1019(self):
         #--Test that bogus encodings fail properly
         # https://github.com/IronLanguages/main/issues/255
