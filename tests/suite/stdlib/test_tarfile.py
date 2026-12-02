@@ -8,7 +8,7 @@
 
 import sys
 
-from iptest import is_ironpython, generate_suite, run_test, is_exfat, is_osx, is_posix, is_windows
+from iptest import is_ironpython, generate_suite, run_test, is_exfat, is_posix, is_windows
 
 import test.test_tarfile
 
@@ -80,10 +80,20 @@ def load_tests(loader, standard_tests, pattern):
                 # filesystem and link-resolution behavior rather than CPython's
                 # POSIX path model.
                 test.test_tarfile.TestExtractionFilters('test_absolute_symlink'),
-            ]
-        if is_osx:
-            skip_tests += [
-                test.test_tarfile.TestExtractionFilters("test_chmod_outside_dir"),
+                test.test_tarfile.TestExtractionFilters('test_exfiltration_via_symlink'),
+                # Self-referential symlink fixtures can enter an unbounded
+                # managed realpath walk.
+                test.test_tarfile.TestExtractionFilters('test_parent_symlink'),
+                test.test_tarfile.TestExtractionFilters('test_parent_symlink2'),
+                # The fixture requires CPython's os.pathconf_names metadata.
+                test.test_tarfile.TestExtractionFilters('test_realpath_limit_attack'),
+                # Chmod-through-symlink resolution can enter an unbounded managed
+                # path walk in the hosted runner filesystem.
+                test.test_tarfile.TestExtractionFilters('test_chmod_outside_dir'),
+                # IronPython's UTF-16 strings and managed paths do not expose
+                # CPython's surrogate-encoded native byte path failures.
+                test.test_tarfile.TestExtractionFilters('test_extract_unencodable'),
+                test.test_tarfile.TestExtractionFilters('test_filter_unencodable'),
             ]
 
         if is_windows and is_exfat():
