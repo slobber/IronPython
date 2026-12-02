@@ -89,6 +89,10 @@ def load_tests(loader, standard_tests, pattern):
             test.test_socket.NetworkConnectionAttributesTest('testTimeoutValueNamed'),
             test.test_socket.NetworkConnectionAttributesTest('testTimeoutValueNonamed'),
 
+            # Managed GC does not provide CPython's deterministic deallocation
+            # timing for the warning fixture.
+            test.test_socket.GeneralModuleTests('test_dealloc_warn'),
+
             # The Windows loopback fixture and test cleanup race over same-named
             # temporary files when sendfile falls back to repeated send().
             test.test_socket.SendfileUsingSendTest('testNonBlocking'),
@@ -113,7 +117,6 @@ def load_tests(loader, standard_tests, pattern):
                 # IronPython's socket module.
                 # .NET connection/sendfile state differs from POSIX descriptors.
                 test.test_socket.NonBlockingTCPTests('testSetBlocking'),
-                test.test_socket.GeneralModuleTests('test_dealloc_warn'),
                 test.test_socket.PurePythonSocketPairTest('test_injected_authentication_failure'),
             ]
             skip_tests.extend(_tests_of_type(
