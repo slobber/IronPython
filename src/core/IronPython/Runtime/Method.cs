@@ -58,8 +58,8 @@ namespace IronPython.Runtime {
 
         public override bool Equals(object obj)
             => obj is Method other
-                && ReferenceEquals(__self__, other.__self__)
-                && PythonOps.EqualRetBool(__func__, other.__func__);
+                && PythonOps.EqualRetBool(__func__, other.__func__)
+                && ReferenceEquals(__self__, other.__self__);
 
         public override int GetHashCode()
             => RuntimeHelpers.GetHashCode(__self__) ^ PythonOps.Hash(DefaultContext.Default, __func__);

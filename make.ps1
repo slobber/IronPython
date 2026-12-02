@@ -201,6 +201,7 @@ function Test([String] $target, [String] $configuration, [String[]] $frameworks,
             }
             "ironpython" { $tasks += createTask "ironpython" "TestCategory=IronPython" }
             "cpython"    { $tasks += createTask "cpython" "TestCategory=CPython" }
+            "cs"         { $tasks += createTask "cs" "TestCategory!=IronPython&TestCategory!=CPython" }
             default      {
                 if ($filter.ToLower().StartsWith('ironpython')) {
                     $tasks += createTask "query" "TestCategory=IronPython&Name=$framework.IronPython$($filter.Substring(10))"

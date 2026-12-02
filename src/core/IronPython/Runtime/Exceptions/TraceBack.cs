@@ -77,6 +77,22 @@ namespace IronPython.Runtime.Exceptions {
     [DebuggerDisplay("Code = {f_code.co_name}, Line = {f_lineno}")]
     [Serializable]
     public sealed class TraceBackFrame {
+        [ThreadStatic]
+        private static TraceBackFrame _currentTraceFrame;
+
+        [ThreadStatic]
+        private static string _currentTraceEvent;
+
+        internal static TraceBackFrame CurrentTraceFrame {
+            get => _currentTraceFrame;
+            set => _currentTraceFrame = value;
+        }
+
+        internal static string CurrentTraceEvent {
+            get => _currentTraceEvent;
+            set => _currentTraceEvent = value;
+        }
+
         private readonly PythonTracebackListener _traceAdapter;
         private TracebackDelegate _trace;
         private object _traceObject;
@@ -321,11 +337,15 @@ namespace IronPython.Runtime.Exceptions {
                 for (int i = 1; i < stack.Count; i++) {
                     FunctionStack current = stack[i];
                     if (current.Code == _code
-                        && _context is not null
-                        && ReferenceEquals(
-                            current.Context.Dict,
-                            _context.Dict)) {
+                        && (current.Context is null
+                            || _context is null
+                            || ReferenceEquals(
+                                current.Context.Dict,
+                                _context.Dict))) {
                         FunctionStack previous = stack[i - 1];
+                        if (previous.Context is null || previous.Code is null) {
+                            return null;
+                        }
                         TraceBackFrame back = previous.Frame
                             ?? new TraceBackFrame(
                                 previous.Context,
@@ -343,6 +363,10 @@ namespace IronPython.Runtime.Exceptions {
                 }
                 return null;
             }
+        }
+
+        internal void ClearBack() {
+            _back = null;
         }
 
         [SpecialName, PropertyMethod]
@@ -493,7 +517,13 @@ namespace IronPython.Runtime.Exceptions {
         }
 
         private bool IsTopMostFrame(List<FunctionStack> pyThread) {
-            return pyThread != null && pyThread.Count != 0 && pyThread[pyThread.Count - 1].Frame == this;
+            if (_traceAdapter is not null) {
+                return CurrentTraceEvent == "line"
+                    && ReferenceEquals(CurrentTraceFrame, this);
+            }
+            return pyThread != null
+                && pyThread.Count != 0
+                && pyThread[pyThread.Count - 1].Frame == this;
         }
 
         private static Exception BadForOrFinallyJump(int newLineNum, Dictionary<int, bool> jumpIntoLoopIds) {

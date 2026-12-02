@@ -199,6 +199,10 @@ def gen_lazy_call_targets(cw):
     for nparams in range(MAX_ARGS):
         cw.enter_block("public static object OriginalCallTarget%d(%s)" % (nparams, make_params(nparams, "PythonFunction function")))
         cw.write("function.__code__.LazyCompileFirstTarget(function);")
+        if nparams == 0:
+            cw.enter_block("if (function.__code__.IsModule)")
+            cw.write("return PythonOps.CallModuleFunction(function);")
+            cw.exit_block()
         cw.write("return ((Func<%s>)function.__code__.Target)(%s);" % (make_calltarget_type_args(nparams), gen_args_call(nparams, 'function')))
         cw.exit_block()
         cw.write('')

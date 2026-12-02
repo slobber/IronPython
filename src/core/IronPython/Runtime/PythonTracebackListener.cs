@@ -108,10 +108,6 @@ namespace IronPython.Runtime {
                 return;
             }
 
-            if (_inTraceBack) {
-                return;
-            }
-
             lock (thread) {
                 try {
                     if (kind == Debugging.TraceEventKind.FrameEnter) {
@@ -180,7 +176,7 @@ namespace IronPython.Runtime {
                     pyFrame._lineNo = sourceSpan.Start.Line;
                 }
 
-                if (traceDispatchObject != null && !_exceptionThrown && !IsDummyListener) {
+                if (traceDispatchObject != null && !_exceptionThrown && !IsDummyListener && !_inTraceBack) {
                     DispatchTrace(thread, kind, payload, traceDispatch, traceDispatchObject, pyFrame);
                 }
                 if (_profileObject != null
@@ -263,11 +259,27 @@ namespace IronPython.Runtime {
 
             bool traceDispatchThrew = true;
             _inTraceBack = true;
+            TraceBackFrame previousTraceFrame = TraceBackFrame.CurrentTraceFrame;
+            string previousTraceEvent = TraceBackFrame.CurrentTraceEvent;
+            TraceBackFrame.CurrentTraceFrame = pyFrame;
+            TraceBackFrame.CurrentTraceEvent = traceEvent;
             try {
-                TracebackDelegate dlg = traceDispatch(pyFrame, traceEvent, args);
+                object result = PythonCalls.Call(
+                    _pythonContext.SharedContext,
+                    traceDispatchObject,
+                    pyFrame,
+                    traceEvent,
+                    args);
+                TracebackDelegate dlg = result is null
+                    ? null
+                    : (TracebackDelegate)Converter.ConvertToDelegate(
+                        result,
+                        typeof(TracebackDelegate));
                 traceDispatchThrew = false;
                 pyFrame.Setf_trace(dlg);
             } finally {
+                TraceBackFrame.CurrentTraceFrame = previousTraceFrame;
+                TraceBackFrame.CurrentTraceEvent = previousTraceEvent;
                 _inTraceBack = false;
                 if (traceDispatchThrew) {
                     // We're matching CPython's behavior here.  If the trace dispatch throws any exceptions

@@ -286,7 +286,7 @@ class BytesTest(IronPythonTestCase):
         self.assertEqual(iba, bytearray(b"abcd"))
         self.assertEqual(istr, "abcde")
 
-        self.assertEqual(bytes(ib), bytes(3))
+        self.assertEqual(bytes(ib), b"xyz")
         self.assertEqual(bytes(iba), bytes(4))
         self.assertRaises(TypeError, bytes, istr)
         self.assertEqual(bytes(ii), bytes(2))

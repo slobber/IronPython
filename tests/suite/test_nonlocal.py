@@ -208,7 +208,7 @@ class FunctionalTests(IronPythonTestCase):
 
                 with self.assertRaises(NameError) as cm:
                     dummy = x4 # x4 is local in foo but unassigned
-                self.assertEqual(cm.exception.args[0], "free variable 'x4' referenced before assignment in enclosing scope")
+                self.assertEqual(cm.exception.args[0], "cannot access free variable 'x4' where it is not associated with a value in enclosing scope")
 
                 x1, x2 = 'bar:x1', 'bar:x2' # local in bar, shadowing foo
 
@@ -221,14 +221,14 @@ class FunctionalTests(IronPythonTestCase):
                     del x1 # deletes a local in bar
                     with self.assertRaises(NameError) as cm:
                         del x1 # x1 in bar is already deleted
-                    self.assertEqual(cm.exception.args[0], "free variable 'x1' referenced before assignment in enclosing scope")
+                    self.assertEqual(cm.exception.args[0], "cannot access free variable 'x1' where it is not associated with a value in enclosing scope")
 
                     del x2 # deletes a local in bar
                     x2 = 'gek:x2+' # reassigns a variable in bar, bringing it back to life
 
                     with self.assertRaises(NameError) as cm:
                         dummy = x3 # x3 in bar is not yet assigned
-                    self.assertEqual(cm.exception.args[0], "free variable 'x3' referenced before assignment in enclosing scope")
+                    self.assertEqual(cm.exception.args[0], "cannot access free variable 'x3' where it is not associated with a value in enclosing scope")
                 gek()
 
                 x3 = 'bar:x3' # finally x3 is assigned and declared local in bar
@@ -281,7 +281,7 @@ class FunctionalTests(IronPythonTestCase):
         self.assertEqual(del_bar(), None) # delete class Bar
         with self.assertRaises(NameError) as cm:
             get_bar() # cannot instantiate a nonexistent class
-        self.assertEqual(cm.exception.args[0], "free variable 'Bar' referenced before assignment in enclosing scope")
+        self.assertEqual(cm.exception.args[0], "cannot access free variable 'Bar' where it is not associated with a value in enclosing scope")
 
     @unittest.skipIf(is_cli, "https://github.com/IronLanguages/ironpython3/issues/30")
     def test_nonlocal_names(self):

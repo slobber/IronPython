@@ -154,12 +154,30 @@ namespace IronPython.Runtime.Operations {
                 if (real is string s) return ParseComplex(s);
                 if (real is Extensible<string> es) return ParseComplex(es.Value);
             }
+            else if (real is not string
+                && real is not Extensible<string>
+                && imag is not null
+                && imag is not Complex
+                && imag is not Extensible<Complex>
+                && !DoubleOps.TryToFloat(context, imag, out _)) {
+                throw PythonOps.TypeError(
+                    "complex() argument 'imag' must be a real number, not {0}",
+                    PythonOps.GetPythonTypeName(imag));
+            }
 
             Complex real2;
             bool real_is_entirely_real = false;
             bool real_is_complex = false;
             if (real is Complex z) {
                 real2 = z;
+                real_is_complex = true;
+            } else if (real is Extensible<Complex> storedComplex
+                && !DynamicHelpers.GetPythonType(real)
+                    .GetMemberDictionary(context, false)
+                    .ContainsKey("__complex__")) {
+                // A complex subclass without its own __complex__ keeps the
+                // stored complex value even if it overrides __float__.
+                real2 = storedComplex.Value;
                 real_is_complex = true;
             } else if (!TryInvokeComplex(context, real, out real2)) {
                 if (real is Extensible<Complex> ez) {

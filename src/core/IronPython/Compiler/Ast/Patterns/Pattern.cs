@@ -80,8 +80,7 @@ namespace IronPython.Compiler.Ast {
             MSAst.Expression[] assignments = new MSAst.Expression[_captures.Count];
             for (int i = 0; i < _captures.Count; i++) {
                 CaptureBinding binding = _captures[i];
-                if (binding.Target.Reference?.PythonVariable?.Kind
-                    == VariableKind.Global) {
+                if (binding.Target.Parent.IsGlobal) {
                     assignments[i] = Ast.Call(
                         null,
                         AstMethods.SetNameFromCurrentFrame,

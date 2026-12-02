@@ -116,21 +116,17 @@ namespace IronPython.Compiler.Ast {
         public virtual bool Walk(StarredExpression node) { return true; }
         public virtual void PostWalk(StarredExpression node) { }
 
-        // TupleExpression
-        public virtual bool Walk(TupleExpression node) { return true; }
-        public virtual void PostWalk(TupleExpression node) { }
-
         // TemplateStringExpression
         public virtual bool Walk(TemplateStringExpression node) { return true; }
         public virtual void PostWalk(TemplateStringExpression node) { }
 
+        // TupleExpression
+        public virtual bool Walk(TupleExpression node) { return true; }
+        public virtual void PostWalk(TupleExpression node) { }
+
         // TypeParameterExpression
         public virtual bool Walk(TypeParameterExpression node) { return true; }
         public virtual void PostWalk(TypeParameterExpression node) { }
-
-        // TypeAliasStatement
-        public virtual bool Walk(TypeAliasStatement node) { return true; }
-        public virtual void PostWalk(TypeAliasStatement node) { }
 
         // UnaryExpression
         public virtual bool Walk(UnaryExpression node) { return true; }
@@ -212,6 +208,70 @@ namespace IronPython.Compiler.Ast {
         public virtual bool Walk(IfStatement node) { return true; }
         public virtual void PostWalk(IfStatement node) { }
 
+        // ImportStatement
+        public virtual bool Walk(ImportStatement node) { return true; }
+        public virtual void PostWalk(ImportStatement node) { }
+
+        // MatchStatement
+        public virtual bool Walk(MatchStatement node) { return true; }
+        public virtual void PostWalk(MatchStatement node) { }
+
+        // NonlocalStatement
+        public virtual bool Walk(NonlocalStatement node) { return true; }
+        public virtual void PostWalk(NonlocalStatement node) { }
+
+        // PythonAst
+        public virtual bool Walk(PythonAst node) { return true; }
+        public virtual void PostWalk(PythonAst node) { }
+
+        // RaiseStatement
+        public virtual bool Walk(RaiseStatement node) { return true; }
+        public virtual void PostWalk(RaiseStatement node) { }
+
+        // ReturnStatement
+        public virtual bool Walk(ReturnStatement node) { return true; }
+        public virtual void PostWalk(ReturnStatement node) { }
+
+        // SuiteStatement
+        public virtual bool Walk(SuiteStatement node) { return true; }
+        public virtual void PostWalk(SuiteStatement node) { }
+
+        // TryStatement
+        public virtual bool Walk(TryStatement node) { return true; }
+        public virtual void PostWalk(TryStatement node) { }
+
+        // TypeAliasStatement
+        public virtual bool Walk(TypeAliasStatement node) { return true; }
+        public virtual void PostWalk(TypeAliasStatement node) { }
+
+        // WhileStatement
+        public virtual bool Walk(WhileStatement node) { return true; }
+        public virtual void PostWalk(WhileStatement node) { }
+
+        // WithStatement
+        public virtual bool Walk(WithStatement node) { return true; }
+        public virtual void PostWalk(WithStatement node) { }
+
+        // ComprehensionFor
+        public virtual bool Walk(ComprehensionFor node) { return true; }
+        public virtual void PostWalk(ComprehensionFor node) { }
+
+        // ComprehensionIf
+        public virtual bool Walk(ComprehensionIf node) { return true; }
+        public virtual void PostWalk(ComprehensionIf node) { }
+
+        // DottedName
+        public virtual bool Walk(DottedName node) { return true; }
+        public virtual void PostWalk(DottedName node) { }
+
+        // IfStatementTest
+        public virtual bool Walk(IfStatementTest node) { return true; }
+        public virtual void PostWalk(IfStatementTest node) { }
+
+        // Keyword
+        public virtual bool Walk(Keyword node) { return true; }
+        public virtual void PostWalk(Keyword node) { }
+
         // MatchAs
         public virtual bool Walk(MatchAs node) { return true; }
         public virtual void PostWalk(MatchAs node) { }
@@ -244,69 +304,9 @@ namespace IronPython.Compiler.Ast {
         public virtual bool Walk(MatchStar node) { return true; }
         public virtual void PostWalk(MatchStar node) { }
 
-        // MatchStatement
-        public virtual bool Walk(MatchStatement node) { return true; }
-        public virtual void PostWalk(MatchStatement node) { }
-
         // MatchValue
         public virtual bool Walk(MatchValue node) { return true; }
         public virtual void PostWalk(MatchValue node) { }
-
-        // ImportStatement
-        public virtual bool Walk(ImportStatement node) { return true; }
-        public virtual void PostWalk(ImportStatement node) { }
-
-        // NonlocalStatement
-        public virtual bool Walk(NonlocalStatement node) { return true; }
-        public virtual void PostWalk(NonlocalStatement node) { }
-
-        // PythonAst
-        public virtual bool Walk(PythonAst node) { return true; }
-        public virtual void PostWalk(PythonAst node) { }
-
-        // RaiseStatement
-        public virtual bool Walk(RaiseStatement node) { return true; }
-        public virtual void PostWalk(RaiseStatement node) { }
-
-        // ReturnStatement
-        public virtual bool Walk(ReturnStatement node) { return true; }
-        public virtual void PostWalk(ReturnStatement node) { }
-
-        // SuiteStatement
-        public virtual bool Walk(SuiteStatement node) { return true; }
-        public virtual void PostWalk(SuiteStatement node) { }
-
-        // TryStatement
-        public virtual bool Walk(TryStatement node) { return true; }
-        public virtual void PostWalk(TryStatement node) { }
-
-        // WhileStatement
-        public virtual bool Walk(WhileStatement node) { return true; }
-        public virtual void PostWalk(WhileStatement node) { }
-
-        // WithStatement
-        public virtual bool Walk(WithStatement node) { return true; }
-        public virtual void PostWalk(WithStatement node) { }
-
-        // ComprehensionFor
-        public virtual bool Walk(ComprehensionFor node) { return true; }
-        public virtual void PostWalk(ComprehensionFor node) { }
-
-        // ComprehensionIf
-        public virtual bool Walk(ComprehensionIf node) { return true; }
-        public virtual void PostWalk(ComprehensionIf node) { }
-
-        // DottedName
-        public virtual bool Walk(DottedName node) { return true; }
-        public virtual void PostWalk(DottedName node) { }
-
-        // IfStatementTest
-        public virtual bool Walk(IfStatementTest node) { return true; }
-        public virtual void PostWalk(IfStatementTest node) { }
-
-        // Keyword
-        public virtual bool Walk(Keyword node) { return true; }
-        public virtual void PostWalk(Keyword node) { }
 
         // ModuleName
         public virtual bool Walk(ModuleName node) { return true; }
@@ -439,21 +439,17 @@ namespace IronPython.Compiler.Ast {
         public override bool Walk(StarredExpression node) { return false; }
         public override void PostWalk(StarredExpression node) { }
 
-        // TupleExpression
-        public override bool Walk(TupleExpression node) { return false; }
-        public override void PostWalk(TupleExpression node) { }
-
         // TemplateStringExpression
         public override bool Walk(TemplateStringExpression node) { return false; }
         public override void PostWalk(TemplateStringExpression node) { }
 
+        // TupleExpression
+        public override bool Walk(TupleExpression node) { return false; }
+        public override void PostWalk(TupleExpression node) { }
+
         // TypeParameterExpression
         public override bool Walk(TypeParameterExpression node) { return false; }
         public override void PostWalk(TypeParameterExpression node) { }
-
-        // TypeAliasStatement
-        public override bool Walk(TypeAliasStatement node) { return false; }
-        public override void PostWalk(TypeAliasStatement node) { }
 
         // UnaryExpression
         public override bool Walk(UnaryExpression node) { return false; }
@@ -535,6 +531,70 @@ namespace IronPython.Compiler.Ast {
         public override bool Walk(IfStatement node) { return false; }
         public override void PostWalk(IfStatement node) { }
 
+        // ImportStatement
+        public override bool Walk(ImportStatement node) { return false; }
+        public override void PostWalk(ImportStatement node) { }
+
+        // MatchStatement
+        public override bool Walk(MatchStatement node) { return false; }
+        public override void PostWalk(MatchStatement node) { }
+
+        // NonlocalStatement
+        public override bool Walk(NonlocalStatement node) { return false; }
+        public override void PostWalk(NonlocalStatement node) { }
+
+        // PythonAst
+        public override bool Walk(PythonAst node) { return false; }
+        public override void PostWalk(PythonAst node) { }
+
+        // RaiseStatement
+        public override bool Walk(RaiseStatement node) { return false; }
+        public override void PostWalk(RaiseStatement node) { }
+
+        // ReturnStatement
+        public override bool Walk(ReturnStatement node) { return false; }
+        public override void PostWalk(ReturnStatement node) { }
+
+        // SuiteStatement
+        public override bool Walk(SuiteStatement node) { return false; }
+        public override void PostWalk(SuiteStatement node) { }
+
+        // TryStatement
+        public override bool Walk(TryStatement node) { return false; }
+        public override void PostWalk(TryStatement node) { }
+
+        // TypeAliasStatement
+        public override bool Walk(TypeAliasStatement node) { return false; }
+        public override void PostWalk(TypeAliasStatement node) { }
+
+        // WhileStatement
+        public override bool Walk(WhileStatement node) { return false; }
+        public override void PostWalk(WhileStatement node) { }
+
+        // WithStatement
+        public override bool Walk(WithStatement node) { return false; }
+        public override void PostWalk(WithStatement node) { }
+
+        // ComprehensionFor
+        public override bool Walk(ComprehensionFor node) { return false; }
+        public override void PostWalk(ComprehensionFor node) { }
+
+        // ComprehensionIf
+        public override bool Walk(ComprehensionIf node) { return false; }
+        public override void PostWalk(ComprehensionIf node) { }
+
+        // DottedName
+        public override bool Walk(DottedName node) { return false; }
+        public override void PostWalk(DottedName node) { }
+
+        // IfStatementTest
+        public override bool Walk(IfStatementTest node) { return false; }
+        public override void PostWalk(IfStatementTest node) { }
+
+        // Keyword
+        public override bool Walk(Keyword node) { return false; }
+        public override void PostWalk(Keyword node) { }
+
         // MatchAs
         public override bool Walk(MatchAs node) { return false; }
         public override void PostWalk(MatchAs node) { }
@@ -567,69 +627,9 @@ namespace IronPython.Compiler.Ast {
         public override bool Walk(MatchStar node) { return false; }
         public override void PostWalk(MatchStar node) { }
 
-        // MatchStatement
-        public override bool Walk(MatchStatement node) { return false; }
-        public override void PostWalk(MatchStatement node) { }
-
         // MatchValue
         public override bool Walk(MatchValue node) { return false; }
         public override void PostWalk(MatchValue node) { }
-
-        // ImportStatement
-        public override bool Walk(ImportStatement node) { return false; }
-        public override void PostWalk(ImportStatement node) { }
-
-        // NonlocalStatement
-        public override bool Walk(NonlocalStatement node) { return false; }
-        public override void PostWalk(NonlocalStatement node) { }
-
-        // PythonAst
-        public override bool Walk(PythonAst node) { return false; }
-        public override void PostWalk(PythonAst node) { }
-
-        // RaiseStatement
-        public override bool Walk(RaiseStatement node) { return false; }
-        public override void PostWalk(RaiseStatement node) { }
-
-        // ReturnStatement
-        public override bool Walk(ReturnStatement node) { return false; }
-        public override void PostWalk(ReturnStatement node) { }
-
-        // SuiteStatement
-        public override bool Walk(SuiteStatement node) { return false; }
-        public override void PostWalk(SuiteStatement node) { }
-
-        // TryStatement
-        public override bool Walk(TryStatement node) { return false; }
-        public override void PostWalk(TryStatement node) { }
-
-        // WhileStatement
-        public override bool Walk(WhileStatement node) { return false; }
-        public override void PostWalk(WhileStatement node) { }
-
-        // WithStatement
-        public override bool Walk(WithStatement node) { return false; }
-        public override void PostWalk(WithStatement node) { }
-
-        // ComprehensionFor
-        public override bool Walk(ComprehensionFor node) { return false; }
-        public override void PostWalk(ComprehensionFor node) { }
-
-        // ComprehensionIf
-        public override bool Walk(ComprehensionIf node) { return false; }
-        public override void PostWalk(ComprehensionIf node) { }
-
-        // DottedName
-        public override bool Walk(DottedName node) { return false; }
-        public override void PostWalk(DottedName node) { }
-
-        // IfStatementTest
-        public override bool Walk(IfStatementTest node) { return false; }
-        public override void PostWalk(IfStatementTest node) { }
-
-        // Keyword
-        public override bool Walk(Keyword node) { return false; }
-        public override void PostWalk(Keyword node) { }
 
         // ModuleName
         public override bool Walk(ModuleName node) { return false; }

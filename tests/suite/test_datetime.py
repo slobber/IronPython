@@ -37,12 +37,18 @@ class TestDatetime(unittest.TestCase):
         self.assertEqual(d, datetime.datetime(2013, 11, 29, 16, 38, 12, 500000))
 
     def test_strptime_7(self):
-        d = datetime.datetime.strptime("11-29T16:38:12.123", "%m-%dT%H:%M:%S.%f")
-        self.assertEqual(d, datetime.datetime(1900, 11, 29, 16, 38, 12, 123000))
+        self.assertRaises(
+            ValueError,
+            datetime.datetime.strptime,
+            "11-29T16:38:12.123",
+            "%m-%dT%H:%M:%S.%f")
 
     def test_strptime_8(self):
-        d = datetime.datetime.strptime("11-29T16:38:12.123", "%m-%dT%H:%M:%S.%f")
-        self.assertEqual(d, datetime.datetime(1900, 11, 29, 16, 38, 12, 123000))
+        self.assertRaises(
+            ValueError,
+            datetime.datetime.strptime,
+            "11-29T16:38:12.123",
+            "%m-%dT%H:%M:%S.%f")
 
     def test_strptime_9(self):
         d = datetime.datetime.strptime('Monday 11. March 2002', "%A %d. %B %Y")
@@ -69,8 +75,7 @@ class TestDatetime(unittest.TestCase):
     def test_invalid_strptime(self):
         # cp30047
         self.assertRaises(ValueError, datetime.datetime.strptime, "9 August", "%B %d")
-        d = datetime.datetime.strptime("9 August", "%d %B")
-        self.assertEqual(d, datetime.datetime(1900, 8, 9, 0, 0))
+        self.assertRaises(ValueError, datetime.datetime.strptime, "9 August", "%d %B")
 
     def test_strptime_day_of_week(self):
         t = time.strptime("2013", "%Y")
@@ -100,7 +105,7 @@ class TestDatetime(unittest.TestCase):
         dt = datetime.datetime.now().replace(microsecond=1000)
         self.assertEqual(dt.time().microsecond, 1000)
         self.assertRaises(ValueError, datetime.datetime.now().replace, microsecond=10000000)
-        self.assertRaises(OverflowError, datetime.datetime.now().replace, microsecond=1000000000000)
+        self.assertRaises(ValueError, datetime.datetime.now().replace, microsecond=1000000000000)
         self.assertRaises(TypeError, datetime.datetime.now().replace, microsecond=1000.1)
 
     def test_time_replace(self):
@@ -108,7 +113,7 @@ class TestDatetime(unittest.TestCase):
         t = datetime.time().replace(microsecond=1000)
         self.assertEqual(t.microsecond, 1000)
         self.assertRaises(ValueError, datetime.time().replace, microsecond=10000000)
-        self.assertRaises(OverflowError, datetime.time().replace, microsecond=1000000000000)
+        self.assertRaises(ValueError, datetime.time().replace, microsecond=1000000000000)
         self.assertRaises(TypeError, datetime.time().replace, microsecond=1000.1)
 
     def test_date_replace(self):
@@ -116,7 +121,7 @@ class TestDatetime(unittest.TestCase):
         d = datetime.date.today().replace(year=2000)
         self.assertEqual(d.year, 2000)
         self.assertRaises(ValueError, datetime.date.today().replace, year=10000000)
-        self.assertRaises(OverflowError, datetime.date.today().replace, year=1000000000000)
+        self.assertRaises(ValueError, datetime.date.today().replace, year=1000000000000)
         self.assertRaises(TypeError, datetime.date.today().replace, year=1000.1)
 
     def test_fromtimestamp(self):

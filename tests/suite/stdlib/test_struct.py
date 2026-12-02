@@ -17,7 +17,6 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            test.test_struct.StructTest('test_calcsize'), # AssertionError: 4 not greater than or equal to 8
             # CLR type construction does not reproduce CPython's tp_new/tp_init
             # warning and state interleaving for user subclasses.
             test.test_struct.StructTest('test_custom_struct_init'),

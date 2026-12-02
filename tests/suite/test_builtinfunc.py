@@ -298,7 +298,7 @@ class BuiltinsTest2(IronPythonTestCase):
         # chr() arg must be in range(0x110000)
         self.assertRaises(ValueError, chr, -1)
         self.assertRaises(ValueError, chr, max_chr_plus_one)
-        self.assertRaises(OverflowError, chr, overflow_chr)
+        self.assertRaises(ValueError, chr, overflow_chr)
         self.assertTrue(chr(0) == '\x00')
         self.assertTrue(chr(max_chr) == u'\U0010FFFF')
 
@@ -830,7 +830,7 @@ class BuiltinsTest2(IronPythonTestCase):
         self.assertEqual(round(self.ParameterlessRoundable()), "sphere")
 
         # too few arguments
-        with self.assertRaisesMessage(TypeError, "__round__() missing 1 required positional argument: 'ndigits'"):
+        with self.assertRaisesRegex(TypeError, ".*__round__\\(\\) missing 1 required positional argument: 'ndigits'"):
             round(roundable)
 
         # too many arguments

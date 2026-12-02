@@ -114,7 +114,8 @@ namespace IronPython.Compiler.Ast {
                 values[i + 2] = UnpackDictHelper(
                     Parent.LocalContext,
                     kwargs,
-                    numDict);
+                    numDict,
+                    Target is NameExpression ? Target : null);
                 i++;
             }
 
@@ -164,7 +165,11 @@ namespace IronPython.Compiler.Ast {
             }
 
             // Compare to: CallExpression.Reduce.__UnpackKeywordsHelper
-            static MSAst.Expression UnpackDictHelper(MSAst.Expression context, ReadOnlySpan<Keyword> kwargs, int numDict) {
+            static MSAst.Expression UnpackDictHelper(
+                MSAst.Expression context,
+                ReadOnlySpan<Keyword> kwargs,
+                int numDict,
+                MSAst.Expression? function) {
                 Debug.Assert(kwargs.Length > 0);
                 Debug.Assert(0 < numDict && numDict <= kwargs.Length);
 
@@ -178,16 +183,29 @@ namespace IronPython.Compiler.Ast {
                 expressions.Add(Expression.Assign(varExpr, Expression.Call(AstMethods.MakeEmptyDict)));
                 foreach (var arg in kwargs) {
                     if (arg.Name is null) {
-                        expressions.Add(Expression.Call(AstMethods.DictMerge, context, varExpr, AstUtils.Convert(arg.Expression, typeof(object))));
+                        expressions.Add(function is null
+                            ? Expression.Call(AstMethods.DictMerge, context, varExpr, AstUtils.Convert(arg.Expression, typeof(object)))
+                            : Expression.Call(
+                                AstMethods.DictMergeNamed,
+                                context,
+                                varExpr,
+                                AstUtils.Convert(arg.Expression, typeof(object)),
+                                AstUtils.Convert(function, typeof(object))));
                     } else {
-                        expressions.Add(Expression.Call(
-                            AstMethods.DictMergeOne,
-                            context,
-                            varExpr,
-                            AstUtils.Constant(arg.Name, typeof(object)),
-                            AstUtils.Convert(
-                                arg.Expression,
-                                typeof(object))));
+                        expressions.Add(function is null
+                            ? Expression.Call(
+                                AstMethods.DictMergeOne,
+                                context,
+                                varExpr,
+                                AstUtils.Constant(arg.Name, typeof(object)),
+                                AstUtils.Convert(arg.Expression, typeof(object)))
+                            : Expression.Call(
+                                AstMethods.DictMergeOneNamed,
+                                context,
+                                varExpr,
+                                AstUtils.Constant(arg.Name, typeof(object)),
+                                AstUtils.Convert(arg.Expression, typeof(object)),
+                                AstUtils.Convert(function, typeof(object))));
                     }
                 }
                 expressions.Add(varExpr);

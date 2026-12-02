@@ -127,8 +127,8 @@ class WithTest(IronPythonTestCase):
     def test_missing_enter(self):
         try:
             with MissingEnter(): pass
-        except AttributeError:pass
-        else: self.fail("Expected AttributeError but found None")
+        except TypeError:pass
+        else: self.fail("Expected TypeError but found None")
 
     def test_exit_more_args(self):
         # Testing __exit__
@@ -215,9 +215,9 @@ class WithTest(IronPythonTestCase):
         class MissingExit:
             def __enter__(self): pass
         try:
-            with MissingEnter(): pass
-        except AttributeError:pass
-        else: self.fail("Expected AttributeError but found None")
+            with MissingExit(): pass
+        except TypeError:pass
+        else: self.fail("Expected TypeError but found None")
 
     def test_with_stmt_under_compound_stmts_no_yield(self):
         events = []

@@ -20,8 +20,6 @@ def load_tests(loader, standard_tests, pattern):
             test_tuple.TupleTest("test_hash_exact"),
             # IronPython objects are CLR-managed rather than refcount-managed.
             test_tuple.TupleTest("test_free_after_iterating"),
-            # IronPython 3.4 accepts keyword arguments for tuple construction.
-            test_tuple.TupleTest("test_keyword_args"),
             test_tuple.TupleTest("test_keywords_in_subclass"),
         ]
         return generate_suite(tests, failing_tests, [])

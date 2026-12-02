@@ -533,7 +533,7 @@ def f():
             with ctx_mgr():
                 h()
         except:
-            self.assert_traceback([(line_num + 12, 30, FILE, 'test_with_traceback_exit_throws'),
+            self.assert_traceback([(line_num + 11, 30, FILE, 'test_with_traceback_exit_throws'),
                               (line_num + 5, 3, FILE, '__exit__')])
 
     def test_with_traceback_ctor_throws(self):

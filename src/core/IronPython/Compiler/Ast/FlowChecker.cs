@@ -277,7 +277,7 @@ namespace IronPython.Compiler.Ast {
                 iter.Walk(this);
             }
             node.Key?.Walk(this);
-            node.Value.Walk(this);
+            node.Value?.Walk(this);
 
             _bits = save;
             return false;

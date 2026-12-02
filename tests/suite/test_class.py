@@ -225,7 +225,7 @@ class ClassTest(IronPythonTestCase):
         # verify repr and str on old-style class objects have the right format:
 
         # bug# 795
-        self.assertEqual(str(C), "<class '{}{}.C'>".format(__name__, "" if is_cli else ".ClassTest.test_misc.<locals>"))
+        self.assertEqual(str(C), "<class '{}.ClassTest.test_misc.<locals>.C'>".format(__name__))
         self.assertTrue(repr(C), str(C))
 
         with self.assertRaises(AttributeError):
@@ -1462,8 +1462,9 @@ class ClassTest(IronPythonTestCase):
                     classmethod, staticmethod, frozenset, property, sys,
                     BaseException, type(zip), slice, memoryview, enumerate,
                     range, range, type(x), type(x())]:
+            allowed = {"UnraisableHookArgs"} if stuff is sys else set()
             for dir_stuff in dir(stuff):
-                if dir_stuff[:1].isalpha():
+                if dir_stuff[:1].isalpha() and dir_stuff not in allowed:
                     self.assertTrue(dir_stuff[:1].islower(),
                         "%s should not be an attribute of %s" % (dir_stuff, str(stuff)))
 
@@ -1703,9 +1704,8 @@ class ClassTest(IronPythonTestCase):
 
     @skipUnlessIronPython()
     def test_override_mro(self):
-        with self.assertRaises(NotImplementedError):
-            class C(object):
-                def __mro__(self): pass
+        class C(object):
+            def __mro__(self): pass
 
         class C(object):
             def mro(self): pass
@@ -2063,10 +2063,7 @@ class ClassTest(IronPythonTestCase):
             class foo:
                 def __hash__(self): return retval
 
-            if is_cli:
-                self.assertEqual(hash(foo()), int(retval))
-            else:
-                self.assertRaises(TypeError, hash, foo())
+            self.assertRaises(TypeError, hash, foo())
 
         tests = {   big(1):1,
                     big(2):2,
@@ -2568,16 +2565,16 @@ class ClassTest(IronPythonTestCase):
                 return "__add__:" + str(type(self)) + " " + str(type(other))
 
         self.assertRaisesMessage(TypeError, "unsupported operand type(s) for +: 'K' and 'K'", lambda: K() + K())
-        self.assertEqual(K() + K0(), "__radd__:<class '{name}{cls}.K0'> <class '{name}{cls}.K'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
-        self.assertEqual(K() + K1(), "__radd__:<class '{name}{cls}.K1'> <class '{name}{cls}.K'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K() + K0(), "__radd__:<class '{name}.ClassTest.test_cp5803.<locals>.K0'> <class '{name}.ClassTest.test_cp5803.<locals>.K'>".format(name=__name__))
+        self.assertEqual(K() + K1(), "__radd__:<class '{name}.ClassTest.test_cp5803.<locals>.K1'> <class '{name}.ClassTest.test_cp5803.<locals>.K'>".format(name=__name__))
 
         self.assertRaisesMessage(TypeError, "unsupported operand type(s) for +: 'K0' and 'K'", lambda: K0() + K())
         self.assertRaisesMessage(TypeError, "unsupported operand type(s) for +: 'K0' and 'K0'", lambda: K0() + K0())
-        self.assertEqual(K0() + K1(), "__radd__:<class '{name}{cls}.K1'> <class '{name}{cls}.K0'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K0() + K1(), "__radd__:<class '{name}.ClassTest.test_cp5803.<locals>.K1'> <class '{name}.ClassTest.test_cp5803.<locals>.K0'>".format(name=__name__))
 
-        self.assertEqual(K1() + K(),  "__add__:<class '{name}{cls}.K1'> <class '{name}{cls}.K'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
-        self.assertEqual(K1() + K0(), "__add__:<class '{name}{cls}.K1'> <class '{name}{cls}.K0'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
-        self.assertEqual(K1() + K1(), "__add__:<class '{name}{cls}.K1'> <class '{name}{cls}.K1'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K1() + K(),  "__add__:<class '{name}.ClassTest.test_cp5803.<locals>.K1'> <class '{name}.ClassTest.test_cp5803.<locals>.K'>".format(name=__name__))
+        self.assertEqual(K1() + K0(), "__add__:<class '{name}.ClassTest.test_cp5803.<locals>.K1'> <class '{name}.ClassTest.test_cp5803.<locals>.K0'>".format(name=__name__))
+        self.assertEqual(K1() + K1(), "__add__:<class '{name}.ClassTest.test_cp5803.<locals>.K1'> <class '{name}.ClassTest.test_cp5803.<locals>.K1'>".format(name=__name__))
 
         #--Subtraction
         class K(object): pass
@@ -2594,16 +2591,16 @@ class ClassTest(IronPythonTestCase):
                 return "__sub__:" + str(type(self)) + " " + str(type(other))
 
         self.assertRaisesMessage(TypeError, "unsupported operand type(s) for -: 'K' and 'K'", lambda: K() - K())
-        self.assertEqual(K() - K0(), "__rsub__:<class '{name}{cls}.K0'> <class '{name}{cls}.K'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
-        self.assertEqual(K() - K1(), "__rsub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K() - K0(), "__rsub__:<class '{name}{cls}.K0'> <class '{name}{cls}.K'>".format(name=__name__, cls=".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K() - K1(), "__rsub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K'>".format(name=__name__, cls=".ClassTest.test_cp5803.<locals>"))
 
         self.assertRaisesMessage(TypeError, "unsupported operand type(s) for -: 'K0' and 'K'", lambda: K0() - K())
         self.assertRaisesMessage(TypeError, "unsupported operand type(s) for -: 'K0' and 'K0'", lambda: K0() - K0())
-        self.assertEqual(K0() - K1(), "__rsub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K0'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K0() - K1(), "__rsub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K0'>".format(name=__name__, cls=".ClassTest.test_cp5803.<locals>"))
 
-        self.assertEqual(K1() - K(),  "__sub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
-        self.assertEqual(K1() - K0(), "__sub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K0'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
-        self.assertEqual(K1() - K1(), "__sub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K1'>".format(name=__name__, cls="" if is_cli else ".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K1() - K(),  "__sub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K'>".format(name=__name__, cls=".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K1() - K0(), "__sub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K0'>".format(name=__name__, cls=".ClassTest.test_cp5803.<locals>"))
+        self.assertEqual(K1() - K1(), "__sub__:<class '{name}{cls}.K1'> <class '{name}{cls}.K1'>".format(name=__name__, cls=".ClassTest.test_cp5803.<locals>"))
 
     def test_special_type_attributes(self):
         # some attributes on new-style class are alwayed retrieved

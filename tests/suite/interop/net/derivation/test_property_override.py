@@ -55,7 +55,7 @@ class PropertyOverrideTest(IronPythonTestCase):
         
         x = C()
         self.assertEqual(p.GetValue(x), 30)
-        self.assertRaisesMessage(AttributeError, "readonly attribute", lambda: p.__set__(x, 40))
+        self.assertRaisesRegex(AttributeError, "has no setter", lambda: p.__set__(x, 40))
 
     def test_readonly_interface(self):
         from Merlin.Testing.BaseClass import IProperty11
@@ -217,8 +217,8 @@ class PropertyOverrideTest(IronPythonTestCase):
         
         del C.Property  # workaround: remove after bug 327528
         C.Property = property(C.get_Property)
-        self.assertRaisesMessage(AttributeError, 
-                "readonly attribute", 
+        self.assertRaisesRegex(AttributeError,
+                "has no setter",
                 Callback.On, x)
     
     def test_abstract_property(self):

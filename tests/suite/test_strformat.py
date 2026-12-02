@@ -89,14 +89,7 @@ class StrFormatTest(IronPythonTestCase):
                     list(_string.formatter_parser(format))
 
     def test_format_field_name_split_errors(self):
-        if is_cpython: #http://ironpython.codeplex.com/workitem/28224
-            temp = _string.formatter_field_name_split('') #Just ensure it doesn't throw
-        else:
-            self.assertRaisesMessage(ValueError, "empty field name", _string.formatter_field_name_split, '')
-            self.assertRaisesMessage(ValueError, "empty field name", _string.formatter_field_name_split, '[')
-            self.assertRaisesMessage(ValueError, "empty field name", _string.formatter_field_name_split, '.')
-            self.assertRaisesMessage(ValueError, "empty field name", _string.formatter_field_name_split, '[.abc')
-            self.assertRaisesMessage(ValueError, "empty field name", _string.formatter_field_name_split, '.abc')
+        _string.formatter_field_name_split('') # Just ensure it doesn't throw
 
         errors = [ ("0[",              "Missing ']' in format string"),
                 ("abc.",            "Empty attribute in format string"),

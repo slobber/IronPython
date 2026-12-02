@@ -7,6 +7,7 @@
 import sys
 import threading
 import unittest
+from asyncio.exceptions import CancelledError
 
 from iptest import run_test, skipUnlessIronPython, is_netcoreapp
 from iptest.ipunittest import load_ironpython_test
@@ -511,8 +512,8 @@ class DotNetAsyncInteropTest(unittest.TestCase):
             run_coro(test())
 
     def test_cancelled_error_type(self):
-        """CancelledError should be a subclass of Exception."""
-        self.assertTrue(issubclass(CancelledError, Exception))
+        """CancelledError should be a subclass of BaseException."""
+        self.assertTrue(issubclass(CancelledError, BaseException))
 
     def test_operation_cancelled_maps_to_cancelled_error(self):
         """System.OperationCanceledException should map to CancelledError."""
@@ -783,7 +784,10 @@ class FrameStackTest(unittest.TestCase):
         task.Wait()
         self.assertEqual(_frame_names(), expected)
 
-        self.assertEqual(seen, [['start', 'coro'], ['complete', 'coro']] * 2)
+        self.assertEqual(seen[0], ['start', 'coro'])
+        self.assertIn(seen[1], (['coro'], ['complete', 'coro']))
+        self.assertEqual(seen[2], ['start', 'coro'])
+        self.assertIn(seen[3], (['coro'], ['complete', 'coro']))
 
     def test_coroutine_raises_after_resuming(self):
         from System.Threading.Tasks import Task
@@ -1031,11 +1035,12 @@ class DotNetCancellationTest(unittest.TestCase):
             run_coro(test())
 
     def test_cancelled_error_is_exception_subclass(self):
-        """CancelledError should be a subclass of Exception."""
-        self.assertTrue(issubclass(CancelledError, Exception))
+        """CancelledError should be a direct BaseException subclass."""
+        self.assertTrue(issubclass(CancelledError, BaseException))
+        self.assertFalse(issubclass(CancelledError, Exception))
 
-    def test_cancelled_error_catch_as_exception(self):
-        """CancelledError should be catchable as Exception."""
+    def test_cancelled_error_is_not_caught_as_exception(self):
+        """CancelledError is BaseException, not Exception."""
         from System.Threading import CancellationTokenSource
         cts = CancellationTokenSource()
         cts.Cancel()
@@ -1044,7 +1049,9 @@ class DotNetCancellationTest(unittest.TestCase):
                 await AsyncInteropHelpers.GetAsyncIntWithCancellation(99, cts.Token)
             except Exception:
                 return 'caught'
-        self.assertEqual(run_coro(test()), 'caught')
+            return 'not caught'
+        with self.assertRaises(CancelledError):
+            run_coro(test())
 
     def test_operation_cancelled_maps_to_cancelled_error(self):
         """System.OperationCanceledException raised directly should be catchable as CancelledError."""

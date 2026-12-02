@@ -20,7 +20,6 @@ def load_tests(loader, standard_tests, pattern):
             test_str.StrTest("test_casefold"),
             test_str.StrTest("test_center"),
             test_str.StrTest("test_check_encoding_errors"),
-            test_str.StrTest("test_codecs_errors"),
             test_str.StrTest("test_codecs_utf7"),
             test_str.StrTest("test_compare"),
             test_str.StrTest("test_constructor_defaults"),
@@ -68,7 +67,6 @@ def load_tests(loader, standard_tests, pattern):
             test_str.StrTest("test_subscript"),
             test_str.StrTest("test_swapcase"),
             test_str.StrTest("test_title"),
-            test_str.StrTest("test_ucs4"),
             test_str.StrTest("test_unexpected_end_of_data"),
             test_str.StrTest("test_upper"),
         ]

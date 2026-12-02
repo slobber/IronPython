@@ -160,6 +160,8 @@ f()
 
         try:
             self.write_to_file(cp24381_file_name, cp24381_contents)
+            import importlib
+            importlib.invalidate_caches()
             sys.settrace(f)
             with path_modifier('.'):
                 __import__(cp24381_module)
@@ -568,7 +570,7 @@ print(('call', 'f') in events)
             exec(f.__code__, ns)
             eval(f.__code__, ns)
         exec("class C:\n    def m(self, x=probe()): pass\n", ns)
-        self.assertEqual(names, ['with_default'] * 3 + ['decorated'] * 3 + ['annotated'] * 3 + ['C'])
+        self.assertEqual(names, ['with_default'] * 3 + ['decorated'] * 3 + ['C'])
 
     def test_settrace_callback_frames(self):
         # Code run by the trace function is not traced, but it has frames, as does the trace function itself

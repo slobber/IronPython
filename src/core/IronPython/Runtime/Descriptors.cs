@@ -25,13 +25,13 @@ namespace IronPython.Runtime {
         private readonly PythonDictionary _customAttributes = new();
 
         protected MethodDescriptorBase(CodeContext context, object func) {
-            Context = context;
+            _context = context;
             _func = func;
             InitializeMetadata();
         }
 
         internal object _func;
-        protected CodeContext Context { get; }
+        private protected readonly CodeContext _context;
 
         private void InitializeMetadata() {
             CopyFunctionAttribute("__module__");
@@ -104,11 +104,11 @@ namespace IronPython.Runtime {
             return _customAttributes;
         }
 
-        IDictionary<object, object> IPythonExpandable.EnsureCustomAttributes() => EnsureCustomAttributes();
+        IDictionary<object, object> IPythonExpandable._ensureCustomAttributes() => EnsureCustomAttributes();
 
-        IDictionary<object, object> IPythonExpandable.CustomAttributes => _customAttributes;
+        IDictionary<object, object> IPythonExpandable._customAttributes => _customAttributes;
 
-        CodeContext IPythonExpandable.Context => Context;
+        CodeContext IPythonExpandable._context => _context;
 
         DynamicMetaObject IDynamicMetaObjectProvider.GetMetaObject(Expression parameter) {
             return GetMetaObjectCore(parameter);

@@ -80,11 +80,13 @@ namespace IronPython.Runtime {
                 case AsyncBodyEventKind.Awaiting:
                 case AsyncBodyEventKind.Yielding:
                     _traceState.IsActive = true;
+                    ClearCachedBack();
                     RemoveEntry();
                     RestoreCallerExceptionState();
                     break;
 
                 case AsyncBodyEventKind.Returning:
+                    ClearCachedBack();
                     RemoveEntry();
                     _traceState.IsActive = false;
                     RestoreCallerExceptionState();
@@ -92,6 +94,7 @@ namespace IronPython.Runtime {
 
                 case AsyncBodyEventKind.Resumed:
                     _traceState.IsActive = true;
+                    ClearCachedBack();
                     AddEntry();
                     ResumeExceptionState();
                     break;
@@ -101,6 +104,7 @@ namespace IronPython.Runtime {
         // The body has raised. Also called when the body fails before it starts, or when an interrupt pending at its end fails it,
         // and then the entry isn't on the stack.
         void IObserver<AsyncBodyEvent>.OnError(Exception error) {
+            ClearCachedBack();
             RemoveEntry();
             _traceState.IsActive = false;
             RestoreCallerExceptionState();
@@ -128,6 +132,10 @@ namespace IronPython.Runtime {
                 _onStack = false;
                 PythonOps.PopOwnFrame(_entry!.Value);
             }
+        }
+
+        private void ClearCachedBack() {
+            _entry?.Frame?.ClearBack();
         }
 
         private void ResumeExceptionState() {

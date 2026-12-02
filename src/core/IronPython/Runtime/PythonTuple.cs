@@ -63,14 +63,14 @@ namespace IronPython.Runtime {
             }
         }
 
-        public static PythonTuple __new__(CodeContext context, [NotNone] PythonType cls, object? sequence) {
-            if (sequence == null) return new PythonTuple(context, sequence); // this will throw the proper exception
+        public static PythonTuple __new__(CodeContext context, [NotNone] PythonType cls, object? sequence\u00f8) {
+            if (sequence\u00f8 == null) return new PythonTuple(context, sequence\u00f8); // this will throw the proper exception
 
             if (cls == TypeCache.PythonTuple) {
-                if (sequence.GetType() == typeof(PythonTuple)) return (PythonTuple)sequence;
-                return new PythonTuple(context, sequence);
+                if (sequence\u00f8.GetType() == typeof(PythonTuple)) return (PythonTuple)sequence\u00f8;
+                return new PythonTuple(context, sequence\u00f8);
             } else {
-                if (cls.CreateInstance(context, sequence) is not PythonTuple tupObj) throw PythonOps.TypeError("{0} is not a subclass of tuple", cls);
+                if (cls.CreateInstance(context, sequence\u00f8) is not PythonTuple tupObj) throw PythonOps.TypeError("{0} is not a subclass of tuple", cls);
                 return tupObj;
             }
         }

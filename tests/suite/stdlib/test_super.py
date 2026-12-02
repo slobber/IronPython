@@ -11,7 +11,6 @@ def load_tests(loader, standard_tests, pattern):
     tests = loader.loadTestsFromModule(test.test_super, pattern=pattern)
     if is_ironpython:
         failing_tests = [
-            test.test_super.TestSuper("test___class___delayed"),
             test.test_super.TestSuper("test___class___mro"),
             test.test_super.TestSuper("test___classcell___missing"),
             test.test_super.TestSuper("test_bad_first_arg"),

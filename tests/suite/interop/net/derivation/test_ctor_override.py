@@ -25,7 +25,7 @@ class CtorOverrideTest(IronPythonTestCase):
         class C(CCtor10): pass
         C()
         Flag.Check(42)
-        self.assertRaisesMessage(TypeError, "object() takes no parameters", C, 1)
+        self.assertRaisesMessage(TypeError, "C() takes no arguments", C, 1)
 
         class C(CCtor10): 
             def __new__(cls, arg1, arg2):
@@ -149,7 +149,7 @@ class CtorOverrideTest(IronPythonTestCase):
             def __new__(cls, arg1, arg2, *arg3, **arg4): 
                 return super(cls, C).__new__(cls, arg1, arg2, *arg3, **arg4)
         
-        self.assertRaisesMessage(TypeError, "__new__() got multiple values for keyword argument 'arg2'", eval, "C(3, arg2=1, *(2, 5), **{'arg5' : 4})", globals(), locals())
+        self.assertRaisesMessage(TypeError, "CtorOverrideTest.test_5_args.<locals>.C.__new__() got multiple values for keyword argument 'arg2'", eval, "C(3, arg2=1, *(2, 5), **{'arg5' : 4})", globals(), locals())
         
         C(3, 1, *(2, 5), **{'arg5' : 4})
         Flag.Check(31254)

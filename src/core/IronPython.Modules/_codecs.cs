@@ -476,11 +476,11 @@ namespace IronPython.Modules {
 
         public static PythonTuple utf_7_decode(CodeContext context, [NotNone] IBufferProtocol input, string? errors = null, bool final = false) {
             using IPythonBuffer buffer = input.GetBuffer();
-            return DoDecode(context, "utf-7", Encoding.UTF7, buffer, errors, NumEligibleUtf7Bytes(buffer.AsReadOnlySpan(), final)).ToPythonTuple();
+            return DoDecode(context, "utf-7", StringOps.CodecsInfo.Codecs["utf_7"].Value!, buffer, errors, NumEligibleUtf7Bytes(buffer.AsReadOnlySpan(), final)).ToPythonTuple();
         }
 
         public static PythonTuple utf_7_encode(CodeContext context, [NotNone] string input, string? errors = null)
-            => DoEncode(context, "utf-7", Encoding.UTF7, input, errors).ToPythonTuple();
+            => DoEncode(context, "utf-7", StringOps.CodecsInfo.Codecs["utf_7"].Value!, input, errors).ToPythonTuple();
 
         private static int NumEligibleUtf7Bytes(ReadOnlySpan<byte> input, bool final) {
             int numBytes = input.Length;

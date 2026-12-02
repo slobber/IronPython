@@ -230,7 +230,7 @@ class DatetimeTest(IronPythonTestCase):
         self.assertEqual(x.day, 1)
 
         #resolution
-        self.assertEqual(repr(datetime.date.resolution), 'datetime.timedelta(1)')
+        self.assertEqual(repr(datetime.date.resolution), 'datetime.timedelta(days=1)')
 
         #today
         datetime.date.today()
@@ -639,7 +639,8 @@ class DatetimeTest(IronPythonTestCase):
         #Similar to Merlin Work Item 148470
         self.assertEqual(x.strftime("%H:%M:%S"), "02:28:03")
         #Similar to Merlin Work Item 148470
-        self.assertEqual(x.strftime("%a %A %b %B %c %d %H %I %j %m %M %p %S %U %w %W %x %X %y %Y %Z %%"), "Tue Tuesday Mar March 03/22/05 02:28:03 22 02 02 081 03 28 AM 03 12 2 12 03/22/05 02:28:03 05 2005  %")
+        self.assertEqual(x.strftime("%a %A %b %B %c %d %H %I %j %m %M %p %S %U %w %W %x %X %y %Y %Z %%"),
+                         "Tue Tuesday Mar March " + x.strftime("%c") + " 22 02 02 081 03 28 AM 03 12 2 12 03/22/05 02:28:03 05 2005  %")
 
     def test_timedelta(self):
         #CodePlex Work Item 4871
@@ -934,7 +935,7 @@ class DatetimeTest(IronPythonTestCase):
         #resolution
         #CodePlex Work Item 5145
         x = datetime.time.resolution
-        self.assertEqual(repr(x), 'datetime.timedelta(0, 0, 1)')
+        self.assertEqual(repr(x), 'datetime.timedelta(microseconds=1)')
 
         #equality
         x = datetime.time(1, 2, 33, 444)
@@ -1096,13 +1097,13 @@ class DatetimeTest(IronPythonTestCase):
                                 datetime.datetime, None, None, None, None, None, None, None, None, None, None)
 
         else: #http://ironpython.codeplex.com/WorkItem/View.aspx?WorkItemId=13704
-            self.assertRaisesMessage(TypeError, "function takes at least %d arguments (0 given)" % min_args,
+            self.assertRaisesMessage(TypeError, "datetime.__new__() missing 1 required positional argument: 'year'",
                                 datetime.datetime)
-            self.assertRaisesMessage(TypeError, "function takes at least %d arguments (2 given)" % min_args,
+            self.assertRaisesMessage(TypeError, "'NoneType' object cannot be interpreted as an integer",
                                 datetime.datetime, None, None)
-            self.assertRaisesMessage(TypeError, "function takes at most 8 arguments (9 given)",
+            self.assertRaisesMessage(TypeError, "datetime.__new__() takes from 2 to 9 positional arguments but 10 were given",
                                 datetime.datetime, None, None, None, None, None, None, None, None, None)
-            self.assertRaisesMessage(TypeError, "function takes at most 8 arguments (10 given)",
+            self.assertRaisesMessage(TypeError, "datetime.__new__() takes from 2 to 9 positional arguments but 11 were given",
                                 datetime.datetime, None, None, None, None, None, None, None, None, None, None)
 
     def test_pickle(self):

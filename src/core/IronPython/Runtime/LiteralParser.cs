@@ -50,7 +50,16 @@ namespace IronPython.Runtime {
 
         private delegate void HandleUnicodeError<T>(in ReadOnlySpan<T> data, int start, int end, string reason);
 
-        private static void HandleEscape<T>(ReadOnlySpan<T> data, ref int i, StringBuilder buf, bool isRaw, bool isUniEscape, bool isFormatted, bool normalizeLineEndings, HandleUnicodeError<T> handleError) where T : unmanaged, IConvertible {
+        private static void HandleEscape<T>(
+            ReadOnlySpan<T> data,
+            ref int i,
+            StringBuilder buf,
+            bool isRaw,
+            bool isUniEscape,
+            bool isFormatted,
+            bool normalizeLineEndings,
+            bool isCodecDecode,
+            HandleUnicodeError<T> handleError) where T : unmanaged, IConvertible {
             var length = data.Length;
             int val;
 
@@ -134,7 +143,10 @@ namespace IronPython.Runtime {
                                 if (TryFetchUnicode(namebuf.ToString(), out string uval)) {
                                     buf.Append(uval);
                                 } else {
-                                    handleError(data, i - 5 - namebuf.Length, // 5 for \N{}
+                                    handleError(data,
+                                                isCodecDecode
+                                                    ? i - 4 - namebuf.Length
+                                                    : i - 5 - namebuf.Length, // 5 for \N{}
                                                 i,
                                                 "unknown Unicode character name");
                                 }
@@ -146,7 +158,9 @@ namespace IronPython.Runtime {
                             handleError(
                                 data,
                                 i - 2,
-                                Math.Min(data.Length, i + 2),
+                                isCodecDecode
+                                    ? Math.Min(data.Length, i + consumed)
+                                    : Math.Min(data.Length, i + 2),
                                 @"truncated \xXX escape");
                         } else {
                             buf.Append((char)val);
@@ -193,7 +207,7 @@ namespace IronPython.Runtime {
                 char ch = data[i++].ToChar(null);
                 if ((!isRaw || isUniEscape) && ch == '\\') {
                     StringBuilderInit(ref buf, data, i - 1);
-                    HandleEscape(data, ref i, buf, isRaw, isUniEscape, isFormatted: false, normalizeLineEndings, handleError);
+                    HandleEscape(data, ref i, buf, isRaw, isUniEscape, isFormatted: false, normalizeLineEndings, isCodecDecode: errorHandler != null, handleError);
                 } else if (ch == '\r' && normalizeLineEndings) {
                     StringBuilderInit(ref buf, data, i - 1);
 
@@ -1055,7 +1069,7 @@ namespace IronPython.Runtime {
                     if (isRaw) {
                         buf.Append(ch);
                     } else {
-                        HandleEscape(data, ref i, buf, isRaw, isUniEscape: !isRaw, isFormatted: true, normalizeLineEndings: true, handleUnicodeError);
+                        HandleEscape(data, ref i, buf, isRaw, isUniEscape: !isRaw, isFormatted: true, normalizeLineEndings: true, isCodecDecode: false, handleUnicodeError);
                     }
                 } else if (ch == '\r') {
                     // normalize line endings

@@ -578,11 +578,11 @@ namespace IronPython.Modules {
 
             public PythonDictionary __dict__ => EnsureCustomAttributes();
 
-            IDictionary<object, object> IPythonExpandable.EnsureCustomAttributes() => EnsureCustomAttributes();
+            IDictionary<object, object> IPythonExpandable._ensureCustomAttributes() => EnsureCustomAttributes();
 
-            IDictionary<object, object> IPythonExpandable.CustomAttributes => _dict;
+            IDictionary<object, object> IPythonExpandable._customAttributes => _dict;
 
-            CodeContext IPythonExpandable.Context => context;
+            CodeContext IPythonExpandable._context => context;
 
             #endregion
 
@@ -4040,7 +4040,7 @@ namespace IronPython.Modules {
                 return buffer;
             }
             TextIOWrapper res = TextIOWrapper.Create(context, buffer, encoding, errors, newline, line_buffering);
-            ((IPythonExpandable)res).EnsureCustomAttributes()["mode"] = mode;
+            ((IPythonExpandable)res)._ensureCustomAttributes()["mode"] = mode;
             return res;
         }
 

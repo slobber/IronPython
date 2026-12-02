@@ -39,17 +39,23 @@ namespace IronPython.Compiler.Ast {
                     );
                 }
             } else if (Cause is null) {
-                raiseExpression = Ast.Call(
-                    AstMethods.MakeException,
-                    Parent.LocalContext,
-                    TransformOrConstantNull(Exception, typeof(object))
+                raiseExpression = Ast.Block(
+                    UpdateLineNumber(Start.Line),
+                    Ast.Call(
+                        AstMethods.MakeException,
+                        Parent.LocalContext,
+                        TransformOrConstantNull(Exception, typeof(object))
+                    )
                 );
             } else {
-                raiseExpression = Ast.Call(
-                    AstMethods.MakeExceptionWithCause,
-                    Parent.LocalContext,
-                    TransformOrConstantNull(Exception, typeof(object)),
-                    TransformOrConstantNull(Cause, typeof(object))
+                raiseExpression = Ast.Block(
+                    UpdateLineNumber(Start.Line),
+                    Ast.Call(
+                        AstMethods.MakeExceptionWithCause,
+                        Parent.LocalContext,
+                        TransformOrConstantNull(Exception, typeof(object)),
+                        TransformOrConstantNull(Cause, typeof(object))
+                    )
                 );
             }
 

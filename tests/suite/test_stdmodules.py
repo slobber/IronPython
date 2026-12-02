@@ -53,13 +53,14 @@ class StdModulesTest(IronPythonTestCase):
             temp_url.close()
 
     def test_cp5566(self):
+        import binascii
         import base64
         self.assertEqual(base64.decodebytes(b'w/=='), b'\xc3')
 
         test_str = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@#$%^&*()_+-=[]\{}|;':,.//<>?\""
         test_str+= b"/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/A/B/C/D/E/F/G/H/I/J/K/L/M/N/O/P/Q/R/S/T/U/V/W/X/Y/Z/0/1/2/3/4/5/6/7/8/9/~/!/@/#/$/%/^/&/*/(/)/_/+/-/=/[/]/\/{/}/|/;/'/:/,/.///</>/?\""
-        self.assertEqual(base64.decodebytes(test_str),
-                b'i\xb7\x1dy\xf8!\x8a9%\x9az)\xaa\xbb-\xba\xfc1\xcb0\x01\x081\x05\x18r\t(\xb3\r8\xf4\x11I5\x15Yv\x19\xd3]\xb7\xe3\x9e\xbb\xf3\xdf')
+        with self.assertRaises(binascii.Error):
+            base64.decodebytes(test_str)
 
     def test_cp35507(self):
         import base64

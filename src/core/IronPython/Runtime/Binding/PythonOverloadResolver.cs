@@ -199,6 +199,12 @@ namespace IronPython.Runtime.Binding {
                 return true; // PEP 237: int/long unification (GH #52)
             }
 
+            if (toType == typeof(DateTime)
+                && fromArg is not null
+                && MetaPythonObject.GetPythonType(fromArg).Name == "datetime") {
+                return true;
+            }
+
             return base.CanConvertFrom(fromType, fromArg, toParameter, level);
         }
 

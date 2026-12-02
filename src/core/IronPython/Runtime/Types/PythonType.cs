@@ -316,18 +316,20 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             [NotNone] PythonDictionary value) =>
             self.Annotations = value;
 
-        public object? __annotate__ {
-            get => _annotate;
-            set {
-                if (value is not null
-                    && !PythonOps.IsCallable(DefaultContext.Default, value)) {
-                    throw PythonOps.TypeError(
-                        "__annotate__ must be callable or None");
-                }
-                _annotate = value;
-                if (value is not null) {
-                    _annotations = new PythonDictionary();
-                }
+        [SpecialName, PropertyMethod, WrapperDescriptor]
+        public static object? Get__annotate__([NotNone] PythonType self) =>
+            self._annotate;
+
+        [SpecialName, PropertyMethod, WrapperDescriptor]
+        public static void Set__annotate__([NotNone] PythonType self, object? value) {
+            if (value is not null
+                && !PythonOps.IsCallable(DefaultContext.Default, value)) {
+                throw PythonOps.TypeError(
+                    "__annotate__ must be callable or None");
+            }
+            self._annotate = value;
+            if (value is not null) {
+                self._annotations = new PythonDictionary();
             }
         }
 
@@ -688,7 +690,9 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             PythonDictionary namespaceValues) {
             foreach (KeyValuePair<object, object> item in namespaceValues) {
                 if (item.Key is not string name || item.Value is null) continue;
-                if (PythonOps.TryGetBoundAttr(context, item.Value, "__set_name__", out object callback)) {
+                PythonType valueType = DynamicHelpers.GetPythonType(item.Value);
+                if (valueType.TryResolveSlot(context, "__set_name__", out PythonTypeSlot slot)
+                    && slot.TryGetValue(context, item.Value, type, out object callback)) {
                     try {
                         PythonCalls.Call(context, callback, type, name);
                     } catch (Exception exception) {
@@ -1023,6 +1027,10 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                         throw PythonOps.KeyError(member);
                     }
                 }
+                if (UnderlyingSystemType.IsEnum) {
+                    throw PythonOps.TypeError(
+                        "enum lookup requires a string member name");
+                }
                 if (this == PythonExceptions.Exception) {
                     throw PythonOps.TypeError(
                         "type 'Exception' is not subscriptable");
@@ -1089,7 +1097,10 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                         args.Length);
                 }
                 if (UnderlyingSystemType.IsGenericTypeDefinition) {
-                    PythonType[] typeArguments = args
+                    object[] genericArguments = args.Length == 1 && args[0] is PythonTuple tupleArgument
+                        ? tupleArgument._data
+                        : args;
+                    PythonType[] typeArguments = genericArguments
                         .Select(argument => argument as PythonType
                             ?? throw PythonOps.TypeError(
                                 "generic arguments must be types, got {0}",
@@ -1098,6 +1109,9 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                     return DynamicHelpers.GetPythonTypeFromType(
                         UnderlyingSystemType.MakeGenericType(
                             PythonTypeOps.ConvertToTypes(typeArguments)));
+                }
+                if (IsSystemType && !IsPythonType) {
+                    throw PythonOps.TypeError("type '{0}' is not subscriptable", Name);
                 }
                 return new GenericAlias((object)this, PythonTuple.MakeTuple(args), false);
             }
@@ -2437,6 +2451,11 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 keys["__class_getitem__"] = "__class_getitem__";
             }
 
+            if (typeof(MethodDescriptorBase).IsAssignableFrom(UnderlyingSystemType)) {
+                keys.Remove(nameof(IDynamicMetaObjectProvider.GetMetaObject));
+                keys.Remove("GetMetaObjectCore");
+            }
+
             return AddInstanceMembers(self, keys, res);
         }
 
@@ -2547,9 +2566,6 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
                 && qualName is string qualNameString
                     ? qualNameString
                     : name;
-            if (hasQualName && qualName is string) {
-                vars.Remove("__qualname__");
-            }
             if (vars.TryGetValue("__init_subclass__", out object initSubclass)
                 && initSubclass is PythonFunction) {
                 vars["__init_subclass__"] = new classmethod(context, initSubclass);
@@ -2867,7 +2883,9 @@ type(name, bases, dict) -> creates a new type instance with the given name, base
             }
 
             foreach (var kvp in vars) {
-                if (kvp.Key is string skey && skey != "__classcell__") {
+                if (kvp.Key is string skey
+                    && skey != "__classcell__"
+                    && skey != "__qualname__") {
                     PopulateSlot(skey, kvp.Value);
                 }
             }

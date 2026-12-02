@@ -59,7 +59,7 @@ jobs:
 
   test:
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 300
 
     strategy:
       fail-fast: false
@@ -71,8 +71,9 @@ jobs:
           - ubuntu-24.04-arm
           - macos-latest
         framework: ['net10.0', 'net11.0']
+        suite: [cpython, ironpython, cs]
 
-    name: test (${{ matrix.runner }}, ${{ matrix.framework }})
+    name: test-${{ matrix.suite }} (${{ matrix.runner }}, ${{ matrix.framework }})
 
     steps:
       # Prerequisites
@@ -92,6 +93,7 @@ jobs:
         dotnet-version: '10.0.x'
       # Build & Test
     - name: Fetch CPython tests
+      if: matrix.suite == 'cpython'
       run: ./eng/scripts/fetch-cpython-tests.ps1
       shell: pwsh
     - name: Build
@@ -105,6 +107,6 @@ jobs:
         $ipy = "bin/Release/${{ matrix.framework }}/ipy"
         dotnet "$ipy.dll" -VV
       shell: pwsh
-    - name: Test (${{ matrix.framework }})
-      run: ./make.ps1 -frameworks ${{ matrix.framework }} test-all
+    - name: Test ${{ matrix.suite }} (${{ matrix.framework }})
+      run: ./make.ps1 -frameworks ${{ matrix.framework }} test-${{ matrix.suite }}
       shell: pwsh

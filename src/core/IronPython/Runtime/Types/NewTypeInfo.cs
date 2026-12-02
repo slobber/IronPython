@@ -58,8 +58,12 @@ namespace IronPython.Runtime.Types {
                     curTypeToExtend = GetBaseTypeFromUserType(curBasePythonType, baseInterfaces, curTypeToExtend.BaseType);
                 }
 
-                if (curTypeToExtend == null || typeof(BuiltinFunction).IsAssignableFrom(curTypeToExtend) || typeof(PythonFunction).IsAssignableFrom(curTypeToExtend))
-                    throw PythonOps.TypeError(typeName + ": {0} is not an acceptable base type", curBasePythonType.Name);
+                if (curTypeToExtend == null
+                    || typeof(BuiltinFunction).IsAssignableFrom(curTypeToExtend)
+                    || typeof(PythonFunction).IsAssignableFrom(curTypeToExtend)
+                    || (curBasePythonType.IsPythonType
+                        && (curTypeToExtend.IsValueType || curTypeToExtend.IsSealed)))
+                    throw PythonOps.TypeError("type '{0}' is not an acceptable base type", curBasePythonType.Name);
                 if (curTypeToExtend.ContainsGenericParameters)
                     throw PythonOps.TypeError(typeName + ": cannot inhert from open generic instantiation {0}. Only closed instantiations are supported.", curBasePythonType);
 

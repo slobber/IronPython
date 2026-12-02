@@ -31,14 +31,15 @@ namespace IronPython.Modules {
             private object[] _data;
             private readonly object _lockObj = new object();
             private int _head, _tail;
-            private int _itemCnt, _maxLen, _version;
+            private int _itemCnt, _version;
+            private long _maxLen;
 
             public deque() : this(-1) { }
 
-            private deque(int maxlen) {
+            private deque(long maxlen) {
                 // internal private constructor accepts maxlen < 0
                 _maxLen = maxlen;
-                _data = _maxLen < 0 ? new object[8] : new object[Math.Min(_maxLen, 8)];
+                _data = _maxLen < 0 ? new object[8] : new object[(int)Math.Min(_maxLen, 8)];
             }
 
             public static object __new__(CodeContext/*!*/ context, PythonType cls, [ParamDictionary] IDictionary<object, object> dict, [NotNone] params object[] args) {
@@ -77,7 +78,7 @@ namespace IronPython.Modules {
                 }
             }
 
-            private static int VerifyMaxLen(IDictionary<object, object> dict) {
+            private static long VerifyMaxLen(IDictionary<object, object> dict) {
                 if (dict.Count != 1) {
                     throw PythonOps.TypeError("deque() takes at most 1 keyword argument ({0} given)", dict.Count);
                 }
@@ -93,17 +94,15 @@ namespace IronPython.Modules {
                 return VerifyMaxLenValue(value);
             }
 
-            private static int VerifyMaxLenValue(object value) {
+            private static long VerifyMaxLenValue(object value) {
                 if (value is null) {
                     return -1;
                 }
 
-                int res = value switch {
+                long res = value switch {
                     int i32 => i32,
-                    BigInteger bi => bi > int.MaxValue ? int.MaxValue : (int)bi,
-                    Extensible<BigInteger> ebi => ebi.Value > int.MaxValue
-                        ? int.MaxValue
-                        : (int)ebi.Value,
+                    BigInteger bi => checked((long)bi),
+                    Extensible<BigInteger> ebi => checked((long)ebi.Value),
                     _ => throw PythonOps.TypeError("an integer is required")
                 };
 
@@ -182,7 +181,7 @@ namespace IronPython.Modules {
                     _head = _tail = 0;
                     _itemCnt = 0;
                     if (_maxLen < 0) _data = new object[8];
-                    else _data = new object[Math.Min(_maxLen, 8)];
+                    else _data = new object[(int)Math.Min(_maxLen, 8)];
                 }
             }
 
@@ -484,7 +483,7 @@ namespace IronPython.Modules {
                 return null;
             }
 
-            public object maxlen => _maxLen == -1 ? null : (object)_maxLen;
+            public object maxlen => _maxLen == -1 ? null : PythonOps.ConvertToPythonPrimitive(_maxLen);
 
             #endregion
 
@@ -631,7 +630,7 @@ namespace IronPython.Modules {
             public static deque Add(CodeContext context, [NotNone] deque x, [NotNone] deque y) {
                 var d = (deque)__new__(context, DynamicHelpers.GetPythonType(x), null, null);
                 if (x._maxLen > 0) {
-                    d.__init__(context, x, x._maxLen);
+                    d.__init__(context, x, PythonOps.ConvertToPythonPrimitive(x._maxLen));
                 } else {
                     d.__init__(context, x);
                 }
@@ -652,9 +651,11 @@ namespace IronPython.Modules {
                     Debug.Assert(d._head == 0);
                     d._tail = 0;
                 } else {
-                    var tempdata = ArrayOps.Multiply(d._data, d._itemCnt, (d._maxLen + (d._itemCnt - 1)) / d._itemCnt);
-                    var data = new object[d._maxLen];
-                    Array.Copy(tempdata, tempdata.Length - d._maxLen, data, 0, data.Length);
+                    int maxLen = checked((int)d._maxLen);
+                    int repeatCount = checked((int)((d._maxLen + (d._itemCnt - 1)) / d._itemCnt));
+                    var tempdata = ArrayOps.Multiply(d._data, d._itemCnt, repeatCount);
+                    var data = new object[maxLen];
+                    Array.Copy(tempdata, tempdata.Length - maxLen, data, 0, data.Length);
                     d._data = data;
                     d._itemCnt = data.Length;
                     Debug.Assert(d._head == 0);
@@ -894,7 +895,7 @@ namespace IronPython.Modules {
 
                 object[] newData;
                 if (_maxLen < 0) newData = new object[_data.Length * 2];
-                else newData = new object[Math.Min(_maxLen, _data.Length * 2)];
+                else newData = new object[(int)Math.Min(_maxLen, _data.Length * 2)];
 
                 // make the array completely sequential again
                 // by starting head back at 0.

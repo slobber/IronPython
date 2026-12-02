@@ -352,17 +352,11 @@ class IsInstanceTest(IronPythonTestCase):
         os.unlink(fname)
 
     def test_kwargs_primitives(self):
-        if not is_cli and sys.version_info >= (3,7): # TODO: positional-only args (3.7)
-            # starting with 3.7 these are no longer valid keyword arguments
-            with self.assertRaises(TypeError): int(x=1)
-            with self.assertRaises(TypeError): float(x=2)
-            with self.assertRaises(TypeError): tuple(sequence=range(3))
-            with self.assertRaises(TypeError): list(sequence=(0,1))
-        else:
-            self.assertEqual(int(x=1), 1)
-            self.assertEqual(float(x=2), 2.0)
-            self.assertEqual(tuple(sequence=range(3)), (0,1,2))
-            self.assertEqual(list(sequence=(0,1)), [0,1])
+        # These constructors are positional-only since Python 3.7.
+        with self.assertRaises(TypeError): int(x=1)
+        with self.assertRaises(TypeError): float(x=2)
+        with self.assertRaises(TypeError): tuple(sequence=range(3))
+        with self.assertRaises(TypeError): list(sequence=(0,1))
 
         self.assertEqual(complex(imag=4, real=3), 3 + 4j)
         self.assertEqual(str(object=5), '5')
@@ -615,7 +609,7 @@ class IsInstanceTest(IronPythonTestCase):
         import _weakref
         from _collections import deque
 
-        self.assertRaises(TypeError, hash, slice(None))
+        hash(slice(None))
         hashcode = System.Object.GetHashCode(slice(None))
 
         # weakproxy

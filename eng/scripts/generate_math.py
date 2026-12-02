@@ -17,6 +17,24 @@ class Func:
         args = ["v%d" % i for i in range(self.args)]
         cw.enter_block("public static double %s(%s)" %
                        (self.name, ", ".join(params)))
+        if self.name in ("cos", "sin", "tan"):
+            cw.enter_block("if (Double.IsInfinity(v0))")
+            cw.write('throw IronPython.Runtime.Operations.PythonOps.ValueError(')
+            cw.write('    "expected a finite input, got {0}",')
+            cw.write('    FloatRepr(v0));')
+            cw.exit_block()
+        elif self.name in ("acos", "asin"):
+            cw.enter_block("if (v0 < -1.0 || v0 > 1.0)")
+            cw.write('throw IronPython.Runtime.Operations.PythonOps.ValueError(')
+            cw.write('    "expected a number in range from -1 up to 1, got {0}",')
+            cw.write('    FloatRepr(v0));')
+            cw.exit_block()
+        elif self.name == "sqrt":
+            cw.enter_block("if (v0 < 0.0)")
+            cw.write('throw IronPython.Runtime.Operations.PythonOps.ValueError(')
+            cw.write('    "expected a nonnegative input, got {0}",')
+            cw.write('    FloatRepr(v0));')
+            cw.exit_block()
         cw.write("return Check(%s, Math.%s(%s));" %
                  (", ".join(args), self.cname, ", ".join(args)))
         cw.exit_block()

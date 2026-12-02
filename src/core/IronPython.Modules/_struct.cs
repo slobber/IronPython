@@ -96,7 +96,12 @@ namespace IronPython.Modules {
                 lock (_cache) {
                     gotIt = _cache.TryGetValue(format, out s);
                 }
-                InitializeFrom(gotIt ? s : CompileAndCache(context, format));
+                if (gotIt) {
+                    InitializeFrom(s);
+                    return;
+                }
+
+                InitializeFrom(CompileAndCache(context, format));
             }
 
             #endregion
@@ -222,12 +227,22 @@ namespace IronPython.Modules {
                             break;
                         case FormatType.SignedSizeT:
                             for (int j = 0; j < curFormat.Count; j++) {
-                                WriteInt(res, _isLittleEndian, GetSignedSizeT(context, curObj++, values));
+                                long value = GetSignedSizeT(context, curObj++, values);
+                                if (IntPtr.Size == 4) {
+                                    WriteInt(res, _isLittleEndian, checked((int)value));
+                                } else {
+                                    WriteLong(res, _isLittleEndian, value);
+                                }
                             }
                             break;
                         case FormatType.SizeT:
                             for (int j = 0; j < curFormat.Count; j++) {
-                                WriteUInt(res, _isLittleEndian, GetSizeT(context, curObj++, values));
+                                ulong value = GetSizeT(context, curObj++, values);
+                                if (IntPtr.Size == 4) {
+                                    WriteUInt(res, _isLittleEndian, checked((uint)value));
+                                } else {
+                                    WriteULong(res, _isLittleEndian, value);
+                                }
                             }
                             break;
                         case FormatType.Double:
@@ -435,12 +450,16 @@ namespace IronPython.Modules {
                             break;
                         case FormatType.SignedSizeT:
                             for (int j = 0; j < curFormat.Count; j++) {
-                                res[res_idx++] = CreateIntValue(context, ref curIndex, _isLittleEndian, data);
+                                res[res_idx++] = IntPtr.Size == 4
+                                    ? CreateIntValue(context, ref curIndex, _isLittleEndian, data)
+                                    : BigIntegerOps.__int__(CreateLongValue(context, ref curIndex, _isLittleEndian, data));
                             }
                             break;
                         case FormatType.SizeT:
                             for (int j = 0; j < curFormat.Count; j++) {
-                                res[res_idx++] = BigIntegerOps.__int__(CreateUIntValue(context, ref curIndex, _isLittleEndian, data));
+                                res[res_idx++] = IntPtr.Size == 4
+                                    ? BigIntegerOps.__int__(CreateUIntValue(context, ref curIndex, _isLittleEndian, data))
+                                    : BigIntegerOps.__int__(CreateULongValue(context, ref curIndex, _isLittleEndian, data));
                             }
                             break;
 #if NET6_0_OR_GREATER
@@ -606,7 +625,7 @@ namespace IronPython.Modules {
             private void EnsureInitialized() {
                 if (_formats is null) {
                     throw PythonOps.RuntimeError(
-                        "Struct is not initialized");
+                        "Struct object is not initialized");
                 }
             }
 
@@ -1022,9 +1041,10 @@ namespace IronPython.Modules {
                 case FormatType.Int:
                 case FormatType.UnsignedInt:
                 case FormatType.Float:
+                    return 4;
                 case FormatType.SignedSizeT:
                 case FormatType.SizeT:
-                    return 4;
+                    return IntPtr.Size;
                 case FormatType.Long:
                 case FormatType.UnsignedLong:
                     return isStandardized || TypecodeOps.IsCLong32Bit ? 4 : 8;
@@ -1326,12 +1346,12 @@ namespace IronPython.Modules {
             return res;
         }
 
-        internal static int GetSignedSizeT(CodeContext/*!*/ context, int index, object[] args) {
-            return GetIntValue(context, index, args);
+        internal static long GetSignedSizeT(CodeContext/*!*/ context, int index, object[] args) {
+            return GetLongValue(context, index, args);
         }
 
-        internal static uint GetSizeT(CodeContext/*!*/ context, int index, object[] args) {
-            return GetUIntValue(context, index, args);
+        internal static ulong GetSizeT(CodeContext/*!*/ context, int index, object[] args) {
+            return GetULongValue(context, index, args);
         }
 
         internal static ulong GetPointer(CodeContext/*!*/ context, int index, object[] args) {

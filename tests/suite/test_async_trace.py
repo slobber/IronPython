@@ -23,7 +23,11 @@ def drive(coro):
     """Drive a coroutine to completion without an event loop; return its result."""
     try:
         while True:
-            coro.send(None)
+            yielded = coro.send(None)
+            if is_cli:
+                wait = getattr(yielded, "Wait", None)
+                if wait is not None:
+                    wait()
     except StopIteration as e:
         return e.value
 
@@ -245,9 +249,11 @@ class AsyncTraceTest(unittest.TestCase):
         # as sys.settrace is per thread): its frame must not stay behind on the driving thread.
         from System.Threading.Tasks import Task
 
+        # Keep the task observably pending while the tracing state machine
+        # reaches the coordinator, so resumption semantics are deterministic.
         async def coro():
             a = 1
-            await Task.Delay(20)
+            await Task.Delay(250)
             return a
 
         def runner():

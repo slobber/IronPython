@@ -540,11 +540,11 @@ with open(r"%s", "w") as f:
         def f(a=None):
             pass
 
-        self.assertRaisesRegex(TypeError, "f\(\) got multiple values for argument 'a'",
+        self.assertRaisesRegex(TypeError, ".*f\(\) got multiple values for argument 'a'",
                             lambda: f(1, a=3))
-        self.assertRaisesRegex(TypeError, "f\(\) got multiple values for argument 'a'",
+        self.assertRaisesRegex(TypeError, ".*f\(\) got multiple values for argument 'a'",
                             lambda: f(1, **{"a":3}))
-        self.assertRaisesRegex(TypeError, "f\(\) got multiple values for keyword argument 'a'",
+        self.assertRaisesRegex(TypeError, ".*f\(\) got multiple values for keyword argument 'a'",
                             lambda: f(a=1, **{"a": 3}))
 
 
@@ -1175,7 +1175,7 @@ class C:
         """https://github.com/IronLanguages/ironpython2/issues/463"""
         import plistlib
         x = b'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>A</key><string>B</string></dict></plist>'
-        self.assertEqual(plistlib.readPlistFromBytes(x), {'A': 'B'})
+        self.assertEqual(plistlib.loads(x), {'A': 'B'})
 
     def test_gh483(self):
         """https://github.com/IronLanguages/ironpython2/issues/463"""

@@ -27,13 +27,11 @@ def load_tests(loader, standard_tests, pattern):
             test.test_descr.ClassPropertiesAndMethods('test_dir'),
             test.test_descr.ClassPropertiesAndMethods('test_gh55664'),
             test.test_descr.ClassPropertiesAndMethods('test_init'), # AssertionError: did not test __init__() for None return
-            test.test_descr.ClassPropertiesAndMethods('test_keywords'),
             test.test_descr.ClassPropertiesAndMethods('test_metaclass'), # AttributeError: 'type' object has no attribute '__get__'
             test.test_descr.ClassPropertiesAndMethods('test_method_wrapper'), # AssertionError: <built-in method __add__ of list object at 0x000000000000003E> != <built-in method __add__ of list object at 0x000000000000003F>
             test.test_descr.ClassPropertiesAndMethods('test_mutable_bases'), # AttributeError: 'E' object has no attribute 'meth'
             test.test_descr.ClassPropertiesAndMethods('test_mutable_bases_catch_mro_conflict'), # AssertionError: didn't catch MRO conflict
             test.test_descr.ClassPropertiesAndMethods('test_mutable_bases_with_failing_mro'), # NotImplementedError: Overriding type.mro is not implemented
-            test.test_descr.ClassPropertiesAndMethods('test_proxy_call'), # AssertionError: TypeError not raised
             test.test_descr.ClassPropertiesAndMethods('test_pow_wrapper_error_messages'),
             test.test_descr.ClassPropertiesAndMethods('test_qualname'), # AssertionError: 'member_descriptor' != 'getset_descriptor'
             test.test_descr.ClassPropertiesAndMethods('test_qualname_dict'), # AssertionError: 'Foo' != 'some.name'

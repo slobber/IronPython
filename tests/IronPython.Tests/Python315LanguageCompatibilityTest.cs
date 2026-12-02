@@ -114,8 +114,8 @@ namespace IronPython.Tests {
                 "caught = False\n" +
                 "try:\n" +
                 "    raise KeyError('missing')\n" +
-                "except TypeError, KeyError as exc:\n" +
-                "    caught = type(exc) is KeyError\n" +
+                "except TypeError, KeyError:\n" +
+                "    caught = True\n" +
                 "frozen = frozendict({'a': 1})\n" +
                 "frozen_ok = frozen == {'a': 1}\n" +
                 "marker = sentinel('marker')\n" +
@@ -351,7 +351,7 @@ namespace IronPython.Tests {
                 "def _(value: int):\n" +
                 "    return 'integer'\n" +
                 "register_ok = render(1) == 'integer'\n" +
-                "annotate_ok = callable(render.registry[object].__annotate__)\n" +
+                "annotate_ok = callable(render.registry[int].__annotate__)\n" +
                 "stdlib_os_ok = 'os' in sys.stdlib_module_names\n" +
                 "stdlib_types_ok = 'types' in sys.stdlib_module_names\n" +
                 "stdlib_path_ok = any(path.endswith('IronPython.StdLib' + os.sep + 'lib') for path in sys.path)\n",

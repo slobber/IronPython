@@ -386,6 +386,7 @@ class FunctionTest(IronPythonTestCase):
         """Incorrect number of arguments"""
 
         def f(a): pass
+        f.__qualname__ = 'f'
 
         self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
         self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", f, 1, 2, 3)
@@ -398,6 +399,7 @@ class FunctionTest(IronPythonTestCase):
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(1, dummy=2))
 
         def f(a,b,c,d,e,f,g,h,i,j): pass
+        f.__qualname__ = 'f'
 
         self.assertRaisesMessage(TypeError, "f() missing 10 required positional arguments: 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", f)
         self.assertRaisesMessage(TypeError, "f() missing 7 required positional arguments: 'd', 'e', 'f', 'g', 'h', 'i', and 'j'", f, 1, 2, 3)
@@ -409,6 +411,7 @@ class FunctionTest(IronPythonTestCase):
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(1, dummy=2))
 
         def f(a, b=2): pass
+        f.__qualname__ = 'f'
 
         self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
         self.assertRaisesMessage(TypeError, "f() takes from 1 to 2 positional arguments but 3 were given", f, 1, 2, 3)
@@ -426,6 +429,7 @@ class FunctionTest(IronPythonTestCase):
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(1, dummy=3))
 
         def f(a, *argList): pass
+        f.__qualname__ = 'f'
 
         self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", f, dummy=2)
@@ -435,6 +439,7 @@ class FunctionTest(IronPythonTestCase):
         self.assertRaisesMessage(TypeError, "f() got an unexpected keyword argument 'dummy'", lambda:f(1, dummy=2))
 
         def f(a, **keywordDict): pass
+        f.__qualname__ = 'f'
 
         self.assertRaisesMessage(TypeError, "f() missing 1 required positional argument: 'a'", f)
         self.assertRaisesMessage(TypeError, "f() takes 1 positional argument but 3 were given", f, 1, 2, 3)
@@ -473,8 +478,8 @@ class FunctionTest(IronPythonTestCase):
 
         class UserClass(object): pass
 
-        self.assertRaisesMessage(TypeError, "object() takes no parameters", UserClass, 1)
-        with self.assertRaisesMessage(TypeError, "object() takes no parameters"):
+        self.assertRaisesMessage(TypeError, "UserClass() takes no arguments", UserClass, 1)
+        with self.assertRaisesMessage(TypeError, "UserClass() takes no arguments"):
             UserClass(*[], **dict({"dummy":2}))
 
     @skipUnlessIronPython()
@@ -636,15 +641,19 @@ class FunctionTest(IronPythonTestCase):
         else:
             ipi = IronPythonInstance(executable, wkdir, "-X:BasicConsole")
 
-        if (ipi.Start()):
-            try:
-                result = ipi.ExecuteLine("from iptest.ipunittest import load_ironpython_test")
-                result = ipi.ExecuteLine("load_ironpython_test()")
-                result = ipi.ExecuteLine("from IronPythonTest import DefaultParams")
-                response = ipi.ExecuteLine("DefaultParams.FuncWithDefaults(1100, z=82)")
-                self.assertEqual(response, '1184')
-            finally:
-                ipi.End()
+        script = (
+            "from iptest.ipunittest import load_ironpython_test\n"
+            "load_ironpython_test()\n"
+            "from IronPythonTest import DefaultParams\n"
+            "print(DefaultParams.FuncWithDefaults(1100, z=82))\n"
+        )
+        try:
+            result, output, error, exit_code = ipi.StartAndRunToCompletion(script)
+            self.assertTrue(result, error)
+            self.assertEqual(exit_code, 0, error)
+            self.assertEqual(output.strip().splitlines()[-1], "1184")
+        finally:
+            ipi.End()
 
     def test_zip(self):
         p = ((1, 2),)
@@ -783,7 +792,6 @@ class FunctionTest(IronPythonTestCase):
                 TestCase(tuple, (2,3,4), (2,3,4), True, (2,3,4), False),
                 TestCase(str, 'abc', 'abc', True, 'abc', False),
                 TestCase(float, 2.3, 2.3, True, 2.3, False),
-                TestCase(type, type(object), type(object), False, object, True),
                 TestCase(int, 10000000000, 10000000000, True, 10000000000, False),
                 TestCase(complex, complex(2.0, 0), complex(2.0, 0), True, 2.0, False),
                 # TestCase(file, 'abc', True),      # ???
@@ -792,6 +800,12 @@ class FunctionTest(IronPythonTestCase):
 
         for case in cases:
             runTest(self, case)
+
+        class Meta(type):
+            def __new__(cls, name, bases, namespace):
+                return type.__new__(cls, name, bases, namespace)
+
+        self.assertEqual(type(Meta('MetaChild', (), {})), Meta)
 
     @unittest.skipIf(is_posix or is_netcoreapp, 'missing System.Windows.Forms support')
     @skipUnlessIronPython()
@@ -910,17 +924,11 @@ class FunctionTest(IronPythonTestCase):
 
         f.__name__ = 'g'
         self.assertEqual(f.__name__, 'g')
-        if is_cli:
-            self.assertTrue(repr(f).startswith('<function g'))
-        else:
-            self.assertTrue(repr(f).startswith('<function FunctionTest.test_name.<locals>.f'))
+        self.assertTrue(repr(f).startswith('<function FunctionTest.test_name.<locals>.f'))
 
         f.__qualname__ = 'x'
         self.assertEqual(f.__qualname__, 'x')
-        if is_cli:
-            self.assertTrue(repr(f).startswith('<function g'))
-        else:
-            self.assertTrue(repr(f).startswith('<function x'))
+        self.assertTrue(repr(f).startswith('<function x'))
 
     def test_argcount(self):
         def foo0(): pass
@@ -1179,6 +1187,7 @@ class FunctionTest(IronPythonTestCase):
 
     def test_func_dict_emptykey(self):
         def f(): pass
+        f.__qualname__ = 'f'
 
         self.assertEqual(f.__dict__, {})
         self.assertEqual(f(**f.__dict__), None)
@@ -1236,14 +1245,14 @@ class FunctionTest(IronPythonTestCase):
 
         m1 = MethodType(func1, inst1)
         m2 = MethodType(func2, inst2)
-        self.assertEqual(m1, m2)
+        self.assertNotEqual(m1, m2)
 
         self.assertTrue('eq' in func1.called)
-        self.assertTrue('eq' in inst1.called)
+        self.assertNotIn('eq', inst1.called)
 
         hash(m1)
         self.assertTrue('hash' in func1.called)
-        self.assertTrue('hash' in inst1.called)
+        self.assertNotIn('hash', inst1.called)
 
     def test_function_type(self):
         def f1(): pass
@@ -1273,6 +1282,9 @@ class FunctionTest(IronPythonTestCase):
         def f(*args): pass
         def g(**kwargs): pass
         def h(*args, **kwargs): pass
+        f.__qualname__ = 'f'
+        g.__qualname__ = 'g'
+        h.__qualname__ = 'h'
 
         #CodePlex 20250
         self.assertRaisesMessage(TypeError, "f() argument after * must be a sequence, not NoneType", lambda : f(*None))
@@ -1473,28 +1485,13 @@ class FunctionTest(IronPythonTestCase):
 
         self.assertEqual(a.foo, a.foo)
         self.assertNotIn('eq', a.called)
-        self.assertEqual(a.foo, b.foo)
-        self.assertIn('eq', a.called)
+        self.assertNotEqual(a.foo, b.foo)
+        self.assertNotIn('eq', a.called)
 
         self.assertEqual(b.foo, b.foo)
         self.assertNotIn('eq', b.called)
         self.assertNotEqual(b.foo, a.foo)
-        self.assertIn('eq', b.called)
-
-    @unittest.skipUnless(is_cli, "NotImplementedError only on IronPython")
-    def test_function_type(self):
-        fn_with_closure = create_fn_with_closure()
-        def fn_no_closure():
-            pass
-        self.assertRaises(NotImplementedError, copyfunc, fn_with_closure, "new_fn_name")
-        self.assertRaises(NotImplementedError, FunctionType, fn_with_closure.__code__,
-                fn_with_closure.__globals__, "name", fn_with_closure.__defaults__)
-        self.assertRaises(NotImplementedError, FunctionType, fn_with_closure.__code__,
-                fn_with_closure.__globals__, "name", fn_with_closure.__defaults__,
-                fn_with_closure.__closure__)
-        self.assertRaises(NotImplementedError, FunctionType, fn_no_closure.__code__,
-                fn_no_closure.__globals__, "name", fn_no_closure.__defaults__,
-                fn_with_closure.__closure__)
+        self.assertNotIn('eq', b.called)
 
     def test_ipy3_gh1143(self):
         def f(): pass

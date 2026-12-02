@@ -201,7 +201,9 @@ namespace IronPython.Runtime.Operations {
             if (encoding.Contains('\0')) {
                 throw PythonOps.TypeError("lookup string cannot contain null character");
             }
-            //compute encoding.ToLower().Replace(' ', '-') but ToLower only on ASCII letters
+            // Compute encoding.ToLower().Replace(' ', '-') but lowercase only ASCII
+            // letters. Registered codec search functions expect underscores and
+            // repeated separators to be preserved.
             var sb = new StringBuilder(encoding.Length);
             foreach (var c in encoding) {
                 if (c == ' ') sb.Append('-');
@@ -1260,11 +1262,11 @@ namespace IronPython.Runtime.Operations {
                     Array.Empty<string>(),
                     stringOnly);
                 target["__annotate__"] = annotationFunction;
-                if (isGlobal) {
-                    target["__annotations__"] = new PythonDictionary();
-                }
             }
             annotationFunction.Add(name, source, evaluator);
+            if (stringOnly) {
+                target["__annotations__"] = annotationFunction.Evaluate();
+            }
         }
 
         public static void EnsureAnnotationFunction(
@@ -1794,7 +1796,23 @@ namespace IronPython.Runtime.Operations {
 
             // Check and normalize bases
             foreach (object? dt in bases) {
-                if (dt is not null
+                if (dt is TypeGroup) {
+                    object?[] newBases = new object[bases.Count];
+                    for (int i = 0; i < bases.Count; i++) {
+                        if (bases[i] is TypeGroup tc) {
+                            if (!tc.TryGetNonGenericType(out Type nonGenericType)) {
+                                throw PythonOps.TypeError(
+                                    "cannot derive from open generic types {0}",
+                                    TypeGroupOps.__repr__(tc));
+                            }
+                            newBases[i] = DynamicHelpers.GetPythonTypeFromType(nonGenericType);
+                        } else {
+                            newBases[i] = bases[i];
+                        }
+                    }
+                    bases = PythonTuple.MakeTuple(newBases);
+                    break;
+                } else if (dt is not null
                     && TryGetBoundAttr(parentContext, dt, "__origin__", out object? origin)
                     && TryGetBoundAttr(parentContext, origin, "_name", out object? originName)
                     && originName is string specialName
@@ -1804,21 +1822,7 @@ namespace IronPython.Runtime.Operations {
                         "Cannot subclass {0}",
                         Repr(parentContext, dt));
                 }
-                if (dt is TypeGroup) {
-                    object?[] newBases = new object[bases.Count];
-                    for (int i = 0; i < bases.Count; i++) {
-                        if (bases[i] is TypeGroup tc) {
-                            if (!tc.TryGetNonGenericType(out Type nonGenericType)) {
-                                throw PythonOps.TypeError("cannot derive from open generic types {0}", Repr(parentContext, tc));
-                            }
-                            newBases[i] = DynamicHelpers.GetPythonTypeFromType(nonGenericType);
-                        } else {
-                            newBases[i] = bases[i];
-                        }
-                    }
-                    bases = PythonTuple.MakeTuple(newBases);
-                    break;
-                } else if (dt is PythonType pt) {
+                else if (dt is PythonType pt) {
                     if (pt.Equals(PythonType.GetPythonType(typeof(Enum))) || pt.Equals(PythonType.GetPythonType(typeof(Array)))
                     || pt.Equals(PythonType.GetPythonType(typeof(Delegate))) || pt.Equals(PythonType.GetPythonType(typeof(ValueType)))) {
                         // .NET does not allow inheriting from these types
@@ -1857,6 +1861,19 @@ namespace IronPython.Runtime.Operations {
                     metaclass = null; // enables fasttracks below
                 }
             } // else metaclass is expected to be a callable and overrides any inherited metaclass through any bases
+
+            if (keywords is not null
+                && keywords.Count != 0
+                && (metaclass is null
+                    || metaclass is PythonType metaclassValue
+                        && !metaclassValue
+                            .GetMemberDictionary(parentContext, false)
+                            .ContainsKey("__new__"))
+                && !HasCustomInitSubclass(parentContext, bases)) {
+                throw PythonOps.TypeError(
+                    "type.__new__() takes exactly 3 arguments (4 given) while creating '{0}'",
+                    name);
+            }
 
             // Prepare classdict
             object? classdict = CallPrepare(parentContext, metaclass, name, bases, keywords);
@@ -1954,10 +1971,11 @@ namespace IronPython.Runtime.Operations {
                     new object[] { metaclassType, name, bases, namespaceDict },
                     keywords ?? MakeEmptyDict());
                 if (created is null) {
-                    throw PythonOps.TypeError("metaclass __new__ returned None");
+                    return null;
                 }
 
-                if (metaclassType.TryResolveSlot(parentContext, "__init__", out PythonTypeSlot initSlot)
+                if (PythonOps.IsInstance(parentContext, created, metaclassType)
+                    && metaclassType.TryResolveSlot(parentContext, "__init__", out PythonTypeSlot initSlot)
                     && initSlot.TryGetValue(parentContext, null, metaclassType, out object initCallable)) {
                     CallWithNamedArguments(
                         parentContext,
@@ -2036,6 +2054,26 @@ namespace IronPython.Runtime.Operations {
                         Expression.Dynamic(binder, typeof(object), operands),
                         typeof(object)))
                     .Compile()();
+            }
+
+            static bool HasCustomInitSubclass(CodeContext context, PythonTuple bases) {
+                TypeCache.Object.TryResolveSlot(
+                    context,
+                    "__init_subclass__",
+                    out PythonTypeSlot objectSlot);
+                foreach (object baseObject in bases) {
+                    if (baseObject is not PythonType baseType) continue;
+                    foreach (PythonType candidateType in baseType.ResolutionOrder) {
+                        if (candidateType.TryResolveSlot(
+                                context,
+                                "__init_subclass__",
+                                out PythonTypeSlot candidate)
+                            && !ReferenceEquals(candidate, objectSlot)) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
             }
 
             static Func<CodeContext, PythonTuple, CodeContext> GetClassCode(CodeContext/*!*/ context, FunctionCode funcCode, Func<CodeContext, PythonTuple, CodeContext> body) {
@@ -2325,9 +2363,17 @@ namespace IronPython.Runtime.Operations {
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static void DictMerge(CodeContext context, PythonDictionary dict, object? item) {
+            DictMergeWorker(context, dict, item, null);
+        }
+
+        public static void DictMergeNamed(CodeContext context, PythonDictionary dict, object? item, object function) {
+            DictMergeWorker(context, dict, item, function);
+        }
+
+        private static void DictMergeWorker(CodeContext context, PythonDictionary dict, object? item, object? function) {
             if (item is PythonDictionary pyDict && !pyDict.TreatAsMapping) {
                 foreach (KeyValuePair<object?, object?> kvp in pyDict._storage.GetItems()) {
-                    DictMergeOne(context, dict, kvp.Key, kvp.Value);
+                    DictMergeOneWorker(context, dict, kvp.Key, kvp.Value, function);
                 }
                 return;
             }
@@ -2342,7 +2388,7 @@ namespace IronPython.Runtime.Operations {
             while (enumerator.MoveNext()) {
                 object? key = enumerator.Current;
                 object? value = PythonOps.GetIndex(context, item, key);
-                DictMergeOne(context, dict, key, value);
+                DictMergeOneWorker(context, dict, key, value, function);
             }
         }
 
@@ -2351,8 +2397,20 @@ namespace IronPython.Runtime.Operations {
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static void DictMergeOne(CodeContext context, PythonDictionary dict, object? key, object? value) {
+            DictMergeOneWorker(context, dict, key, value, null);
+        }
+
+        public static void DictMergeOneNamed(CodeContext context, PythonDictionary dict, object? key, object? value, object function) {
+            DictMergeOneWorker(context, dict, key, value, function);
+        }
+
+        private static void DictMergeOneWorker(CodeContext context, PythonDictionary dict, object? key, object? value, object? function) {
             if (dict.ContainsKey(key) && (key is string || key is Extensible<string>)) {
-                throw TypeError($"function got multiple values for keyword argument '{key}'");
+                string? functionName = (function as PythonFunction)?.ErrorName;
+                throw TypeError(
+                    functionName is null
+                        ? $"function got multiple values for keyword argument '{key}'"
+                        : $"{functionName}() got multiple values for keyword argument '{key}'");
             }
             dict[key] = value;
         }
@@ -3295,6 +3353,9 @@ namespace IronPython.Runtime.Operations {
                     stackIndex < stacks.Count;
                     stackIndex++) {
                     FunctionStack stack = stacks[stackIndex];
+                    if (stack.Context is null || stack.Code is null) {
+                        continue;
+                    }
                     TraceBackFrame? tbf = stack.Frame;
 
                     if (tbf == null) {
@@ -3361,6 +3422,8 @@ namespace IronPython.Runtime.Operations {
             for (int i = stack.Count - 1; i >= 0; i--) {
                 FunctionStack current = stack[i];
                 if (current.Code == frame.f_code
+                    && current.Context is not null
+                    && frame.Context is not null
                     && ReferenceEquals(
                         current.Context.Dict,
                         frame.Context.Dict)) {
@@ -3604,16 +3667,14 @@ namespace IronPython.Runtime.Operations {
         public static PythonDictionary CopyAndVerifyPythonDictionary(PythonFunction function, PythonDictionary dict)
             => UserMappingToPythonDictionary(function.Context, dict, function.ErrorName);
 
-        public static object ExtractDictionaryArgument(PythonFunction function, string name, int argCnt, PythonDictionary dict) {
+        public static object ExtractDictionaryArgument(PythonFunction function, string name, int position, int argCnt, PythonDictionary dict) {
             if (dict.TryGetValue(name, out object val)) {
                 dict.Remove(name);
                 return val;
             }
 
-            throw PythonOps.TypeError("{0}() takes exactly {1} arguments ({2} given)",
-                function.ErrorName,
-                function.NormalArgumentCount,
-                argCnt);
+            ThrowMissingPositionalArguments(function, position, dict);
+            throw new InvalidOperationException();
         }
 
         public static void AddDictionaryArgument(PythonFunction function, string name, object value, PythonDictionary dict) {
@@ -3675,12 +3736,13 @@ namespace IronPython.Runtime.Operations {
         }
 
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public static object? ExtractParamsArgument(PythonFunction function, int argCnt, Queue<object?> list) {
+        public static object? ExtractParamsArgument(PythonFunction function, int position, int argCnt, Queue<object?> list) {
             if (list.Count != 0) {
                 return list.Dequeue();
             }
 
-            throw function.BadArgumentError(argCnt);
+            ThrowMissingPositionalArguments(function, position, null);
+            throw new InvalidOperationException();
         }
 
         [EditorBrowsable(EditorBrowsableState.Never)]
@@ -3699,7 +3761,7 @@ namespace IronPython.Runtime.Operations {
         /// Extracts an argument from either the dictionary or params
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public static object? ExtractAnyArgument(PythonFunction function, string name, int argCnt, Queue<object?> list, IDictionary dict) {
+        public static object? ExtractAnyArgument(PythonFunction function, string name, int position, int argCnt, Queue<object?> list, IDictionary dict) {
             object? val;
             if (dict.Contains(name)) {
                 if (list.Count != 0) {
@@ -3732,13 +3794,29 @@ namespace IronPython.Runtime.Operations {
                 }
             }
 
-            throw BinderOps.TypeErrorForIncorrectArgumentCount(
-                function.ErrorName,
-                function.NormalArgumentCount,
-                function.Defaults.Length,
-                argCnt,
-                function.ExpandListPosition != -1,
-                dict.Count > 0);
+            ThrowMissingPositionalArguments(function, position, dict);
+            throw new InvalidOperationException();
+        }
+
+        private static void ThrowMissingPositionalArguments(
+            PythonFunction function,
+            int position,
+            IDictionary? suppliedKeywords) {
+            int requiredPositional = function.NormalArgumentCount - function.Defaults.Length;
+            var missing = new List<string>();
+
+            for (int i = Math.Max(position, 0); i < requiredPositional; i++) {
+                string name = function.ArgNames[i];
+                if (suppliedKeywords is null || !suppliedKeywords.Contains(name)) {
+                    missing.Add(name);
+                }
+            }
+
+            if (missing.Count == 0) {
+                throw function.BadArgumentError(function.NormalArgumentCount);
+            }
+
+            throw MissingArgumentsError(function, positional: true, missing.ToArray());
         }
 
         public static ArgumentTypeException SimpleTypeError(string message) {
@@ -5142,7 +5220,7 @@ namespace IronPython.Runtime.Operations {
         public static object CheckUninitializedFree(object value, string name) {
             if (value == Uninitialized.Instance) {
                 throw new UnboundNameException(
-                    $"cannot access free variable '{name}' where it is not associated with a value");
+                    $"cannot access free variable '{name}' where it is not associated with a value in enclosing scope");
             }
             return value;
         }
@@ -6556,6 +6634,7 @@ namespace IronPython.Runtime.Operations {
                 var frame = new PythonDynamicStackFrame(context, funcCode, line);
                 funcCode.LightThrowCompile(context);
                 pyFrames.Add(frame);
+                e.RemoveTraceBack();
             }
         }
 

@@ -11,6 +11,7 @@ using System.Reflection;
 
 using IronPython.Runtime;
 using IronPython.Runtime.Exceptions;
+using IronPython.Runtime.Operations;
 
 using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
@@ -75,15 +76,40 @@ The optional 'path' argument is ignored -- it's there for compatibility
 with the importer protocol."
             )]
         public object find_module(CodeContext /*!*/ context, string fullname, [NotNone] params object[] args) {
-            var packedName = MakeFilename(fullname);
-
-            foreach (var entry in SearchOrder) {
-                var temp = packedName + entry.Key;
-                if (_unpackedLibrary.ContainsKey(temp))
-                    return this;
-            }
-            return null;
+            return find_spec(context, fullname) is null ? null : this;
         }
+
+        [Documentation(
+            @"find_spec(fullname, path=None, target=None) -> ModuleSpec or None.
+
+Implements the PEP 451 finder protocol for a module stored in an
+embedded ZIP resource.")]
+        public object find_spec(CodeContext context, string fullname, object path = null, object target = null) {
+            if (!TryGetModuleInfo(fullname, out bool isPackage, out PackedResourceInfo tocEntry)) {
+                return null;
+            }
+
+            PythonContext pythonContext = context.LanguageContext;
+            object spec = PythonCalls.CallWithKeywordArgs(
+                context,
+                pythonContext.ImportLibModuleSpec,
+                [fullname, this, tocEntry.FullName],
+                ["origin"]);
+            PythonOps.SetAttr(context, spec, "has_location", ScriptingRuntimeHelpers.True);
+
+            if (isPackage) {
+                string packagePath = Path.GetDirectoryName(tocEntry.FullName) ?? tocEntry.FullName;
+                PythonOps.SetAttr(
+                    context,
+                    spec,
+                    "submodule_search_locations",
+                    PythonList.FromArrayNoCopy(packagePath));
+            }
+
+            return spec;
+        }
+
+        public object create_module(CodeContext context, object spec) => null;
 
         [Documentation(
             @"load_module(fullname) -> module.
@@ -120,6 +146,7 @@ module, or raises ResourceImportError if it wasn't found."
             dict.Add("__package__", null);
             // ReSharper restore AssignNullToNotNullAttribute
             dict.Add("__file__", "<resource>");
+            dict.Add("__spec__", find_spec(context, fullname));
 
             if (ispackage) {
                 //// add __path__ to the module *before* the code
@@ -144,33 +171,66 @@ module, or raises ResourceImportError if it wasn't found."
             return mod;
         }
 
-        private byte[] GetModuleCode(CodeContext /*!*/ context, string fullname, out bool ispackage,
-                                     out string modpath) {
-            var path = MakeFilename(fullname);
-            ispackage = false;
-            modpath = string.Empty;
+        public void exec_module(CodeContext context, PythonModule module) {
+            string fullname = module.GetName();
+            byte[] code = GetModuleCode(context, fullname, out bool isPackage, out string modpath);
+            if (code is null) {
+                throw MakeError("can't find module '{0}'", fullname);
+            }
 
-            if (String.IsNullOrEmpty(path))
-                return null;
+            PythonContext pythonContext = context.LanguageContext;
+            var source = new SourceUnit(
+                pythonContext,
+                new MemoryStreamContentProvider(pythonContext, code, modpath),
+                modpath,
+                SourceCodeKind.File);
+            ScriptCode script;
+            pythonContext.CompileModule(
+                modpath,
+                fullname,
+                source,
+                ModuleOptions.None,
+                out script);
+
+            PythonDictionary dict = module.__dict__;
+            dict["__loader__"] = this;
+            dict["__file__"] = "<resource>";
+            if (isPackage && !dict.ContainsKey("__path__")) {
+                dict["__path__"] = new PythonList();
+            }
+
+            script.Run(module.Scope);
+        }
+
+        private bool TryGetModuleInfo(string fullname, out bool isPackage, out PackedResourceInfo tocEntry) {
+            string path = MakeFilename(fullname);
+            isPackage = false;
+            tocEntry = default;
+            if (String.IsNullOrEmpty(path)) {
+                return false;
+            }
 
             foreach (var entry in SearchOrder) {
-                var temp = path + entry.Key;
-                if (!_unpackedLibrary.ContainsKey(temp))
-                    continue;
-
-                var tocEntry = _unpackedLibrary[temp];
-                ispackage = (entry.Value & ModuleCodeType.Package) == ModuleCodeType.Package;
-
-                // we currently don't support bytecode modules, so we don't check
-                // the time of the bytecode file vs. the time of the source file.
-                byte[] code = GetCodeFromData(context, false, tocEntry);
-                if (code == null) {
+                string candidate = path + entry.Key;
+                if (!_unpackedLibrary.TryGetValue(candidate, out tocEntry)) {
                     continue;
                 }
-                modpath = tocEntry.FullName;
-                return code;
+                isPackage = (entry.Value & ModuleCodeType.Package) == ModuleCodeType.Package;
+                return true;
             }
-            throw MakeError("can't find module '{0}'", fullname);
+            return false;
+        }
+
+        private byte[] GetModuleCode(CodeContext /*!*/ context, string fullname, out bool ispackage,
+                                     out string modpath) {
+            if (!TryGetModuleInfo(fullname, out ispackage, out PackedResourceInfo tocEntry)) {
+                throw MakeError("can't find module '{0}'", fullname);
+            }
+
+            // Bytecode entries are not supported, so there is no cache timestamp to compare.
+            byte[] code = GetCodeFromData(context, false, tocEntry);
+            modpath = tocEntry.FullName;
+            return code;
         }
 
         private byte[] GetCodeFromData(CodeContext /*!*/ context, bool isbytecode, PackedResourceInfo tocEntry) {

@@ -355,15 +355,12 @@ class StrTest(IronPythonTestCase):
 
         for temp_key in extra_str_dict_keys:
             if is_cli:
-                self.assertTrue(temp_key in str.__dict__.keys(), "str.__dict__ bug was fixed.  Please update test.")
+                self.assertTrue(temp_key in str.__dict__.keys())
             else:
-                self.assertTrue(not temp_key in str.__dict__.keys())
+                self.assertTrue(temp_key not in str.__dict__.keys())
 
         for temp_key in missing_str_dict_keys:
-            if is_cli:
-                self.assertTrue(not temp_key in str.__dict__.keys(), "str.__dict__ bug was fixed.  Please update test.")
-            else:
-                self.assertTrue(temp_key in str.__dict__.keys())
+            self.assertTrue(temp_key in str.__dict__.keys())
 
         class x(str): pass
 

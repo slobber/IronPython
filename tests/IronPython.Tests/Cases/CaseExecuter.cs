@@ -375,7 +375,14 @@ namespace IronPythonTest.Cases {
                     { "ROOT", FindRoot() },
                     { "TEST_FILE_DIR", Path.GetDirectoryName(testPath) }
                 };
-                Environment.CurrentDirectory = ReplaceVariables(workingDir, replacements);
+                cwd = ReplaceVariables(workingDir, replacements);
+                Environment.CurrentDirectory = cwd;
+
+                var searchPaths = new List<string>(engine.GetSearchPaths());
+                if (!searchPaths.Contains(cwd, StringComparer.OrdinalIgnoreCase)) {
+                    searchPaths.Insert(0, cwd);
+                    engine.SetSearchPaths(searchPaths);
+                }
             }
 
             try {

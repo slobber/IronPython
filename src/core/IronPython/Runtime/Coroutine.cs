@@ -72,6 +72,9 @@ namespace IronPython.Runtime {
             _interrupts = interrupts;
             _context = context;
             _coordinator = coordinator;
+            if (context.LanguageContext.EnableTracing) {
+                _coordinator.ResumeOnDriverThread();
+            }
         }
 
         private Task<object?> EnsureTask() {
@@ -185,6 +188,14 @@ namespace IronPython.Runtime {
             }
 
             var task = EnsureTask();
+            if (!_coordinator.IsEnabled) {
+                try {
+                    task.GetAwaiter().GetResult();
+                } catch {
+                    // SettleCompletedTask preserves the task's original exception.
+                }
+                return SettleCompletedTask(task);
+            }
             if (!task.IsCompleted) {
                 if (_coordinator.TryGetAwait(out Task? awaited)) {
                     return WaitForAwait(awaited);
@@ -255,7 +266,7 @@ namespace IronPython.Runtime {
                 false,
                 0)!;
             if (!PythonOps.TryGetBoundAttr(_context, events, "get_running_loop", out object? getRunningLoop)) {
-                return null!;
+                return task;
             }
 
             object loop;
@@ -263,8 +274,8 @@ namespace IronPython.Runtime {
                 loop = PythonCalls.Call(_context, getRunningLoop)!;
             } catch (Exception) {
                 // Manual coroutine.send() outside an event loop is allowed to observe
-                // the current suspension instead of requiring asyncio to drive it.
-                return null!;
+                // the current suspension by receiving the awaited task directly.
+                return task;
             }
 
             if (!PythonOps.TryGetBoundAttr(_context, loop, "create_future", out object? createFuture)) {

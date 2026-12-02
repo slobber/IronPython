@@ -62,6 +62,8 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo SetUpdateForComprehension = GetMethod((Action<SetCollection, object>)PythonOps.SetUpdateForComprehension);
         public static readonly MethodInfo DictAddForComprehension = GetMethod((Action<PythonDictionary, object, object>)PythonOps.DictAddForComprehension);
         public static readonly MethodInfo DictMergeOne = GetMethod((Action<CodeContext, PythonDictionary, object, object>)PythonOps.DictMergeOne);
+        public static readonly MethodInfo DictMergeNamed = GetMethod((Action<CodeContext, PythonDictionary, object, object>)PythonOps.DictMergeNamed);
+        public static readonly MethodInfo DictMergeOneNamed = GetMethod((Action<CodeContext, PythonDictionary, object, object, object>)PythonOps.DictMergeOneNamed);
         public static readonly MethodInfo CheckUninitializedFree = GetMethod((Func<object, string, object>)PythonOps.CheckUninitializedFree);
         public static readonly MethodInfo CheckUninitializedLocal = GetMethod((Func<object, string, object>)PythonOps.CheckUninitializedLocal);
         public static readonly MethodInfo PublishModule = GetMethod((Func<CodeContext, string, object>)PythonOps.PublishModule);
@@ -98,7 +100,7 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo MakeAnnotationLocals = GetMethod((Func<CodeContext, string[], ClosureCell[], PythonDictionary>)PythonOps.MakeAnnotationLocals);
         public static readonly MethodInfo SetAnnotation = GetMethod((Action<CodeContext, bool, string, string, Func<object>, bool>)PythonOps.SetAnnotation);
         public static readonly MethodInfo MakeFunction = GetMethod((Func<CodeContext, FunctionCode, object, object[], PythonDictionary, PythonDictionary, object, object>)PythonOps.MakeFunction);
-        public static readonly MethodInfo MakeFunctionDebug = GetMethod((Func<CodeContext/*!*/, FunctionCode, object, object[], PythonDictionary, PythonDictionary, Delegate, object>)PythonOps.MakeFunctionDebug);
+        public static readonly MethodInfo MakeFunctionDebug = GetMethod((Func<CodeContext/*!*/, FunctionCode, object, object[], PythonDictionary, PythonDictionary, Delegate, object, object>)PythonOps.MakeFunctionDebug);
         public static readonly MethodInfo MakeClosureCell = GetMethod((Func<ClosureCell>)PythonOps.MakeClosureCell);
         public static readonly MethodInfo MakeClosureCellWithValue = GetMethod((Func<object, ClosureCell>)PythonOps.MakeClosureCellWithValue);
         public static readonly MethodInfo LookupName = GetMethod((Func<CodeContext, string, object>)PythonOps.LookupName);

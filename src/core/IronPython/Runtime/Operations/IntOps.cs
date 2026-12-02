@@ -21,12 +21,6 @@ namespace IronPython.Runtime.Operations {
 
     public static partial class Int32Ops {
 
-        [PropertyMethod, StaticExtensionMethod]
-        public static int Get__basicsize__() => 32;
-
-        [PropertyMethod, StaticExtensionMethod]
-        public static int Get__itemsize__() => 4;
-
         public static int __sizeof__(int self)
             => BigIntegerOps.__sizeof__((BigInteger)self);
 

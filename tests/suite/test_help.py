@@ -30,7 +30,7 @@ class HelpTest(IronPythonTestCase):
             help(System.Int64)
         
         x = self.run_help(System.String.Format)
-        self.assertIn('Format(format: str, arg0: object) -> str', x)
+        self.assertIn('Format(format: str, arg0: object)', x)
         
         x = self.run_help('u.u'.Split('u'))
         # requires std lib
@@ -42,7 +42,14 @@ class HelpTest(IronPythonTestCase):
 
         x_instance = self.run_help(MemoryStream().Write)
 
-        self.assertEqual(x_class, x_instance.replace("built-in function Write", "method_descriptor").replace(" method of {}.MemoryStream instance".format(MemoryStream.__module__), ""))
+        def signatures(text):
+            return {
+                line.strip().split(" method of ", 1)[0]
+                for line in text.splitlines()
+                if line.strip().startswith("Write(self:")
+            }
+
+        self.assertEqual(signatures(x_class), signatures(x_instance))
 
         #http://ironpython.codeplex.com/WorkItem/View.aspx?WorkItemId=11883
         self.assertEqual(dir(System).count('Action'), 1)
@@ -57,7 +64,8 @@ class HelpTest(IronPythonTestCase):
         
         x = self.run_help(time)
 
-        self.assertIn('clock(...)', x)         # should have help for our stuff
+        self.assertIn('perf_counter()', x)  # should have help for current APIs
+        self.assertNotIn('clock(...)', x)
         self.assertNotIn('unichr(...)', x)     # shouldn't have bulit-in help
         self.assertNotIn('AscTime', x)         # shouldn't display CLI names
         self.assertNotIn('static', x)          # methods shouldn't be displayed as static

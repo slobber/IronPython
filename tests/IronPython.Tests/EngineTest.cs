@@ -2130,6 +2130,7 @@ instOC = TestOC()
         public void ScenarioAddToPath() { // runs first to avoid path-order issues
             //pe.InitializeModules(ipc_path, ipc_path + "\\ipy.exe", pe.VersionString);
             string tempFile1 = Path.GetTempFileName();
+            var originalPaths = new List<string>(_pe.GetSearchPaths());
 
             try {
                 File.WriteAllText(tempFile1, "from testpkg1.does_not_exist import *");
@@ -2146,6 +2147,7 @@ instOC = TestOC()
                 _pe.CreateScriptSourceFromFile(tempFile1).Execute(scope);
                 _pe.CreateScriptSourceFromString("give_back(eval('2 + 3'))", SourceCodeKind.Statements).Execute(scope);
             } finally {
+                _pe.SetSearchPaths(originalPaths);
                 File.Delete(tempFile1);
             }
         }

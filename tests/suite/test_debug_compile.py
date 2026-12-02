@@ -135,7 +135,9 @@ class DebugImportTest(IronPythonTestCase):
     def test_import(self):
         # the module code, the function and the class body of the imported module are compiled, as in a script run from a file;
         # the same source compiled by compile is still interpreted
-        self.assertEqual(self.run_script('-X', 'Debug'), [b'compiled'] * 3 + [b'interpreted'] * 3)
+        self.assertEqual(
+            self.run_script('-X', 'Debug'),
+            [b'compiled'] * 3 + [b'interpreted', b'interpreted', b'compiled'])
 
     def test_import_no_debug(self):
         self.assertEqual(self.run_script('-X', 'Debug', '-X', 'NoDebug=dc_imported_module'), [b'interpreted'] * 6)

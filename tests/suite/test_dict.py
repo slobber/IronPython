@@ -239,7 +239,7 @@ class DictTest(IronPythonTestCase):
         # can't subclass mappingproxy
         dictType = type(d)
 
-        with self.assertRaisesMessage(TypeError, 'cannot derive from IronPython.Runtime.Types.MappingProxy because it is sealed' if is_cli else "type 'mappingproxy' is not an acceptable base type"):
+        with self.assertRaisesMessage(TypeError, "type 'mappingproxy' is not an acceptable base type"):
             class newDict(dictType):
                 pass
 
@@ -346,9 +346,9 @@ class DictTest(IronPythonTestCase):
                         {object:object},
                         {1:100, 2:200},
                         {1:100, 2:200, 3:300, 4:400},
-                        MyDict.__dict__,
-                        K.__dict__,
-                        KDerived.__dict__,
+                        dict(MyDict.__dict__),
+                        dict(K.__dict__),
+                        dict(KDerived.__dict__),
                         ]
 
         for temp_dict in test_dicts:

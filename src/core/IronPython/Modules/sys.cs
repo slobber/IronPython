@@ -605,6 +605,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
         public static readonly BuiltinFunction __unraisablehook__ =
             unraisablehook;
 
+        [PythonHidden]
         public static void ReportUnraisable(
             CodeContext context,
             Exception exception,
@@ -990,7 +991,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             private const int INDEX_THREAD_INHERIT_CONTEXT = 21;
 
             public const int n_fields = 22;
-            public const int n_sequence_fields = 18;
+            public const int n_sequence_fields = 22;
             public const int n_unnamed_fields = 0;
 
             public override string __repr__(CodeContext context) {
@@ -1013,6 +1014,10 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
                     $"{nameof(warn_default_encoding)}={warn_default_encoding}",
                     $"{nameof(safe_path)}={safe_path}",
                     $"{nameof(int_max_str_digits)}={int_max_str_digits}",
+                    $"{nameof(gil)}={gil}",
+                    $"{nameof(lazy_imports)}={lazy_imports}",
+                    $"{nameof(context_aware_warnings)}={context_aware_warnings}",
+                    $"{nameof(thread_inherit_context)}={thread_inherit_context}",
                 };
                 return $"sys.flags({string.Join(", ", fields)})";
             }
@@ -1278,6 +1283,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
 
             dict["meta_path"] = new PythonList(0);
             dict["path_hooks"] = new PythonList(0);
+            dict["_ironpython_cancelled_error"] = PythonExceptions.CancelledError;
 
             // add zipimport to the path hooks for importing from zip files.
             try {

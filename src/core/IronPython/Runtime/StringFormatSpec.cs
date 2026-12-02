@@ -122,8 +122,10 @@ namespace IronPython.Runtime {
                     if (align == null) {
                         align = '=';
                     }
-                    fill ??= '0';
-                    fillText = "0";
+                    if (fill is null && fillText == " ") {
+                        fill = '0';
+                        fillText = "0";
+                    }
                     curOffset++;
                 } else {
                     width = 0;
@@ -167,8 +169,8 @@ namespace IronPython.Runtime {
                         throw PythonOps.ValueError("Too many decimal digits in format string");
                     }
                 } else if (curOffset == formatSpec.Length
-                    || formatSpec[curOffset] is not ('_' or ',' or 'e' or 'E' or 'f' or 'F' or 'g' or 'G' or '%')) {
-                    throw InvalidFormatSpecifier(formatSpec, objectType);
+                    || formatSpec[curOffset] is not '_' and not ',') {
+                    throw PythonOps.ValueError("Format specifier missing precision");
                 }
 
                 while (curOffset != formatSpec.Length

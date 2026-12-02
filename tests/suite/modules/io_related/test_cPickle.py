@@ -57,7 +57,8 @@ def normalized_repr(obj, memo=None):
 
 class NewClass(object):
     def __repr__(self):
-        if hasattr(self, '__getstate__'):
+        getstate = getattr(type(self), '__getstate__', None)
+        if getstate is not None and getstate is not object.__getstate__:
             state = repr(self.__getstate__())
         else:
             state = sorted_dict_repr(self.__dict__)

@@ -948,9 +948,12 @@ finally:
                 val = getattr(mod, attrName)
                 if isinstance(val, type) and issubclass(val, Exception):
                     self.assertTrue(repr(val).startswith("<class "))
-                    if val in (BlockingIOError, OSError): continue
-                    val.x = 2
-                    self.assertEqual(val.x, 2)
+                    if val.__module__ == 'builtins':
+                        with self.assertRaises(TypeError):
+                            val.x = 2
+                    else:
+                        val.x = 2
+                        self.assertEqual(val.x, 2)
 
     def test_raise_inside_str(self):
         #raising an error inside the __str__ used to cause an unhandled exception.

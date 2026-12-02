@@ -266,7 +266,19 @@ namespace IronPython.Compiler {
 
                 return FinishParsing(ret);
             } else {
+                if (parsingMultiLineCmpdStmt
+                    && (_tokenizer.GroupingLevel > 0
+                        || _tokenizer.EndContinues)) {
+                    properties = ScriptCodeParseResult.IncompleteStatement;
+                    return null;
+                }
+
                 if ((_errorCode & ErrorCodes.IncompleteMask) != 0) {
+                    if (parsingMultiLineCmpdStmt) {
+                        properties = ScriptCodeParseResult.IncompleteStatement;
+                        return null;
+                    }
+
                     if ((_errorCode & ErrorCodes.IncompleteToken) != 0) {
                         properties = ScriptCodeParseResult.IncompleteToken;
                         return null;
@@ -2488,17 +2500,18 @@ namespace IronPython.Compiler {
 
             if (PeekToken().Kind == TokenKind.EndOfFile) {
                 ReportSyntaxError(
-                    _lookahead.Token,
-                    cur.Span,
-                    ErrorCodes.IndentationError,
-                    true);
+                    cur.Span.Start,
+                    cur.Span.End,
+                    BuildExpectedIndentationMessage(headerLine),
+                    ErrorCodes.IndentationError
+                        | ErrorCodes.IncompleteStatement);
                 return ErrorStmt();
             }
 
             // we only read a real NewLine here because we need to adjust error reporting
             // for the interpreter.
             if (MaybeEat(TokenKind.NewLine)) {
-                CheckSuiteEofError(cur);
+                CheckSuiteEofError(cur, headerLine);
 
                 // for error reporting we track the NL tokens and report the error on
                 // the last one.  This matches CPython.
@@ -2543,10 +2556,15 @@ namespace IronPython.Compiler {
             }
         }
 
-        private void CheckSuiteEofError(TokenWithSpan cur) {
+        private void CheckSuiteEofError(TokenWithSpan cur, int headerLine) {
             if (MaybeEat(TokenKind.EndOfFile)) {
                 // for interactive parsing we allow the user to continue in this case
-                ReportSyntaxError(_lookahead.Token, cur.Span, ErrorCodes.IndentationError, true);
+                ReportSyntaxError(
+                    cur.Span.Start,
+                    cur.Span.End,
+                    BuildExpectedIndentationMessage(headerLine),
+                    ErrorCodes.IndentationError
+                        | ErrorCodes.IncompleteStatement);
             }
         }
 
@@ -5062,7 +5080,8 @@ namespace IronPython.Compiler {
                             $"closing parenthesis '{close}' does not match opening parenthesis '{open}'");
                     } else if (HasClosingGrouping(
                             GetMatchingClose(open))
-                        && CanStartExpression(next)) {
+                        && (next.Kind == TokenKind.Comma
+                            || CanStartExpression(next))) {
                         ReportSyntaxError(
                             "invalid syntax. Perhaps you forgot a comma?");
                     } else {

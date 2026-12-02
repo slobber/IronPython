@@ -85,6 +85,10 @@ namespace IronPython.Runtime.Operations {
             if (attrNames != null) {
                 foreach (object? o in attrNames) {
                     if (!(o is string s)) continue;
+                    if (s.StartsWith("__", StringComparison.Ordinal)
+                        && s.EndsWith("__", StringComparison.Ordinal)) {
+                        continue;
+                    }
 
                     PythonType dt = DynamicHelpers.GetPythonType(self);
                     dt.TryResolveSlot(DefaultContext.DefaultCLS, s, out PythonTypeSlot attrSlot);

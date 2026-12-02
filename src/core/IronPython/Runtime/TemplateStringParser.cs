@@ -218,6 +218,7 @@ namespace IronPython.Runtime {
                             isUniEscape: true,
                             isFormatted: true,
                             normalizeLineEndings: true,
+                            isCodecDecode: false,
                             ThrowUnicodeError);
                     }
                 } else if (ch == '\r') {

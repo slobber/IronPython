@@ -276,15 +276,18 @@ namespace IronPython.Hosting {
         private void InitializePath(ref int pathIndex) {
             // paths, environment vars
             if (!Options.IgnoreEnvironmentVariables) {
+                var environmentPaths = new List<string>();
                 foreach (string variableName in new[] { "IRONPYTHONPATH", "PYTHONPATH" }) {
                     string? path = Environment.GetEnvironmentVariable(variableName);
                     if (!string.IsNullOrEmpty(path)) {
-                        string[] paths = path.Split(Path.PathSeparator);
-                        foreach (string p in paths) {
-                            PythonContext.InsertIntoPath(pathIndex++, p);
-                        }
+                        environmentPaths.AddRange(path.Split(Path.PathSeparator));
                     }
                 }
+
+                for (int i = environmentPaths.Count - 1; i >= 0; i--) {
+                    PythonContext.InsertIntoPath(0, environmentPaths[i]);
+                }
+                pathIndex += environmentPaths.Count;
             }
         }
 

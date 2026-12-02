@@ -434,9 +434,10 @@ namespace IronPython.Modules {
                 if (timeout is null) {
                     _thread.Join();
                 } else {
-                    int milliseconds = timeout is double seconds
-                        ? (int)Math.Ceiling(seconds * 1000)
-                        : Converter.ConvertToInt32(timeout);
+                    double seconds = Converter.ConvertToDouble(timeout);
+                    int milliseconds = (int)Math.Min(
+                        Math.Ceiling(seconds * 1000),
+                        int.MaxValue);
                     _thread.Join(milliseconds);
                 }
             }

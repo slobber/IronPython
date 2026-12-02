@@ -66,6 +66,17 @@ namespace IronPython.Runtime.Exceptions {
         }
 
         [MultiRuntimeAware]
+        private static PythonType CancelledErrorStorage;
+        public static PythonType CancelledError {
+            get {
+                if (CancelledErrorStorage == null) {
+                    Interlocked.CompareExchange(ref CancelledErrorStorage, CreateSubType(DynamicHelpers.GetPythonTypeFromType(typeof(BaseException)), "CancelledError", (msg, innerException) => new OperationCanceledException(msg, innerException)), null);
+                }
+                return CancelledErrorStorage;
+            }
+        }
+
+        [MultiRuntimeAware]
         private static PythonType ExceptionStorage;
         public static PythonType Exception {
             get {
@@ -112,17 +123,6 @@ namespace IronPython.Runtime.Exceptions {
             public _StopAsyncIteration(PythonType type) : base(type) { }
 
             public object value { get; set; }
-        }
-
-        [MultiRuntimeAware]
-        private static PythonType CancelledErrorStorage;
-        public static PythonType CancelledError {
-            get {
-                if (CancelledErrorStorage == null) {
-                    Interlocked.CompareExchange(ref CancelledErrorStorage, CreateSubType(Exception, "CancelledError", (msg, innerException) => new OperationCanceledException(msg, innerException)), null);
-                }
-                return CancelledErrorStorage;
-            }
         }
 
         [MultiRuntimeAware]

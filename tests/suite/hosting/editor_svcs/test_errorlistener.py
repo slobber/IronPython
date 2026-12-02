@@ -83,8 +83,8 @@ class ErrorListenerTest(IronPythonTestCase):
 
     def test_multiple_errors(self):
         expected = [
+            ("unterminated string literal (detected at line 1)", '"hello', 16, self.FatalError),
             ("invalid syntax", "assert", 16, self.FatalError),
-            ("EOL while scanning string literal", '"hello', 16, self.FatalError),
             ("invalid syntax", "assert", 16, self.FatalError),
         ]
         actual = self.compile_expression("""assert "hello""")
@@ -92,7 +92,7 @@ class ErrorListenerTest(IronPythonTestCase):
 
     def test_not_indented_class(self):
         expected = [
-            ("expected an indented block", "pass", 32, self.FatalError),
+            ("expected an indented block after class definition on line 1", "pass", 33, self.FatalError),
         ]
         code = """\
 class Foo:

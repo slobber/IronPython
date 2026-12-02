@@ -659,6 +659,7 @@ namespace IronPython.Runtime {
 
             if ( !TypecodeOps.TryDecomposeTypecode(format, out char byteorder, out char typecode)
               || !IsSupportedTypecode(typecode)
+              || typecode is 'u' or 's' or 'p'
               || byteorder != '@'
             ) {
                 throw PythonOps.ValueError(

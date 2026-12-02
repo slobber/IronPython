@@ -39,7 +39,9 @@ namespace IronPython.Runtime.Types {
                 return dictionary.TryGetValue(key, out value);
             }
 
-            string? name = key as string ?? (key as Extensible<string>)?.Value;
+            string? name = key as string
+                ?? (key as Extensible<string>)?.Value
+                ?? (key as ExtensibleString)?.Value;
             if (name is not null && type!.TryLookupSlot(context, name, out PythonTypeSlot slot)) {
                 value = slot is PythonTypeUserDescriptorSlot dts ? dts.Value : slot;
                 return true;
@@ -86,6 +88,9 @@ namespace IronPython.Runtime.Types {
             => PythonOps.Length(GetMapping(context));
 
         public bool __contains__(CodeContext/*!*/ context, object? value) {
+            if (type is not null) {
+                return TryGetValue(context, value, out _);
+            }
             return PythonTypeOps.TryInvokeBinaryOperator(
                     context,
                     GetMapping(context),
@@ -96,6 +101,12 @@ namespace IronPython.Runtime.Types {
         }
 
         public object? __getitem__(CodeContext context, object? key) {
+            if (type is not null) {
+                if (TryGetValue(context, key, out object? value)) {
+                    return value;
+                }
+                throw PythonOps.KeyError(key);
+            }
             object mapping = GetMapping(context);
             if (PythonOps.TryGetBoundAttr(
                     context,
@@ -128,6 +139,9 @@ namespace IronPython.Runtime.Types {
         }
 
         public object? get(CodeContext/*!*/ context, object? k, object? d = null) {
+            if (type is not null) {
+                return TryGetValue(context, k, out object? value) ? value : d;
+            }
             object mapping = GetMapping(context);
             if (PythonOps.TryGetBoundAttr(
                     context,

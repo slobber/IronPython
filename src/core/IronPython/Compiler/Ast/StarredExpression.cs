@@ -190,7 +190,7 @@ namespace IronPython.Compiler.Ast {
                 iterator.Walk(this);
             }
             node.Key?.Walk(this);
-            node.Value.Walk(this);
+            node.Value?.Walk(this);
             return false;
         }
 

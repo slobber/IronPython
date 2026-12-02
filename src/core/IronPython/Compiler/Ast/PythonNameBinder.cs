@@ -377,7 +377,7 @@ namespace IronPython.Compiler.Ast {
         public override bool Walk(DictionaryComprehension node) {
             WalkComprehensionIterators(node);
             node.Key?.Walk(this);
-            node.Value.Walk(this);
+            node.Value?.Walk(this);
             return false;
         }
 
@@ -566,14 +566,6 @@ namespace IronPython.Compiler.Ast {
             node.Parent = _currentScope;
             return base.Walk(node);
         }
-        // FormattedValueExpression
-        public override bool Walk(FormattedValueExpression node) {
-            node.Parent = _currentScope;
-            if (node.Value is StarredExpression starred) {
-                starred.InFormattedValue = true;
-            }
-            return base.Walk(node);
-        }
         // GeneratorExpression
         public override bool Walk(GeneratorExpression node) {
             node.Parent = _currentScope;
@@ -611,6 +603,51 @@ namespace IronPython.Compiler.Ast {
         }
         // ListExpression
         public override bool Walk(ListExpression node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchAs
+        public override bool Walk(MatchAs node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchCase
+        public override bool Walk(MatchCase node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchClass
+        public override bool Walk(MatchClass node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchMapping
+        public override bool Walk(MatchMapping node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchOr
+        public override bool Walk(MatchOr node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchSequence
+        public override bool Walk(MatchSequence node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchSingleton
+        public override bool Walk(MatchSingleton node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchStar
+        public override bool Walk(MatchStar node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchValue
+        public override bool Walk(MatchValue node) {
             node.Parent = _currentScope;
             return base.Walk(node);
         }
@@ -683,6 +720,14 @@ namespace IronPython.Compiler.Ast {
         // *** END GENERATED CODE ***
 
         #endregion
+
+        public override bool Walk(FormattedValueExpression node) {
+            node.Parent = _currentScope;
+            if (node.Value is StarredExpression starred) {
+                starred.InFormattedValue = true;
+            }
+            return base.Walk(node);
+        }
 
         public override bool Walk(RaiseStatement node) {
             node.Parent = _currentScope;

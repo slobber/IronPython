@@ -86,14 +86,9 @@ namespace IronPython.Compiler.Ast {
         }
 
         private sealed class MatchDebugInfoStripper : MSAst.ExpressionVisitor {
-            public override MSAst.Expression Visit(MSAst.Expression? node) {
-                if (node is null) {
-                    return null!;
-                }
-                if (node.CanReduce) {
-                    return Visit(node.Reduce());
-                }
-                return base.Visit(node);
+            protected override MSAst.Expression VisitExtension(
+                MSAst.Expression node) {
+                return node;
             }
 
             protected override MSAst.Expression VisitDebugInfo(

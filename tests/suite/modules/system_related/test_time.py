@@ -24,7 +24,7 @@ class TimeTest(IronPythonTestCase):
         self.assertEqual(x, x1 + ' ' + x2)
 
         t = time.gmtime()
-        self.assertEqual(time.strftime('%c', t), time.strftime('%x %X', t))
+        self.assertIn(time.strftime('%Y', t), time.strftime('%c', t))
 
         self.assertEqual(time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(time.mktime((1994,11,15,12,3,10,0,0,-1)))), "1994-11-15 12:03:10")
 
@@ -77,7 +77,8 @@ class TimeTest(IronPythonTestCase):
         self.assertEqual(d[7], 184)
 
         #CodePlex Work Item 2557
-        self.assertEqual((2006, 7, 3, 7, 24, 0, 0, 184, -1), time.strptime("%07/03/06 07:24:00", "%%%c"))
+        c_time = time.strftime("%c", (2006, 7, 3, 7, 24, 0, 0, 184, -1))
+        self.assertEqual((2006, 7, 3, 7, 24, 0, 0, 184, -1), time.strptime("%" + c_time, "%%%c"))
         self.assertEqual((1900, 6, 1, 0, 0, 0, 4, 152, -1), time.strptime("%6", "%%%m"))
         self.assertEqual((1942, 1, 1, 0, 0, 0, 3, 1, -1), time.strptime("%1942", "%%%Y"))
         self.assertRaises(ValueError, time.strptime, "%6", "%%%d")

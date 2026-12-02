@@ -362,7 +362,7 @@ class ClrTypeTest(IronPythonTestCase):
 
         self.assertEqual(called, True)
         temp = X()
-        self.assertTrue(str(temp).startswith("<first"), str(temp))
+        self.assertTrue(str(temp).startswith("<__main__.first"), str(temp))
 
         #Once http://ironpython.codeplex.com/WorkItem/View.aspx?WorkItemId=23419 gets
         #fixed, we need to check that str(X(1234)).startswith("<second")
@@ -678,8 +678,8 @@ class ClrTypeTest(IronPythonTestCase):
             self.fail("Bad __clrtype__ signature!")
 
         except TypeError as e:
-            self.assertEqual(str(e),
-                    "__clrtype__() takes 0 positional arguments but 1 were given")
+            self.assertRegex(str(e),
+                    r"__clrtype__\(\) takes 0 positional arguments but 1 was given")
 
         finally:
             self.assertEqual(called, False)
@@ -713,8 +713,8 @@ class ClrTypeTest(IronPythonTestCase):
             self.fail("Bad __clrtype__ signature!")
 
         except TypeError as e:
-            self.assertEqual(str(e),
-                    "__clrtype__() missing 1 required positional argument: 'stuff'")
+            self.assertRegex(str(e),
+                    r"__clrtype__\(\) missing 1 required positional argument: 'stuff'")
 
         finally:
             self.assertEqual(called, False)
@@ -835,8 +835,8 @@ class ClrTypeTest(IronPythonTestCase):
                 pass
             self.fail("type.__new__ signature is wrong")
         except TypeError as e:
-            self.assertEqual(str(e),
-                    "__new__() takes exactly 1 non-keyword argument (4 given)")
+            self.assertRegex(str(e),
+                    r"__new__\(\) takes 1 positional argument but 4 were given")
         finally:
             self.assertEqual(called, False)
 

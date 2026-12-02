@@ -30,18 +30,10 @@ def load_tests(loader, standard_tests, pattern):
             _existing_case(test.test_typing, 'CollectionsCallableTests', 'test_repr'),
             _existing_case(test.test_typing, 'CollectionsCallableTests', 'test_var_substitution'),
             _existing_case(test.test_typing, 'GenericTests', 'test_generic_init_subclass_not_called_error'),
-            _existing_case(test.test_typing, 'GetTypeHintsTests', 'test_stringified_typeddict'),
             _existing_case(test.test_typing, 'GetUtilitiesTestCase', 'test_get_args'),
             _existing_case(test.test_typing, 'NamedTupleTests', 'test_generic_pep695'),
-            _existing_case(test.test_typing, 'NoTypeCheckTests', 'test_no_type_check_nested_types'),
             _existing_case(test.test_typing, 'ParamSpecTests', 'test_paramspec_in_nested_generics'),
-            _existing_case(test.test_typing, 'ParamSpecTests', 'test_stringized'),
-            _existing_case(test.test_typing, 'ProtocolTests', 'test_implicit_issubclass_between_two_protocols'),
             _existing_case(test.test_typing, 'ProtocolTests', 'test_protocol_parameter_order'),
-            _existing_case(test.test_typing, 'TypeAliasTests', 'test_stringized_usage'),
-            _existing_case(test.test_typing, 'TypedDictTests', 'test_combine_qualifiers'),
-            _existing_case(test.test_typing, 'TypedDictTests', 'test_get_type_hints'),
-            _existing_case(test.test_typing, 'TypedDictTests', 'test_get_type_hints_generic'),
             _existing_case(test.test_typing, 'TypedDictTests', 'test_pep695_generic_typeddict'),
         ]
 

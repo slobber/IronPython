@@ -243,8 +243,7 @@ class PropertyTest(IronPythonTestCase):
             def __init__(self, getter, doc):
                 property.__init__(self, getter, doc=doc)
 
-        with self.assertRaises(AttributeError):
-            MyProperty(getter, None).__doc__
+        self.assertIs(MyProperty(getter, None).__doc__, None)
 
         self.assertIs(MyProperty(getter, "anything").__doc__, None)
 
