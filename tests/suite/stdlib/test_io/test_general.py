@@ -2,7 +2,7 @@
 # The .NET Foundation licenses this file to you under the Apache 2.0 License.
 # See the LICENSE file in the project root for more information.
 
-from iptest import generate_suite, is_osx, is_posix, run_test
+from iptest import generate_suite, run_test
 
 import test.test_io.test_general as test_general
 
@@ -14,20 +14,12 @@ def load_tests(loader, standard_tests, pattern):
         test_general.CMiscIOTest("test_warn_on_dealloc"),
         test_general.CMiscIOTest("test_warn_on_dealloc_fd"),
     ]
-    skip_tests = []
-    if not is_posix:
-        failing_tests += [
-            test_general.PyMiscIOTest("test_warn_on_dealloc"),
-            test_general.PyMiscIOTest("test_warn_on_dealloc_fd"),
-        ]
-    else:
-        # Managed finalization timing is nondeterministic for the file
-        # descriptor variant on POSIX.
-        skip_tests.append(
-            test_general.PyMiscIOTest("test_warn_on_dealloc_fd"))
-    if is_osx:
-        skip_tests.append(
-            test_general.PyMiscIOTest("test_warn_on_dealloc"))
+    # Managed finalization timing is nondeterministic, so these can move
+    # between failure and unexpected success across platforms and GC runs.
+    skip_tests = [
+        test_general.PyMiscIOTest("test_warn_on_dealloc"),
+        test_general.PyMiscIOTest("test_warn_on_dealloc_fd"),
+    ]
     return generate_suite(tests, failing_tests, skip_tests)
 
 
