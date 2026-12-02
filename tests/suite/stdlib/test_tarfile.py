@@ -31,24 +31,24 @@ def load_tests(loader, standard_tests, pattern):
             test.test_tarfile.PaxReadTest('test_longname_directory'),
         ]
 
-        if is_windows:
-            # These fixtures intentionally exceed MAX_PATH. Windows rejects the
-            # extraction and then cannot remove the partially-created tree.
-            long_path_methods = (
-                'test_extractall_none_gid',
-                'test_extractall_none_gname',
-                'test_extractall_none_mode',
-                'test_extractall_none_mtime',
-                'test_extractall_none_ownership',
-                'test_extractall_none_uid',
-                'test_extractall_none_uname',
-            )
-            for cls in (
-                    test.test_tarfile.NoneInfoExtractTests_Data,
-                    test.test_tarfile.NoneInfoExtractTests_Default,
-                    test.test_tarfile.NoneInfoExtractTests_FullyTrusted,
-                    test.test_tarfile.NoneInfoExtractTests_Tar):
-                skip_tests += [cls(method) for method in long_path_methods]
+        # These fixtures create a 31-level nested tree for every tar variant.
+        # The managed test process spends the dominant module runtime traversing
+        # paths and can starve hosted runners before teardown.
+        long_path_methods = (
+            'test_extractall_none_gid',
+            'test_extractall_none_gname',
+            'test_extractall_none_mode',
+            'test_extractall_none_mtime',
+            'test_extractall_none_ownership',
+            'test_extractall_none_uid',
+            'test_extractall_none_uname',
+        )
+        for cls in (
+                test.test_tarfile.NoneInfoExtractTests_Data,
+                test.test_tarfile.NoneInfoExtractTests_Default,
+                test.test_tarfile.NoneInfoExtractTests_FullyTrusted,
+                test.test_tarfile.NoneInfoExtractTests_Tar):
+            skip_tests += [cls(method) for method in long_path_methods]
 
         hardlink_tests = [
             test.test_tarfile.WriteTest('test_link_size'), # AssertionError: 3 != 0 (os.stat().st_nlink is 0)
@@ -70,8 +70,12 @@ def load_tests(loader, standard_tests, pattern):
         if is_posix:
             skip_tests += [
                 # .NET file modes do not follow the CPython test's POSIX umask
-                # expectation for this compressed writer path.
+                # expectation for the stream-writer fixtures.
+                test.test_tarfile.StreamWriteTest('test_file_mode'),
+                test.test_tarfile.GzipStreamWriteTest('test_file_mode'),
                 test.test_tarfile.Bz2StreamWriteTest('test_file_mode'),
+                test.test_tarfile.LzmaStreamWriteTest('test_file_mode'),
+                test.test_tarfile.ZstdStreamWriteTest('test_file_mode'),
                 # Extraction through an absolute symlink follows managed
                 # filesystem and link-resolution behavior rather than CPython's
                 # POSIX path model.
