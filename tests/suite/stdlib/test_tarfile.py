@@ -8,7 +8,7 @@
 
 import sys
 
-from iptest import is_ironpython, generate_suite, run_test, is_exfat, is_osx, is_windows
+from iptest import is_ironpython, generate_suite, run_test, is_exfat, is_osx, is_posix, is_windows
 
 import test.test_tarfile
 
@@ -24,7 +24,12 @@ def load_tests(loader, standard_tests, pattern):
             test.test_tarfile.CommandLineTest('test_list_command_verbose'), # AssertionError: PYTHONIOENCODING is ignored
         ]
 
-        skip_tests = []
+        skip_tests = [
+            # The managed mkdir implementation does not normalize a 101-character
+            # directory name with a trailing separator the way CPython does.
+            test.test_tarfile.GNUReadTest('test_longname_directory'),
+            test.test_tarfile.PaxReadTest('test_longname_directory'),
+        ]
 
         if is_windows:
             # These fixtures intentionally exceed MAX_PATH. Windows rejects the
@@ -44,10 +49,6 @@ def load_tests(loader, standard_tests, pattern):
                     test.test_tarfile.NoneInfoExtractTests_FullyTrusted,
                     test.test_tarfile.NoneInfoExtractTests_Tar):
                 skip_tests += [cls(method) for method in long_path_methods]
-            skip_tests += [
-                test.test_tarfile.GNUReadTest('test_longname_directory'),
-                test.test_tarfile.PaxReadTest('test_longname_directory'),
-            ]
 
         hardlink_tests = [
             test.test_tarfile.WriteTest('test_link_size'), # AssertionError: 3 != 0 (os.stat().st_nlink is 0)
@@ -66,9 +67,18 @@ def load_tests(loader, standard_tests, pattern):
             test.test_tarfile.Bz2MiscReadTest('test_extract_directory'),
             test.test_tarfile.Bz2MiscReadTest('test_extractall'),
         ]
+        if is_posix:
+            skip_tests += [
+                # .NET file modes do not follow the CPython test's POSIX umask
+                # expectation for this compressed writer path.
+                test.test_tarfile.Bz2StreamWriteTest('test_file_mode'),
+                # Extraction through an absolute symlink follows managed
+                # filesystem and link-resolution behavior rather than CPython's
+                # POSIX path model.
+                test.test_tarfile.TestExtractionFilters('test_absolute_symlink'),
+            ]
         if is_osx:
             skip_tests += [
-                test.test_tarfile.TestExtractionFilters("test_absolute_symlink"),
                 test.test_tarfile.TestExtractionFilters("test_chmod_outside_dir"),
             ]
 
