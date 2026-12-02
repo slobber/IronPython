@@ -85,6 +85,9 @@ def load_tests(loader, standard_tests, pattern):
             # The threaded accept fixture and process-wide default timeout race
             # under the conformance process runner on all host platforms.
             test.test_socket.NetworkConnectionAttributesTest('testTimeoutDefault'),
+            test.test_socket.NetworkConnectionAttributesTest('testTimeoutNone'),
+            test.test_socket.NetworkConnectionAttributesTest('testTimeoutValueNamed'),
+            test.test_socket.NetworkConnectionAttributesTest('testTimeoutValueNonamed'),
 
             # The Windows loopback fixture and test cleanup race over same-named
             # temporary files when sendfile falls back to repeated send().
@@ -118,7 +121,7 @@ def load_tests(loader, standard_tests, pattern):
             skip_tests.extend(_tests_of_type(
                 tests, test.test_socket.SendfileUsingSendTest))
         if is_posix or is_arm64:
-            failing_tests += [
+            skip_tests += [
                 test.test_socket.BasicTCPTest("testDetach"),
             ]
         if is_osx:

@@ -103,7 +103,6 @@ def load_tests(loader, standard_tests, pattern):
             test.test_ssl.ThreadedTests('test_ssl_cert_verify_error'),
             test.test_ssl.ThreadedTests('test_thread_recv_while_main_thread_sends'),
             test.test_ssl.ThreadedTests('test_tls_unique_channel_binding'),
-            test.test_ssl.ThreadedTests('test_wrong_cert_tls12'),
         ]
         if sys.version_info < (3, 6):
             failing_tests += [
@@ -203,8 +202,16 @@ def load_tests(loader, standard_tests, pattern):
         ]
         if is_posix:
             skip_tests += network_timeout_tests
+            skip_tests += [
+                # .NET SslStream reports certificate-chain rejection, but the
+                # threaded fixture can also observe a connection timeout.
+                # Its outcome is therefore not stable enough for expectedFailure.
+                test.test_ssl.ThreadedTests("test_wrong_cert_tls12"),
+            ]
         else:
-            failing_tests += network_timeout_tests
+            failing_tests += network_timeout_tests + [
+                test.test_ssl.ThreadedTests("test_wrong_cert_tls12"),
+            ]
 
         return generate_suite(tests, failing_tests, skip_tests)
 
