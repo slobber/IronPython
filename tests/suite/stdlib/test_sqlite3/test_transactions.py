@@ -2,12 +2,20 @@
 ## Run CPython's sqlite3 transaction tests with exact IronPython waivers.
 ##
 
+import os
+
 from iptest import generate_suite, is_ironpython, run_test
 
 import test.test_sqlite3.test_transactions as _test
 
 
 def load_tests(loader, standard_tests, pattern):
+    if is_ironpython:
+        # SQLite child modules share a fixed TESTFN otherwise. Managed SQLite
+        # can release a closed database slightly after close() returns, so give
+        # transaction tests a process-unique file when windows overlap in CI.
+        _test.TESTFN = f"@test_sqlite3_transactions_{os.getpid()}"
+
     tests = loader.loadTestsFromModule(_test, pattern=pattern)
     if is_ironpython:
         failing_tests = [

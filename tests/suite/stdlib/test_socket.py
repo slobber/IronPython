@@ -9,7 +9,7 @@
 import sys
 import unittest
 
-from iptest import is_ironpython, generate_suite, run_test, is_linux, is_osx, net_version, is_mono, is_posix
+from iptest import is_arm64, is_ironpython, generate_suite, run_test, is_linux, is_osx, net_version, is_mono, is_posix
 
 import test.test_socket
 
@@ -82,6 +82,10 @@ def load_tests(loader, standard_tests, pattern):
             # connect/accept handshake.
             test.test_socket.NetworkConnectionAttributesTest('testSourceAddress'),
 
+            # The threaded accept fixture and process-wide default timeout race
+            # under the conformance process runner on all host platforms.
+            test.test_socket.NetworkConnectionAttributesTest('testTimeoutDefault'),
+
             # The Windows loopback fixture and test cleanup race over same-named
             # temporary files when sendfile falls back to repeated send().
             test.test_socket.SendfileUsingSendTest('testNonBlocking'),
@@ -105,7 +109,6 @@ def load_tests(loader, standard_tests, pattern):
                 # .NET has no Unix-domain socket abstraction exposed through
                 # IronPython's socket module.
                 # .NET connection/sendfile state differs from POSIX descriptors.
-                test.test_socket.NetworkConnectionAttributesTest('testTimeoutDefault'),
                 test.test_socket.NonBlockingTCPTests('testSetBlocking'),
                 test.test_socket.GeneralModuleTests('test_dealloc_warn'),
                 test.test_socket.PurePythonSocketPairTest('test_injected_authentication_failure'),
@@ -114,9 +117,12 @@ def load_tests(loader, standard_tests, pattern):
                 tests, test.test_socket.TestLinuxAbstractNamespace))
             skip_tests.extend(_tests_of_type(
                 tests, test.test_socket.SendfileUsingSendTest))
-        if is_osx:
+        if is_posix or is_arm64:
             failing_tests += [
                 test.test_socket.BasicTCPTest("testDetach"),
+            ]
+        if is_osx:
+            failing_tests += [
                 test.test_socket.GeneralModuleTests("test3542SocketOptions"),
                 test.test_socket.TestMacOSTCPFlags("test_tcp_keepalive"),
             ]

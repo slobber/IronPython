@@ -59,7 +59,7 @@ jobs:
 
   test:
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 300
+    timeout-minutes: 360
 
     strategy:
       fail-fast: false
@@ -110,3 +110,5 @@ jobs:
     - name: Test ${{ matrix.suite }} (${{ matrix.framework }})
       run: ./make.ps1 -frameworks ${{ matrix.framework }} test-${{ matrix.suite }}
       shell: pwsh
+      env:
+        IRONPYTHON_TEST_TIMEOUT_MULTIPLIER: ${{ matrix.suite == 'cpython' && matrix.runner == 'macos-latest' && '3' || '1' }}

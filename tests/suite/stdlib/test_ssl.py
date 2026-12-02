@@ -98,7 +98,6 @@ def load_tests(loader, standard_tests, pattern):
             test.test_ssl.ThreadedTests('test_min_max_version_tlsv1_1'),
             test.test_ssl.ThreadedTests('test_min_max_version_tlsv1_2'),
             test.test_ssl.ThreadedTests('test_no_legacy_server_connect'),
-            test.test_ssl.ThreadedTests('test_recv_into_buffer_protocol_len'),
             test.test_ssl.ThreadedTests('test_server_sigalgs'),
             test.test_ssl.ThreadedTests('test_server_sigalgs_mismatch'),
             test.test_ssl.ThreadedTests('test_ssl_cert_verify_error'),
@@ -200,6 +199,7 @@ def load_tests(loader, standard_tests, pattern):
             test.test_ssl.SimpleBackgroundTests("test_get_server_certificate_sni"),
             test.test_ssl.SimpleBackgroundTests("test_get_server_certificate_timeout"),
             test.test_ssl.ThreadedTests("test_PROTOCOL_TLS"),
+            test.test_ssl.ThreadedTests("test_recv_into_buffer_protocol_len"),
         ]
         if is_posix:
             skip_tests += network_timeout_tests

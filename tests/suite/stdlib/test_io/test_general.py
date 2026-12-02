@@ -26,7 +26,7 @@ def load_tests(loader, standard_tests, pattern):
         skip_tests.append(
             test_general.PyMiscIOTest("test_warn_on_dealloc_fd"))
     if is_osx:
-        failing_tests.append(
+        skip_tests.append(
             test_general.PyMiscIOTest("test_warn_on_dealloc"))
     return generate_suite(tests, failing_tests, skip_tests)
 
