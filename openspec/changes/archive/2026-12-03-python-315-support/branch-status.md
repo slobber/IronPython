@@ -88,14 +88,15 @@ Do not reuse:
 
 ## Final conformance
 
-Completed on 2026-12-03 with:
+Completed on 2026-12-04 with:
 
-- Main repository HEAD `f9ae3a13e8804a9f02dfaf1f2303a311b290113b`.
+- Main repository validated code HEAD
+  `a0dde5a5acc3d8c112bea04814b8112789e0451c`.
 - `IronPython.StdLib` at
-  `ad6a82ba45e113b544f7f3cb1ce6a8b9fe6d166f` on
+  `43be43af633ec59f72bad1d56f8e780c283d14ae` on
   `codex/python-3.15.2-final`.
 - DLR at `731eb5768abd1dd6f08aa7258662c06c81b5e603`.
-- GitHub Actions run `47044603778`: 35/35 jobs successful.
+- GitHub Actions run `47194398436`: 35/35 jobs successful.
 
 The run covers every supported platform and architecture under both target
 frameworks:
@@ -117,16 +118,21 @@ Final Windows x64 full-suite validation was run serially:
 - `net10.0`: 832 modules, 351 passed, 0 failed, 481 skipped.
 - `net11.0`: 832 modules, 351 passed, 0 failed, 481 skipped.
 
-Two resource-sensitive full-suite cases were handled without broad ignores or
-runtime waivers:
+Resource-sensitive full-suite cases were handled without broad ignores:
 
 - `CPython.test_operator` received a module-specific five-minute timeout after
   its 112 tests passed in 129.8 seconds on the first saturated Windows CI run,
   exceeding the previous two-minute default.
-- `CPython.test_range` exceeded its existing five-minute timeout once while ten
-  concurrent CPython jobs were running on Ubuntu net11. The same module passed
-  locally in both frameworks and passed its targeted Ubuntu CI rerun; no waiver
-  or source change was added.
+- `CPython.test_range` now uses process isolation so its iterator matrix does
+  not inherit accumulated full-suite GC pressure.
+- `CPython.test_winsound` now uses process isolation with a five-minute timeout
+  for headless Windows runners that can stall audio API calls.
+- `CPython.test_timeout.TCPTimeoutTestCase.testAcceptTimeout` is skipped for
+  IronPython because managed socket timeout granularity can round to ten
+  seconds; the remaining timeout operations continue to run.
+- A deterministic `SetStorage` regression found by
+  `test_dict.test_items_symmetric_difference` was fixed by rehashing before
+  retrying inserts after tombstones fill an open-addressed table.
 
 The OpenSpec change is archived at
 `openspec/changes/archive/2026-12-03-python-315-support`.
