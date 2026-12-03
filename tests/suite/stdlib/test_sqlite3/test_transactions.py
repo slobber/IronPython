@@ -4,6 +4,7 @@
 
 import os
 import time
+from itertools import count
 
 from iptest import generate_suite, is_ironpython, run_test
 
@@ -17,6 +18,8 @@ def load_tests(loader, standard_tests, pattern):
         # transaction tests a process-unique file when windows overlap in CI.
         _test.TESTFN = f"@test_sqlite3_transactions_{os.getpid()}"
         _original_unlink = _test.unlink
+        _original_setup = _test.TransactionTests.setUp
+        _file_counter = count()
 
         def _unlink_with_retry(path, *args, **kwargs):
             for attempt in range(20):
@@ -28,6 +31,13 @@ def load_tests(loader, standard_tests, pattern):
                     time.sleep(0.05)
 
         _test.unlink = _unlink_with_retry
+
+        def _set_up_with_unique_testfn(self):
+            _test.TESTFN = (
+                f"@test_sqlite3_transactions_{os.getpid()}_{next(_file_counter)}")
+            _original_setup(self)
+
+        _test.TransactionTests.setUp = _set_up_with_unique_testfn
 
     tests = loader.loadTestsFromModule(_test, pattern=pattern)
     if is_ironpython:
