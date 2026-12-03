@@ -62,12 +62,12 @@ For more information see the [.NET Foundation Code of Conduct](https://dotnetfou
 
 ## State of the Project
 
-This repository is migrating directly to final CPython 3.15.2 semantics. The
-migration is in progress; the presence of Python 3.15 version metadata does not
-yet mean that the interpreter is fully compatible.
+This repository targets final CPython 3.15.2 semantics. The migration release
+gates cover the five supported platform/architecture combinations under
+`net10.0` and `net11.0`.
 
-- [OpenSpec change](openspec/changes/python-315-support/proposal.md)
-- [Migration task list](openspec/changes/python-315-support/tasks.md)
+- [OpenSpec change](openspec/changes/archive/2026-12-03-python-315-support/proposal.md)
+- [Migration task list](openspec/changes/archive/2026-12-03-python-315-support/tasks.md)
 - [Python 3.15 feature matrix](docs/python-3.15-migration-matrix.md)
 - [Phase 0 baseline](docs/python-3.15-phase0-baseline.md)
 

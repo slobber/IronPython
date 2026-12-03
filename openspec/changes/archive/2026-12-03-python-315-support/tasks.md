@@ -333,10 +333,10 @@
 
 ## 19. Final conformance and release
 
-- [ ] 19.1 Run the complete applicable CPython 3.15.2 suite on every platform.
-- [ ] 19.2 Resolve all non-waived failures and skips.
+- [x] 19.1 Run the complete applicable CPython 3.15.2 suite on every platform.
+- [x] 19.2 Resolve all non-waived failures and skips.
 - [x] 19.3 Review every waiver for category, owner, issue, and expiry.
-- [ ] 19.4 Verify all required x64/arm64 builds and tests.
+- [x] 19.4 Verify all required x64/arm64 builds and tests.
 - [x] 19.5 Verify deterministic source-generator output; two full rebuilds
   produce byte-identical generated files for net10 and net11.
 - [x] 19.6 Build and test `CyberStone.IronPython` NuGet packages.
@@ -345,4 +345,4 @@
 - [x] 19.9 Verify installer and archive packages for the supported matrix.
 - [x] 19.10 Remove all migration-only switches and compatibility shims.
 - [x] 19.11 Update all public documentation and support declarations.
-- [ ] 19.12 Mark the OpenSpec change complete and archive it.
+- [x] 19.12 Mark the OpenSpec change complete and archive it.

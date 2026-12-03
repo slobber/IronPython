@@ -48,7 +48,7 @@ Do not reuse:
 - [x] 3.8 Compatibility boundaries and unsupported C extensions are documented.
 - [x] 3.9 NumSharp/.NET numerical interop is documented as the supported path.
 - [x] 4.1-4.14 The Python 3.15 standard-library branch is reused and pinned at
-  `ae992d2b7d1b609f863bb06f7866a08890808da7`.
+  `ad6a82ba45e113b544f7f3cb1ce6a8b9fe6d166f`.
 - [x] 5.1 In-scope and waiver categories are defined.
 - [x] 5.2 The machine-readable CPython baseline points at `v3.15.2`.
 - [x] 5.3 The Pyright and CPython revisions are pinned without PEG/ASDL inputs.
@@ -86,9 +86,54 @@ Do not reuse:
   operators, `operator` functions, and unsupported-operand diagnostics are
   covered by the restored runtime test.
 
-## Local Windows validation
+## Final conformance
 
-Current clean-branch checkpoint (`4d665abb`):
+Completed on 2026-12-03 with:
+
+- Main repository HEAD `f9ae3a13e8804a9f02dfaf1f2303a311b290113b`.
+- `IronPython.StdLib` at
+  `ad6a82ba45e113b544f7f3cb1ce6a8b9fe6d166f` on
+  `codex/python-3.15.2-final`.
+- DLR at `731eb5768abd1dd6f08aa7258662c06c81b5e603`.
+- GitHub Actions run `47044603778`: 35/35 jobs successful.
+
+The run covers every supported platform and architecture under both target
+frameworks:
+
+- `windows-latest` x64;
+- `windows-11-arm` arm64;
+- `ubuntu-latest` x64;
+- `ubuntu-24.04-arm` arm64;
+- `macos-latest` arm64.
+
+Each platform/framework combination runs the `test-cpython`,
+`test-ironpython`, and `test-cs` gates independently. The CPython gate
+discovers all 832 applicable modules; intentional platform, implementation,
+and capability exclusions remain classified in
+`tests/IronPython.Tests/Cases/CPythonCasesManifest.ini`.
+
+Final Windows x64 full-suite validation was run serially:
+
+- `net10.0`: 832 modules, 351 passed, 0 failed, 481 skipped.
+- `net11.0`: 832 modules, 351 passed, 0 failed, 481 skipped.
+
+Two resource-sensitive full-suite cases were handled without broad ignores or
+runtime waivers:
+
+- `CPython.test_operator` received a module-specific five-minute timeout after
+  its 112 tests passed in 129.8 seconds on the first saturated Windows CI run,
+  exceeding the previous two-minute default.
+- `CPython.test_range` exceeded its existing five-minute timeout once while ten
+  concurrent CPython jobs were running on Ubuntu net11. The same module passed
+  locally in both frameworks and passed its targeted Ubuntu CI rerun; no waiver
+  or source change was added.
+
+The OpenSpec change is archived at
+`openspec/changes/archive/2026-12-03-python-315-support`.
+
+## Historical local Windows validation
+
+Historical clean-branch checkpoint (`4d665abb`):
 
 - `net10.0` and `net11.0` test assemblies build successfully on Windows x64.
 - `CPython.test_binascii` passes 237 tests with 17 skipped on both frameworks.
@@ -96,10 +141,10 @@ Current clean-branch checkpoint (`4d665abb`):
   `int.from_bytes` inputs and can import `urllib.parse`.
 - Windows `_overlapped` startup now accepts CPython's `INFINITE` value, and
   `_winapi.INFINITE` is exposed as the unsigned sentinel.
-- Remaining release blockers are not waived: legacy IronPython module tests
-  lose module globals after repeated in-process execution, and four
-  `test_asyncio.test_waitfor` cases still differ. Tasks 19.1, 19.2, 19.4, and
-  19.12 therefore remain open.
+- At this earlier checkpoint, legacy IronPython module tests lost module
+  globals after repeated in-process execution, and four
+  `test_asyncio.test_waitfor` cases still differed. Tasks 19.1, 19.2, 19.4,
+  and 19.12 were therefore still open.
 
 Encoding behavior was re-verified on Windows x64:
 
@@ -112,9 +157,9 @@ Encoding behavior was re-verified on Windows x64:
 The DLR/asyncio bridge now preserves nested await progress, asyncio
 current-task context, one-shot await exception delivery, and `sleep(0)` turn
 semantics. All 50 non-cancellation `test_asyncio.test_queues` cases pass on
-Windows x64; 9 cancellation-race cases still fail or hang when a queued result
-and Task cancellation are delivered in the same event-loop turn. These remain
-the active blocker for tasks 19.1 and 19.2.
+Windows x64; at that time 9 cancellation-race cases still failed or hung when a
+queued result and Task cancellation were delivered in the same event-loop turn.
+Those cases were the active blocker for tasks 19.1 and 19.2 at that checkpoint.
 
 Last full `net10.0` IronPython regression pass on 2026-11-28:
 
@@ -159,7 +204,7 @@ Last full `net10.0` IronPython regression pass on 2026-11-28:
 - [x] Sections 10-11 generated public AST and generated-parser cutover are
   rejected.
 
-## Next
+## Historical next steps
 
 1. Finish task 2 by moving supported TFMs and build/package targets to
    `net10.0` and `net11.0`.
@@ -185,5 +230,6 @@ Local Windows `net10.0` checkpoint on 2026-11-28:
   buffer-resize debug case, one file-level SyntaxWarning presentation case,
   and `yield` inside a formatted value.
 
-Do not mark tasks 19.1, 19.2, 19.4, or 19.12 complete until the remaining
-f-string cases and the full Windows framework/architecture matrix pass.
+The earlier checkpoint deferred tasks 19.1, 19.2, 19.4, and 19.12 until the
+f-string cases and full platform matrix passed. The final conformance section
+above records that completion.
