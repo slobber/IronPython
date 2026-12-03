@@ -14,6 +14,25 @@ import sys
 from iptest import IronPythonTestCase, is_cli, big, path_modifier, run_test, skipUnlessIronPython, source_root
 
 class DictTest(IronPythonTestCase):
+    def test_items_symmetric_difference_rehashes_saturated_storage(self):
+        left = {
+            0: 2, 1: 1, 3: 0, 4: 0, 5: 1, 7: 2,
+            11: 0, 12: 2, 15: 1, 17: 1, 19: 2,
+        }
+        right = {
+            1: 1, 2: 1, 3: 2, 5: 1, 7: 2, 10: 2,
+            12: 1, 13: 2, 15: 1, 17: 1, 19: 1,
+        }
+
+        self.assertEqual(
+            left.items() ^ right.items(),
+            {
+                (0, 2), (2, 1), (3, 0), (3, 2),
+                (4, 0), (10, 2), (11, 0), (12, 1),
+                (12, 2), (13, 2), (19, 1), (19, 2),
+            },
+        )
+
     def test_sanity(self):
         items = 0
 

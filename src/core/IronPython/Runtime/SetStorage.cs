@@ -218,7 +218,12 @@ namespace IronPython.Runtime {
                     return;
                 }
             }
-            throw PythonOps.RuntimeError("set changed size during iteration");
+
+            // Tombstones can fill a table even when its live element count is
+            // below the load factor. Rehash before retrying so symmetric
+            // difference updates can continue inserting into the clone.
+            Grow();
+            AddOrRemoveWorker(item, hashCode);
         }
 
         /// <summary>
