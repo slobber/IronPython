@@ -6477,9 +6477,7 @@ namespace IronPython.Runtime.Operations {
 
         public static List<FunctionStack> PushFrame(CodeContext/*!*/ context, FunctionCode function) {
             List<FunctionStack> stack = GetFunctionStack();
-            lock (stack) {
-                stack.Add(new FunctionStack(context, function));
-            }
+            stack.Add(new FunctionStack(context, function));
             return stack;
         }
 
@@ -6488,29 +6486,22 @@ namespace IronPython.Runtime.Operations {
             if (stack is null) {
                 return;
             }
-            lock (stack) {
-                if (stack.Count == 0) {
-                    return;
-                }
-                int index = stack.Count - 1;
-                FunctionStack current = stack[index];
-                if (current.Context is null || current.Code is null) {
-                    return;
-                }
-                if (current.Frame is not null) {
-                    current.Frame._lineNo = line;
-                }
-                try {
-                    stack[index] = new FunctionStack(
-                        current.Context,
-                        current.Code,
-                        current.Frame,
-                        line);
-                } catch (ArgumentOutOfRangeException) {
-                    // Line tracking is best-effort when a suspended frame is
-                    // moving between managed threads.
-                }
+            if (stack.Count == 0) {
+                return;
             }
+            int index = stack.Count - 1;
+            FunctionStack current = stack[index];
+            if (current.Context is null || current.Code is null) {
+                return;
+            }
+            if (current.Frame is not null) {
+                current.Frame._lineNo = line;
+            }
+            stack[index] = new FunctionStack(
+                current.Context,
+                current.Code,
+                current.Frame,
+                line);
         }
 
         /// <summary>
@@ -6520,30 +6511,22 @@ namespace IronPython.Runtime.Operations {
         ///   Generated code calls this only in debug builds. In release builds it removes the top entry itself, without checking.
         /// </remarks>
         public static void PopFrame(CodeContext/*!*/ context, FunctionCode function, List<FunctionStack> stack) {
-            lock (stack) {
-                int index = stack.Count - 1;
-                while (index >= 0
-                    && (stack[index].Code != function || stack[index].Context != context)) {
-                    index--;
-                }
-                Debug.Assert(index >= 0, "the frame being removed should exist on the stack");
-                if (index >= 0) {
-                    // Completed nested scopes should already be gone. Remove any stale entries
-                    // they left behind so the caller restores the frame stack it started with.
-                    try {
-                        stack.RemoveRange(index, stack.Count - index);
-                    } catch (ArgumentException) {
-                        // Suspended frames can move while generated code unwinds.
-                    }
-                }
+            int index = stack.Count - 1;
+            while (index >= 0
+                && (stack[index].Code != function || stack[index].Context != context)) {
+                index--;
+            }
+            Debug.Assert(index >= 0, "the frame being removed should exist on the stack");
+            if (index >= 0) {
+                // Completed nested scopes should already be gone. Remove any stale entries
+                // they left behind so the caller restores the frame stack it started with.
+                stack.RemoveRange(index, stack.Count - index);
             }
         }
 
         public static void PopFrameTop(List<FunctionStack> stack) {
-            lock (stack) {
-                if (stack.Count > 0) {
-                    stack.RemoveAt(stack.Count - 1);
-                }
+            if (stack.Count > 0) {
+                stack.RemoveAt(stack.Count - 1);
             }
         }
 

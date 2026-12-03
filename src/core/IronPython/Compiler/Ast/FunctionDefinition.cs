@@ -885,9 +885,12 @@ namespace IronPython.Compiler.Ast {
 
             List<MSAst.Expression> statements = new List<MSAst.Expression>();
 
-            // Add beginning sequence point: the location of the 'call' trace event. Async functions included, since this is their body too;
-            // their outer factory, which only creates the coroutine, is not traced (as in CPython).
-            statements.Add(MakeFunctionEntrySequencePoint(StartIndex));
+            // The entry sequence point is only observable while tracing. Adding it to
+            // the normal compilation path makes every function call pay frame/line
+            // bookkeeping even when settrace is inactive.
+            if (GlobalParent.PyContext.EnableTracing) {
+                statements.Add(MakeFunctionEntrySequencePoint(StartIndex));
+            }
 
 
             // Whether the body runs in a PythonGenerator, which drives it through the generator rewriter's state machine.
