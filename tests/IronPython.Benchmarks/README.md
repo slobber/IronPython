@@ -37,6 +37,12 @@ Run only parser and compilation benchmarks:
 dotnet run --project tests/IronPython.Benchmarks -c Release -f net10.0 -- --job short --filter "*ParserBenchmarks*|*CompilationBenchmarks*"
 ```
 
+Run the public `ast.parse`, `compile`, and execution workloads:
+
+```powershell
+dotnet run --project tests/IronPython.Benchmarks -c Release -f net10.0 -- --job short --filter "*PublicApiBenchmarks*"
+```
+
 Cold-start samples launch a fresh `ipy.dll` process for every sample:
 
 ```powershell
