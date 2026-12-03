@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Dynamic;
@@ -366,6 +367,9 @@ namespace IronPython.Modules {
 
             private static readonly object DeletedField =
                 new DeletedFieldValue();
+            private static readonly ConcurrentDictionary<
+                (Type Type, string Name),
+                System.Reflection.PropertyInfo> PropertyCache = new();
 
             protected int? _lineno; // both lineno and col_offset are expected to be int, in cpython anything is accepted
             protected int? _col_offset;
@@ -436,7 +440,7 @@ namespace IronPython.Modules {
                     EnsureCustomAttributes()[name] = value;
                     return;
                 }
-                var property = GetType().GetProperty(name);
+                var property = GetCachedProperty(name);
                 if (property is not null
                     && property.CanWrite) {
                     try {
@@ -457,7 +461,7 @@ namespace IronPython.Modules {
             public void __delattr__(CodeContext context, string name) {
                 if (_customAttributes is not null
                         && _customAttributes.ContainsKey(name)
-                    || GetType().GetProperty(name) is not null) {
+                    || GetCachedProperty(name) is not null) {
                     EnsureCustomAttributes()[name] = DeletedField;
                     return;
                 }
@@ -846,7 +850,7 @@ namespace IronPython.Modules {
                         name,
                         value);
                 System.Reflection.PropertyInfo property =
-                    GetType().GetProperty(name);
+                    GetCachedProperty(name);
                 if (property is not null) {
                     try {
                         property.SetValue(this, value, null);
@@ -878,7 +882,7 @@ namespace IronPython.Modules {
                 }
 
                 System.Reflection.MemberInfo member =
-                    GetType().GetProperty(name) is System.Reflection.PropertyInfo property
+                    GetCachedProperty(name) is System.Reflection.PropertyInfo property
                         ? property
                         : GetType().GetField(name);
                 if (member is System.Reflection.PropertyInfo memberProperty) {
@@ -897,6 +901,20 @@ namespace IronPython.Modules {
 
                 value = null;
                 return false;
+            }
+
+            private System.Reflection.PropertyInfo GetCachedProperty(
+                string name) {
+                var key = (GetType(), name);
+                if (PropertyCache.TryGetValue(key, out var property)) {
+                    return property;
+                }
+
+                property = key.Item1.GetProperty(name);
+                if (property is not null) {
+                    PropertyCache.TryAdd(key, property);
+                }
+                return property;
             }
 
             private string GetDisplayTypeName(

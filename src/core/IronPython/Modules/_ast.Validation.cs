@@ -29,6 +29,15 @@ namespace IronPython.Modules {
                 "rest",
             };
 
+        private static readonly HashSet<string> ConstantIdentifierFields =
+            new(StringComparer.Ordinal) {
+                "arg",
+                "asname",
+                "attr",
+                "id",
+                "name",
+            };
+
         internal static void Validate(_ast.AST root) {
             EnsureNoAbstractNodes(
                 root,
@@ -849,13 +858,8 @@ namespace IronPython.Modules {
             }
 
             if (value is string name) {
-                string normalizedName = name.Normalize(
-                    NormalizationForm.FormKC);
-                if (normalizedName is "True" or "False" or "None") {
-                    throw PythonOps.ValueError(
-                        "identifier field can't represent '{0}' constant",
-                        normalizedName);
-                }
+                ThrowIfConstantIdentifier(
+                    NormalizeIdentifierName(name));
                 return;
             }
 
@@ -881,11 +885,33 @@ namespace IronPython.Modules {
             object value) {
             if (IdentifierFields.Contains(fieldName)
                 && value is string name) {
+                string normalizedName = NormalizeIdentifierName(name);
+                if (ConstantIdentifierFields.Contains(fieldName)) {
+                    ThrowIfConstantIdentifier(normalizedName);
+                }
                 return string.Intern(
-                    name.Normalize(
-                        NormalizationForm.FormKC));
+                    normalizedName);
             }
             return value;
+        }
+
+        private static string NormalizeIdentifierName(string name) {
+            foreach (char ch in name) {
+                if (ch > 0x7f) {
+                    return name.Normalize(
+                        NormalizationForm.FormKC);
+                }
+            }
+            return name;
+        }
+
+        private static void ThrowIfConstantIdentifier(
+            string normalizedName) {
+            if (normalizedName is "True" or "False" or "None") {
+                throw PythonOps.ValueError(
+                    "identifier field can't represent '{0}' constant",
+                    normalizedName);
+            }
         }
 
         internal static void NormalizeIdentifierFields(
@@ -901,22 +927,18 @@ namespace IronPython.Modules {
                 }
                 foreach (object field in node._fields) {
                     if (field is not string fieldName
-                        || !PythonOps.TryGetBoundAttr(
-                            DefaultContext.Default,
-                            node,
+                        || !node.TryGetFieldValue(
                             fieldName,
                             out object? value)) {
                         continue;
                     }
 
                     if (IdentifierFields.Contains(fieldName)
-                        && value is string name) {
+                        && value is string) {
                         node.SetFieldValue(
                             DefaultContext.Default,
                             fieldName,
-                            NormalizeIdentifierValue(
-                                fieldName,
-                                name));
+                            value);
                     }
 
                     if (value is _ast.AST child) {

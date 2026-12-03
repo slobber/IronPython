@@ -257,6 +257,32 @@ namespace IronPython.Tests {
         }
 
         [Test]
+        public void AstParseValidatesNormalizedIdentifiers() {
+            ScriptEngine engine = PythonTestEngine.Create();
+            ScriptScope scope = engine.CreateScope();
+            engine.Execute(
+                "import ast\n" +
+                "ascii_tree = ast.parse('value = 1')\n" +
+                "unicode_tree = ast.parse('变量 = 1')\n" +
+                "identifier_ok = (\n" +
+                "    ascii_tree.body[0].targets[0].id == 'value'\n" +
+                "    and unicode_tree.body[0].targets[0].id == '变量'\n" +
+                ")\n" +
+                "try:\n" +
+                "    ast.parse('Ｔｒｕｅ = 1')\n" +
+                "except ValueError as error:\n" +
+                "    rejected_ok = str(error) == (\n" +
+                "        \"identifier field can't represent 'True' constant\"\n" +
+                "    )\n" +
+                "else:\n" +
+                "    rejected_ok = False\n",
+                scope);
+
+            Assert.That(scope.GetVariable<bool>("identifier_ok"), Is.True);
+            Assert.That(scope.GetVariable<bool>("rejected_ok"), Is.True);
+        }
+
+        [Test]
         public void ExposesSubprocessStartupFlags() {
             ScriptEngine engine = PythonTestEngine.Create();
             ScriptScope scope = engine.CreateScope();
