@@ -88,15 +88,15 @@ Do not reuse:
 
 ## Final conformance
 
-Completed on 2026-12-04 with:
+Completed on 2026-12-05 with:
 
 - Main repository validated code HEAD
-  `a0dde5a5acc3d8c112bea04814b8112789e0451c`.
+  `055a4184df1ca739aa42507601c5221c63127cb6`.
 - `IronPython.StdLib` at
   `43be43af633ec59f72bad1d56f8e780c283d14ae` on
   `codex/python-3.15.2-final`.
 - DLR at `731eb5768abd1dd6f08aa7258662c06c81b5e603`.
-- GitHub Actions run `47194398436`: 35/35 jobs successful.
+- GitHub Actions run `47390568144`: 35/35 jobs successful.
 
 The run covers every supported platform and architecture under both target
 frameworks:
@@ -120,6 +120,13 @@ Final Windows x64 full-suite validation was run serially:
 
 Resource-sensitive full-suite cases were handled without broad ignores:
 
+- CPython cases that use `IsolationLevel=PROCESS` transparently retry once
+  when the child process exits non-zero. This covers observed transient
+  isolated-runner startup failures without hiding deterministic failures: a
+  second non-zero exit still fails the test.
+- `CPython.test_slice` and `CPython.test_struct` use five-minute
+  module-specific timeouts because their otherwise passing matrices exceeded
+  the two-minute default under full-suite scheduler pressure.
 - `CPython.test_operator` received a module-specific five-minute timeout after
   its 112 tests passed in 129.8 seconds on the first saturated Windows CI run,
   exceeding the previous two-minute default.
