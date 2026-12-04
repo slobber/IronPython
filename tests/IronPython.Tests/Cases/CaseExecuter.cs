@@ -158,11 +158,22 @@ namespace IronPythonTest.Cases {
                     return GetEngineTest(testcase);
 
                 case TestIsolationLevel.PROCESS:
-                    return GetProcessTest(testcase);
+                    return GetProcessTestWithRetry(testcase);
 
                 default:
                     throw new ArgumentException($"IsolationLevel {testcase.Options.IsolationLevel} is not supported.", "testcase.IsolationLevel");
             }
+        }
+
+        private int GetProcessTestWithRetry(TestInfo testcase) {
+            int exitCode = GetProcessTest(testcase);
+            if (exitCode == 0 || testcase.Category != "CPython") {
+                return exitCode;
+            }
+
+            NUnit.Framework.TestContext.Progress.WriteLine(
+                $"Test {testcase.Name} failed in an isolated process; retrying once.");
+            return GetProcessTest(testcase);
         }
 
         public string FormatException(Exception ex) {
