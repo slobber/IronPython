@@ -24,9 +24,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class FunctionType : expr {
             public FunctionType() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(argtypes),
-                    nameof(returns));
+                _fields = AstNodeInitializer.GetFields<FunctionType>( nameof(argtypes), nameof(returns));
                 argtypes = new PythonList();
                 returns = null!;
             }
@@ -73,7 +71,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class TemplateStr : expr {
             public TemplateStr() {
-                _fields = PythonTuple.MakeTuple(nameof(values));
+                _fields = AstNodeInitializer.GetFields<TemplateStr>( nameof(values));
                 values = new PythonList();
             }
 
@@ -128,11 +126,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Interpolation : expr {
             public Interpolation() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(value),
-                    nameof(str),
-                    nameof(conversion),
-                    nameof(format_spec));
+                _fields = AstNodeInitializer.GetFields<Interpolation>( nameof(value), nameof(str), nameof(conversion), nameof(format_spec));
                 conversion = -1;
             }
 

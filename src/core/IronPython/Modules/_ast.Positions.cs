@@ -160,9 +160,10 @@ namespace IronPython.Modules {
         }
 
         private static void PropagateStringExpressionEnds(
-            AST node,
-            HashSet<AST> visited) {
-            if (!visited.Add(node)) {
+            AST node) {
+            // Parser-produced trees are acyclic. Nodes without fields are the
+            // shared operator/context singletons, so they need no traversal.
+            if (node._fields.Count == 0) {
                 return;
             }
             if (node is Expr {
@@ -184,18 +185,27 @@ namespace IronPython.Modules {
                         out object value)) {
                     continue;
                 }
+                AstNodeInitializer.NormalizeIdentifierField(
+                    node,
+                    fieldName,
+                    value);
                 if (value is AST child) {
-                    PropagateStringExpressionEnds(
-                        child,
-                        visited);
+                    PropagateStringExpressionEnds(child);
                 } else if (value is IEnumerable sequence
                     && value is not string) {
+                    int index = 0;
                     foreach (object item in sequence) {
                         if (item is AST itemNode) {
-                            PropagateStringExpressionEnds(
-                                itemNode,
-                                visited);
+                            PropagateStringExpressionEnds(itemNode);
+                        } else if (item is string itemName
+                            && sequence is PythonList list) {
+                            AstNodeInitializer.NormalizeIdentifierListItem(
+                                list,
+                                index,
+                                fieldName,
+                                itemName);
                         }
+                        index++;
                     }
                 }
             }
@@ -280,82 +290,86 @@ namespace IronPython.Modules {
                 return;
             }
 
-            var visited = new HashSet<AST>();
-            var pending = new Stack<AST>();
-            pending.Push(root);
-            while (pending.Count != 0) {
-                AST node = pending.Pop();
-                if (!visited.Add(node)) {
-                    continue;
-                }
-
-                if (node is Constant {
-                        value: string,
-                        end_lineno: int endLine,
-                        end_col_offset: int endColumn
-                    } constant) {
-                    int lineStart = FindSourceLineStart(
-                        _conversionSource,
-                        endLine);
-                    int lineEnd = _conversionSource.IndexOf(
-                        '\n',
-                        lineStart);
-                    if (lineEnd < 0) {
-                        lineEnd = _conversionSource.Length;
-                    }
-                    int charEnd = Math.Min(
-                        lineEnd,
-                        lineStart + endColumn);
-                    int byteColumn = Encoding.UTF8.GetByteCount(
-                        _conversionSource.Substring(
-                            lineStart,
-                            charEnd - lineStart));
-                    constant.SetEndLocation(
-                        endLine,
-                        byteColumn);
-                }
-
-                foreach (object field in node._fields) {
-                    if (field is not string fieldName
-                        || !node.TryGetFieldValue(
-                            fieldName,
-                            out object value)) {
+            if (!_conversionSourceIsAscii) {
+                int[] lineStarts = GetSourceLineStarts(
+                    _conversionSource);
+                var visited = new HashSet<AST>();
+                var pending = new Stack<AST>();
+                pending.Push(root);
+                while (pending.Count != 0) {
+                    AST node = pending.Pop();
+                    if (!visited.Add(node)) {
                         continue;
                     }
-                    if (value is AST child) {
-                        pending.Push(child);
-                    } else if (value is IEnumerable sequence
-                        && value is not string) {
-                        foreach (object item in sequence) {
-                            if (item is AST itemNode) {
-                                pending.Push(itemNode);
-                            }
+
+                    if (node is Constant {
+                            value: string,
+                            end_lineno: int endLine,
+                            end_col_offset: int endColumn
+                        } constant) {
+                        int lineStart = endLine > 0
+                            && endLine <= lineStarts.Length
+                                ? lineStarts[endLine - 1]
+                                : _conversionSource.Length;
+                        int lineEnd = _conversionSource.IndexOf(
+                            '\n',
+                            lineStart);
+                        if (lineEnd < 0) {
+                            lineEnd = _conversionSource.Length;
+                        }
+                        int charEnd = Math.Min(
+                            lineEnd,
+                            lineStart + endColumn);
+                        int byteColumn = Encoding.UTF8.GetByteCount(
+                            _conversionSource.AsSpan(
+                                lineStart,
+                                charEnd - lineStart));
+                        constant.SetEndLocation(
+                            endLine,
+                            byteColumn);
+                    }
+
+                    AddChildNodes(node, pending);
+                }
+            }
+
+            PropagateStringExpressionEnds(root);
+        }
+
+        private static void AddChildNodes(
+            AST node,
+            Stack<AST> pending) {
+            foreach (object field in node._fields) {
+                if (field is not string fieldName
+                    || !node.TryGetFieldValue(
+                        fieldName,
+                        out object value)) {
+                    continue;
+                }
+                if (value is AST child) {
+                    pending.Push(child);
+                } else if (value is IEnumerable sequence
+                    && value is not string) {
+                    foreach (object item in sequence) {
+                        if (item is AST itemNode) {
+                            pending.Push(itemNode);
                         }
                     }
                 }
             }
-
-            PropagateStringExpressionEnds(
-                root,
-                new HashSet<AST>());
         }
 
-        private static int FindSourceLineStart(
-            string source,
-            int line) {
-            int start = 0;
-            for (int current = 1;
-                current < line;
-                current++) {
-                int newline = source.IndexOf(
-                    '\n',
-                    start);
-                if (newline < 0) {
-                    return start;
+        private static int[] GetSourceLineStarts(
+            string source) {
+            var lineStarts = new List<int> { 0 };
+            for (int index = 0;
+                index < source.Length;
+                index++) {
+                if (source[index] == '\n') {
+                    lineStarts.Add(index + 1);
                 }
-                start = newline + 1;
             }
-            return start;
+            return lineStarts.ToArray();
         }
 
         private static void SetUtf8End(
@@ -370,13 +384,19 @@ namespace IronPython.Modules {
 
             SourceLocation end = _conversionGlobalParent
                 .IndexToLocation(endIndex);
+            if (_conversionSourceIsAscii) {
+                ast.SetEndLocation(
+                    end.Line,
+                    end.Column - 1);
+                return;
+            }
             int lineStart = endIndex;
             while (lineStart > 0
                 && _conversionSource[lineStart - 1] != '\n') {
                 lineStart--;
             }
             int byteColumn = Encoding.UTF8.GetByteCount(
-                _conversionSource.Substring(
+                _conversionSource.AsSpan(
                     lineStart,
                     endIndex - lineStart));
             ast.SetEndLocation(

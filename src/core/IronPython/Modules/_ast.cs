@@ -54,6 +54,9 @@ namespace IronPython.Modules {
         [ThreadStatic]
         private static string _conversionSource;
 
+        [ThreadStatic]
+        private static bool _conversionSourceIsAscii;
+
         [SpecialName]
         public static void PerformModuleReload(
             PythonContext context,
@@ -187,16 +190,18 @@ namespace IronPython.Modules {
                 PythonAst ast = parser.ParseFile(true);
                 PythonAst previousParent = _conversionGlobalParent;
                 string previousSource = _conversionSource;
+                bool previousSourceIsAscii =
+                    _conversionSourceIsAscii;
                 _conversionGlobalParent = ast;
                 _conversionSource = sourceUnit.GetCode();
+                _conversionSourceIsAscii =
+                    Ascii.IsValid(_conversionSource);
                 try {
                     WarnSyntaxWarnings(
                         sourceUnit,
                         _conversionSource,
                         moduleName);
                     AST result = ConvertToAST(ast, mode);
-                    AstNodeInitializer.NormalizeIdentifierFields(
-                        result);
                     NormalizeUtf8StringLocations(
                         result);
                     if (typeComments && result is Module module) {
@@ -213,6 +218,8 @@ namespace IronPython.Modules {
                 } finally {
                     _conversionGlobalParent = previousParent;
                     _conversionSource = previousSource;
+                    _conversionSourceIsAscii =
+                        previousSourceIsAscii;
                 }
             }
         }
@@ -367,6 +374,12 @@ namespace IronPython.Modules {
 
             private static readonly object DeletedField =
                 new DeletedFieldValue();
+            private static readonly PythonTuple LocationAttributes =
+                PythonTuple.MakeTuple(
+                    nameof(lineno),
+                    nameof(col_offset),
+                    nameof(end_lineno),
+                    nameof(end_col_offset));
             private static readonly ConcurrentDictionary<
                 (Type Type, string Name),
                 System.Reflection.PropertyInfo> PropertyCache = new();
@@ -1132,11 +1145,7 @@ namespace IronPython.Modules {
                     return;
                 }
 
-                _attributes = PythonTuple.MakeTuple(
-                    nameof(lineno),
-                    nameof(col_offset),
-                    nameof(end_lineno),
-                    nameof(end_col_offset));
+                _attributes = LocationAttributes;
             }
 
             internal void ValidateSourceLocation() {
@@ -1433,7 +1442,7 @@ namespace IronPython.Modules {
                     nameof(end_col_offset));
 
             public alias() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(name), nameof(asname) });
+                _fields = AstNodeInitializer.GetFields<alias>( nameof(name), nameof(asname));
                 _attributes = __attributes;
             }
 
@@ -1487,7 +1496,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class arguments : AST {
             public arguments() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(posonlyargs), nameof(args), nameof(vararg), nameof(kwonlyargs), nameof(kw_defaults), nameof(kwarg), nameof(defaults) });
+                _fields = AstNodeInitializer.GetFields<arguments>( nameof(posonlyargs), nameof(args), nameof(vararg), nameof(kwonlyargs), nameof(kw_defaults), nameof(kwarg), nameof(defaults));
             }
 
             public arguments(
@@ -1618,7 +1627,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class comprehension : AST {
             public comprehension() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(target), nameof(iter), nameof(ifs), nameof(is_async) });
+                _fields = AstNodeInitializer.GetFields<comprehension>( nameof(target), nameof(iter), nameof(ifs), nameof(is_async));
             }
 
             public comprehension(expr target, expr iter, PythonList ifs)
@@ -1723,7 +1732,7 @@ namespace IronPython.Modules {
                     nameof(end_col_offset));
 
             public keyword() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(arg), nameof(value) });
+                _fields = AstNodeInitializer.GetFields<keyword>( nameof(arg), nameof(value));
                 _attributes = __attributes;
             }
 
@@ -1804,7 +1813,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class AnnAssign : stmt {
             public AnnAssign() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(target), nameof(annotation), nameof(value), nameof(simple) });
+                _fields = AstNodeInitializer.GetFields<AnnAssign>( nameof(target), nameof(annotation), nameof(value), nameof(simple));
             }
 
             public AnnAssign(expr target, expr annotation, expr value, int simple, [Optional] int? lineno, [Optional] int? col_offset)
@@ -1841,7 +1850,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Assert : stmt {
             public Assert() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(test), nameof(msg) });
+                _fields = AstNodeInitializer.GetFields<Assert>( nameof(test), nameof(msg));
             }
 
             public Assert(expr test, expr msg, [Optional] int? lineno, [Optional] int? col_offset)
@@ -1871,10 +1880,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Assign : stmt {
             public Assign() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(targets),
-                    nameof(value),
-                    nameof(type_comment));
+                _fields = AstNodeInitializer.GetFields<Assign>( nameof(targets), nameof(value), nameof(type_comment));
             }
 
             public Assign(
@@ -1914,14 +1920,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class AsyncFunctionDef : stmt {
             public AsyncFunctionDef() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(args),
-                    nameof(body),
-                    nameof(decorator_list),
-                    nameof(returns),
-                    nameof(type_comment),
-                    nameof(type_params));
+                _fields = AstNodeInitializer.GetFields<AsyncFunctionDef>( nameof(name), nameof(args), nameof(body), nameof(decorator_list), nameof(returns), nameof(type_comment), nameof(type_params));
                 type_params = new PythonList();
             }
 
@@ -1990,7 +1989,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Attribute : expr {
             public Attribute() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(attr), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Attribute>( nameof(value), nameof(attr), nameof(ctx));
             }
 
             public Attribute(expr value, string attr, [Optional] expr_context ctx,
@@ -2024,7 +2023,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class AugAssign : stmt {
             public AugAssign() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(target), nameof(op), nameof(value) });
+                _fields = AstNodeInitializer.GetFields<AugAssign>( nameof(target), nameof(op), nameof(value));
             }
 
             public AugAssign(expr target, @operator op, expr value,
@@ -2072,7 +2071,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class BinOp : expr {
             public BinOp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(left), nameof(op), nameof(right) });
+                _fields = AstNodeInitializer.GetFields<BinOp>( nameof(left), nameof(op), nameof(right));
             }
 
             public BinOp(expr left, @operator op, expr right, [Optional] int? lineno, [Optional] int? col_offset)
@@ -2123,7 +2122,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class BoolOp : expr {
             public BoolOp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(op), nameof(values) });
+                _fields = AstNodeInitializer.GetFields<BoolOp>( nameof(op), nameof(values));
             }
 
             public BoolOp(boolop op, PythonList values, [Optional] int? lineno, [Optional] int? col_offset)
@@ -2188,7 +2187,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Bytes : expr {
             public Bytes() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(s), });
+                _fields = AstNodeInitializer.GetFields<Bytes>( nameof(s));
             }
 
             internal Bytes(object s)
@@ -2211,7 +2210,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Call : expr {
             public Call() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(func), nameof(args), nameof(keywords) });
+                _fields = AstNodeInitializer.GetFields<Call>( nameof(func), nameof(args), nameof(keywords));
             }
 
             public Call(expr func, PythonList args, PythonList keywords, [Optional] int? lineno, [Optional] int? col_offset)
@@ -2260,15 +2259,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class ClassDef : stmt {
             public ClassDef() {
-                _fields = PythonTuple.MakeTuple(
-                    new[] {
-                        nameof(name),
-                        nameof(bases),
-                        nameof(keywords),
-                        nameof(body),
-                        nameof(decorator_list),
-                        nameof(type_params)
-                    });
+                _fields = AstNodeInitializer.GetFields<ClassDef>( nameof(name), nameof(bases), nameof(keywords), nameof(body), nameof(decorator_list), nameof(type_params));
                 type_params = new PythonList();
             }
 
@@ -2347,7 +2338,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Compare : expr {
             public Compare() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(left), nameof(ops), nameof(comparators) });
+                _fields = AstNodeInitializer.GetFields<Compare>( nameof(left), nameof(ops), nameof(comparators));
             }
 
             public Compare(expr left, PythonList ops, PythonList comparators,
@@ -2416,7 +2407,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Constant : expr {
             public Constant() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(kind) });
+                _fields = AstNodeInitializer.GetFields<Constant>( nameof(value), nameof(kind));
             }
 
             internal Constant(object value)
@@ -2462,7 +2453,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Delete : stmt {
             public Delete() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(targets), });
+                _fields = AstNodeInitializer.GetFields<Delete>( nameof(targets));
             }
 
             public Delete(PythonList targets, [Optional] int? lineno, [Optional] int? col_offset)
@@ -2489,7 +2480,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Dict : expr {
             public Dict() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(keys), nameof(values) });
+                _fields = AstNodeInitializer.GetFields<Dict>( nameof(keys), nameof(values));
             }
 
             public Dict(PythonList keys, PythonList values, [Optional] int? lineno, [Optional] int? col_offset)
@@ -2529,7 +2520,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class DictComp : expr {
             public DictComp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(key), nameof(value), nameof(generators) });
+                _fields = AstNodeInitializer.GetFields<DictComp>( nameof(key), nameof(value), nameof(generators));
             }
 
             public DictComp(expr key, expr value, PythonList generators,
@@ -2581,7 +2572,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class ExceptHandler : excepthandler {
             public ExceptHandler() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(type), nameof(name), nameof(body) });
+                _fields = AstNodeInitializer.GetFields<ExceptHandler>( nameof(type), nameof(name), nameof(body));
             }
 
             public ExceptHandler([Optional] expr type, [Optional] string name, PythonList body,
@@ -2624,7 +2615,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Expr : stmt {
             public Expr() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Expr>( nameof(value));
             }
 
             public Expr(expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -2649,7 +2640,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Expression : mod {
             public Expression() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), });
+                _fields = AstNodeInitializer.GetFields<Expression>( nameof(body));
             }
 
             public Expression(expr body)
@@ -2672,7 +2663,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class ExtSlice : expr {
             public ExtSlice() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(dims), });
+                _fields = AstNodeInitializer.GetFields<ExtSlice>( nameof(dims));
             }
 
             public ExtSlice(PythonList dims)
@@ -2699,12 +2690,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class For : stmt {
             public For() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(target),
-                    nameof(iter),
-                    nameof(body),
-                    nameof(orelse),
-                    nameof(type_comment));
+                _fields = AstNodeInitializer.GetFields<For>( nameof(target), nameof(iter), nameof(body), nameof(orelse), nameof(type_comment));
             }
 
             public For(
@@ -2785,16 +2771,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class FunctionDef : stmt {
             public FunctionDef() {
-                _fields = PythonTuple.MakeTuple(
-                    new[] {
-                        nameof(name),
-                        nameof(args),
-                        nameof(body),
-                        nameof(decorator_list),
-                        nameof(returns),
-                        nameof(type_comment),
-                        nameof(type_params)
-                    });
+                _fields = AstNodeInitializer.GetFields<FunctionDef>( nameof(name), nameof(args), nameof(body), nameof(decorator_list), nameof(returns), nameof(type_comment), nameof(type_params));
                 type_params = new PythonList();
             }
 
@@ -2867,7 +2844,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class GeneratorExp : expr {
             public GeneratorExp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elt), nameof(generators) });
+                _fields = AstNodeInitializer.GetFields<GeneratorExp>( nameof(elt), nameof(generators));
             }
 
             public GeneratorExp(expr elt, PythonList generators, [Optional] int? lineno, [Optional] int? col_offset)
@@ -2985,7 +2962,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Global : stmt {
             public Global() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(names), });
+                _fields = AstNodeInitializer.GetFields<Global>( nameof(names));
             }
 
             public Global(PythonList names, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3026,7 +3003,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class If : stmt {
             public If() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(test), nameof(body), nameof(orelse) });
+                _fields = AstNodeInitializer.GetFields<If>( nameof(test), nameof(body), nameof(orelse));
             }
 
             public If(expr test, PythonList body, [Optional] PythonList orelse,
@@ -3087,7 +3064,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class IfExp : expr {
             public IfExp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(test), nameof(body), nameof(orelse) });
+                _fields = AstNodeInitializer.GetFields<IfExp>( nameof(test), nameof(body), nameof(orelse));
             }
 
             public IfExp(expr test, expr body, expr orelse, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3123,8 +3100,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Import : stmt {
             public Import() {
-                _fields = PythonTuple.MakeTuple(
-                    new[] { nameof(names), nameof(is_lazy) });
+                _fields = AstNodeInitializer.GetFields<Import>( nameof(names), nameof(is_lazy));
                 is_lazy = 0;
             }
 
@@ -3175,13 +3151,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class ImportFrom : stmt {
             public ImportFrom() {
-                _fields = PythonTuple.MakeTuple(
-                    new[] {
-                        nameof(module),
-                        nameof(names),
-                        nameof(level),
-                        nameof(is_lazy)
-                    });
+                _fields = AstNodeInitializer.GetFields<ImportFrom>( nameof(module), nameof(names), nameof(level), nameof(is_lazy));
                 is_lazy = 0;
             }
 
@@ -3275,7 +3245,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Index : expr {
             public Index() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Index>( nameof(value));
             }
 
             public Index(expr value)
@@ -3289,7 +3259,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Interactive : mod {
             public Interactive() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), });
+                _fields = AstNodeInitializer.GetFields<Interactive>( nameof(body));
             }
 
             public Interactive(PythonList body)
@@ -3364,7 +3334,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Lambda : expr {
             public Lambda() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(args), nameof(body) });
+                _fields = AstNodeInitializer.GetFields<Lambda>( nameof(args), nameof(body));
             }
 
             public Lambda(arguments args, expr body, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3426,7 +3396,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class List : expr {
             public List() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elts), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<List>( nameof(elts), nameof(ctx));
             }
 
             public List(PythonList elts, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3462,7 +3432,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class ListComp : expr {
             public ListComp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elt), nameof(generators) });
+                _fields = AstNodeInitializer.GetFields<ListComp>( nameof(elt), nameof(generators));
             }
 
             public ListComp(expr elt, PythonList generators, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3528,8 +3498,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Module : mod {
             public Module() {
-                _fields = PythonTuple.MakeTuple(
-                    new[] { nameof(body), nameof(type_ignores) });
+                _fields = AstNodeInitializer.GetFields<Module>( nameof(body), nameof(type_ignores));
                 type_ignores = new PythonList();
             }
 
@@ -3564,8 +3533,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class TypeIgnore : type_ignore {
             public TypeIgnore() {
-                _fields = PythonTuple.MakeTuple(
-                    new[] { nameof(lineno), nameof(tag) });
+                _fields = AstNodeInitializer.GetFields<TypeIgnore>( nameof(lineno), nameof(tag));
             }
 
             public TypeIgnore(int lineno, string tag) : this() {
@@ -3586,7 +3554,7 @@ namespace IronPython.Modules {
         [Documentation("Name(identifier id, expr_context ctx)")]
         public class Name : expr {
             public Name() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(id), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Name>( nameof(id), nameof(ctx));
             }
 
             public Name(string id, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3622,7 +3590,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class NameConstant : expr {
             public NameConstant() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value) });
+                _fields = AstNodeInitializer.GetFields<NameConstant>( nameof(value));
             }
 
             public NameConstant(object value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3645,7 +3613,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class NamedExpr : expr {
             public NamedExpr() {
-                _fields = PythonTuple.MakeTuple([nameof(target), nameof(value)]);
+                _fields = AstNodeInitializer.GetFields<NamedExpr>( nameof(target), nameof(value));
             }
 
             public NamedExpr(expr target, expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3679,7 +3647,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Nonlocal : stmt {
             public Nonlocal() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(names), });
+                _fields = AstNodeInitializer.GetFields<Nonlocal>( nameof(names));
             }
 
             public Nonlocal(PythonList names, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3725,7 +3693,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Num : expr {
             public Num() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(n), });
+                _fields = AstNodeInitializer.GetFields<Num>( nameof(n));
             }
 
             internal Num(object n)
@@ -3781,7 +3749,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Raise : stmt {
             public Raise() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(exc), nameof(cause) });
+                _fields = AstNodeInitializer.GetFields<Raise>( nameof(exc), nameof(cause));
             }
 
             public Raise(expr exc, expr cause, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3813,7 +3781,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Return : stmt {
             public Return() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Return>( nameof(value));
             }
 
             public Return([Optional] expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3849,7 +3817,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Set : expr {
             public Set() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elts) });
+                _fields = AstNodeInitializer.GetFields<Set>( nameof(elts));
             }
 
             public Set(PythonList elts, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3881,7 +3849,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class SetComp : expr {
             public SetComp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elt), nameof(generators) });
+                _fields = AstNodeInitializer.GetFields<SetComp>( nameof(elt), nameof(generators));
             }
 
             public SetComp(expr elt, PythonList generators, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3913,7 +3881,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Slice : expr {
             public Slice() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(lower), nameof(upper), nameof(step) });
+                _fields = AstNodeInitializer.GetFields<Slice>( nameof(lower), nameof(upper), nameof(step));
             }
 
             public Slice(expr lower, expr upper, expr step)
@@ -3946,7 +3914,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Starred : expr {
             public Starred() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Starred>( nameof(value), nameof(ctx));
             }
 
             public Starred(expr value, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
@@ -3978,7 +3946,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Str : expr {
             public Str() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(s), });
+                _fields = AstNodeInitializer.GetFields<Str>( nameof(s));
             }
 
             internal Str(string s)
@@ -4007,7 +3975,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Subscript : expr {
             public Subscript() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(slice), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Subscript>( nameof(value), nameof(slice), nameof(ctx));
             }
 
             public Subscript(expr value, expr slice, [Optional] expr_context ctx,
@@ -4068,7 +4036,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Suite : mod {
             public Suite() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), });
+                _fields = AstNodeInitializer.GetFields<Suite>( nameof(body));
             }
 
             public Suite(PythonList body)
@@ -4086,7 +4054,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Try : stmt {
             public Try() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), nameof(handlers), nameof(orelse), nameof(finalbody) });
+                _fields = AstNodeInitializer.GetFields<Try>( nameof(body), nameof(handlers), nameof(orelse), nameof(finalbody));
             }
 
             public Try(PythonList body, PythonList handlers, PythonList orelse, PythonList finalbody,
@@ -4134,7 +4102,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Tuple : expr {
             public Tuple() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elts), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Tuple>( nameof(elts), nameof(ctx));
             }
 
             public Tuple(PythonList elts, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4170,7 +4138,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class UnaryOp : expr {
             public UnaryOp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(op), nameof(operand) });
+                _fields = AstNodeInitializer.GetFields<UnaryOp>( nameof(op), nameof(operand));
             }
 
             internal UnaryOp(UnaryExpression expression)
@@ -4243,7 +4211,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class While : stmt {
             public While() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(test), nameof(body), nameof(orelse) });
+                _fields = AstNodeInitializer.GetFields<While>( nameof(test), nameof(body), nameof(orelse));
             }
 
             public While(expr test, PythonList body, [Optional] PythonList orelse,
@@ -4280,10 +4248,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class With : stmt {
             public With() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(items),
-                    nameof(body),
-                    nameof(type_comment));
+                _fields = AstNodeInitializer.GetFields<With>( nameof(items), nameof(body), nameof(type_comment));
             }
 
             public With(
@@ -4337,7 +4302,7 @@ namespace IronPython.Modules {
         [Documentation("withitem(expr context_expr, expr? optional_vars)")]
         public class withitem : AST {
             public withitem() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(context_expr), nameof(optional_vars) });
+                _fields = AstNodeInitializer.GetFields<withitem>( nameof(context_expr), nameof(optional_vars));
             }
 
             public withitem(expr context_expr, expr optional_vars,
@@ -4360,7 +4325,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Yield : expr {
             public Yield() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Yield>( nameof(value));
             }
 
             public Yield([Optional] expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4386,7 +4351,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class YieldFrom : expr {
             public YieldFrom() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<YieldFrom>( nameof(value));
             }
 
             public YieldFrom([Optional] expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4413,7 +4378,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Await : expr {
             public Await() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Await>( nameof(value));
             }
 
             public Await([Optional] expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4439,12 +4404,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class AsyncFor : stmt {
             public AsyncFor() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(target),
-                    nameof(iter),
-                    nameof(body),
-                    nameof(orelse),
-                    nameof(type_comment));
+                _fields = AstNodeInitializer.GetFields<AsyncFor>( nameof(target), nameof(iter), nameof(body), nameof(orelse), nameof(type_comment));
             }
 
             public AsyncFor(
@@ -4494,10 +4454,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class AsyncWith : stmt {
             public AsyncWith() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(items),
-                    nameof(body),
-                    nameof(type_comment));
+                _fields = AstNodeInitializer.GetFields<AsyncWith>( nameof(items), nameof(body), nameof(type_comment));
             }
 
             public AsyncWith(

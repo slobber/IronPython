@@ -48,7 +48,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class MatchValue : pattern {
             public MatchValue() {
-                _fields = PythonTuple.MakeTuple(nameof(value));
+                _fields = AstNodeInitializer.GetFields<MatchValue>( nameof(value));
             }
 
             public MatchValue(expr value) : this() {
@@ -64,7 +64,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class MatchSingleton : pattern {
             public MatchSingleton() {
-                _fields = PythonTuple.MakeTuple(nameof(value));
+                _fields = AstNodeInitializer.GetFields<MatchSingleton>( nameof(value));
             }
 
             public MatchSingleton(object value) : this() {
@@ -80,7 +80,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class MatchSequence : pattern {
             public MatchSequence() {
-                _fields = PythonTuple.MakeTuple(nameof(patterns));
+                _fields = AstNodeInitializer.GetFields<MatchSequence>( nameof(patterns));
                 patterns = new PythonList();
             }
 
@@ -97,10 +97,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class MatchMapping : pattern {
             public MatchMapping() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(keys),
-                    nameof(patterns),
-                    nameof(rest));
+                _fields = AstNodeInitializer.GetFields<MatchMapping>( nameof(keys), nameof(patterns), nameof(rest));
                 keys = new PythonList();
                 patterns = new PythonList();
             }
@@ -136,11 +133,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class MatchClass : pattern {
             public MatchClass() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(cls),
-                    nameof(patterns),
-                    nameof(kwd_attrs),
-                    nameof(kwd_patterns));
+                _fields = AstNodeInitializer.GetFields<MatchClass>( nameof(cls), nameof(patterns), nameof(kwd_attrs), nameof(kwd_patterns));
                 patterns = new PythonList();
                 kwd_attrs = new PythonList();
                 kwd_patterns = new PythonList();
@@ -183,7 +176,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class MatchStar : pattern {
             public MatchStar() {
-                _fields = PythonTuple.MakeTuple(nameof(name));
+                _fields = AstNodeInitializer.GetFields<MatchStar>( nameof(name));
             }
 
             public MatchStar([Optional] string name) : this() {
@@ -199,9 +192,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class MatchAs : pattern {
             public MatchAs() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(pattern),
-                    nameof(name));
+                _fields = AstNodeInitializer.GetFields<MatchAs>( nameof(pattern), nameof(name));
             }
 
             public MatchAs(
@@ -224,7 +215,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class MatchOr : pattern {
             public MatchOr() {
-                _fields = PythonTuple.MakeTuple(nameof(patterns));
+                _fields = AstNodeInitializer.GetFields<MatchOr>( nameof(patterns));
                 patterns = new PythonList();
             }
 
@@ -241,10 +232,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class match_case : AST {
             public match_case() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(pattern),
-                    nameof(guard),
-                    nameof(body));
+                _fields = AstNodeInitializer.GetFields<match_case>( nameof(pattern), nameof(guard), nameof(body));
                 body = new PythonList();
             }
 
@@ -267,9 +255,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Match : stmt {
             public Match() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(subject),
-                    nameof(cases));
+                _fields = AstNodeInitializer.GetFields<Match>( nameof(subject), nameof(cases));
                 cases = new PythonList();
             }
 
@@ -329,10 +315,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class TypeVar : type_param {
             public TypeVar() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(bound),
-                    nameof(default_value));
+                _fields = AstNodeInitializer.GetFields<TypeVar>( nameof(name), nameof(bound), nameof(default_value));
             }
 
             public TypeVar(
@@ -361,9 +344,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class ParamSpec : type_param {
             public ParamSpec() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(default_value));
+                _fields = AstNodeInitializer.GetFields<ParamSpec>( nameof(name), nameof(default_value));
             }
 
             public ParamSpec(
@@ -388,9 +369,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class TypeVarTuple : type_param {
             public TypeVarTuple() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(default_value));
+                _fields = AstNodeInitializer.GetFields<TypeVarTuple>( nameof(name), nameof(default_value));
             }
 
             public TypeVarTuple(
@@ -415,10 +394,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class TypeAlias : stmt {
             public TypeAlias() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(type_params),
-                    nameof(value));
+                _fields = AstNodeInitializer.GetFields<TypeAlias>( nameof(name), nameof(type_params), nameof(value));
                 type_params = new PythonList();
             }
 

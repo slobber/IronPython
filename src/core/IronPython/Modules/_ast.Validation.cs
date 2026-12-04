@@ -17,26 +17,79 @@ using IronPython.Runtime.Types;
 
 namespace IronPython.Modules {
     internal static partial class AstNodeInitializer {
-        private static readonly HashSet<string> IdentifierFields =
-            new(StringComparer.Ordinal) {
-                "arg",
-                "asname",
-                "attr",
-                "id",
-                "module",
-                "name",
-                "names",
-                "rest",
-            };
+        private static bool IsIdentifierField(string fieldName)
+            => fieldName is "arg"
+                or "asname"
+                or "attr"
+                or "id"
+                or "module"
+                or "name"
+                or "names"
+                or "rest";
 
-        private static readonly HashSet<string> ConstantIdentifierFields =
-            new(StringComparer.Ordinal) {
-                "arg",
-                "asname",
-                "attr",
-                "id",
-                "name",
+        private static bool IsConstantIdentifierField(string fieldName)
+            => fieldName is "arg"
+                or "asname"
+                or "attr"
+                or "id"
+                or "name";
+
+        private static class FieldSchema<T>
+            where T : _ast.AST {
+            internal static PythonTuple? Fields;
+        }
+
+        // Field names are immutable per AST type, so mirror CPython's shared
+        // class-level _fields tuple instead of allocating one per node.
+        internal static PythonTuple GetFields<T>(
+            string field0,
+            string? field1 = null,
+            string? field2 = null,
+            string? field3 = null,
+            string? field4 = null,
+            string? field5 = null,
+            string? field6 = null,
+            string? field7 = null,
+            string? field8 = null,
+            string? field9 = null)
+            where T : _ast.AST {
+            PythonTuple? fields = System.Threading.Volatile
+                .Read(ref FieldSchema<T>.Fields);
+            if (fields is not null) {
+                return fields;
+            }
+
+            int count = field9 is not null ? 10
+                : field8 is not null ? 9
+                : field7 is not null ? 8
+                : field6 is not null ? 7
+                : field5 is not null ? 6
+                : field4 is not null ? 5
+                : field3 is not null ? 4
+                : field2 is not null ? 3
+                : field1 is not null ? 2
+                : 1;
+            var names = new object?[10] {
+                field0,
+                field1,
+                field2,
+                field3,
+                field4,
+                field5,
+                field6,
+                field7,
+                field8,
+                field9,
             };
+            fields = PythonTuple.MakeTuple(
+                names.AsSpan(0, count).ToArray());
+            return System.Threading.Interlocked
+                .CompareExchange(
+                    ref FieldSchema<T>.Fields,
+                    fields,
+                    null)
+                ?? fields;
+        }
 
         internal static void Validate(_ast.AST root) {
             EnsureNoAbstractNodes(
@@ -849,7 +902,7 @@ namespace IronPython.Modules {
             _ast.AST node,
             string fieldName,
             object? value) {
-            if (!IdentifierFields.Contains(fieldName)
+            if (!IsIdentifierField(fieldName)
                 || node is _ast.TypeAlias && fieldName == "name"
                 || node is _ast.Import or _ast.ImportFrom
                     && fieldName == "names"
@@ -883,10 +936,10 @@ namespace IronPython.Modules {
         internal static object NormalizeIdentifierValue(
             string fieldName,
             object value) {
-            if (IdentifierFields.Contains(fieldName)
+            if (IsIdentifierField(fieldName)
                 && value is string name) {
                 string normalizedName = NormalizeIdentifierName(name);
-                if (ConstantIdentifierFields.Contains(fieldName)) {
+                if (IsConstantIdentifierField(fieldName)) {
                     ThrowIfConstantIdentifier(normalizedName);
                 }
                 return string.Intern(
@@ -914,52 +967,28 @@ namespace IronPython.Modules {
             }
         }
 
-        internal static void NormalizeIdentifierFields(
-            _ast.AST root) {
-            var visited = new HashSet<object>(
-                ReferenceComparer.Instance);
-            var pending = new Stack<_ast.AST>();
-            pending.Push(root);
-            while (pending.Count != 0) {
-                _ast.AST node = pending.Pop();
-                if (!visited.Add(node)) {
-                    continue;
-                }
-                foreach (object field in node._fields) {
-                    if (field is not string fieldName
-                        || !node.TryGetFieldValue(
-                            fieldName,
-                            out object? value)) {
-                        continue;
-                    }
+        internal static void NormalizeIdentifierField(
+            _ast.AST node,
+            string fieldName,
+            object value) {
+            if (value is string
+                && IsIdentifierField(fieldName)) {
+                node.SetFieldValue(
+                    DefaultContext.Default,
+                    fieldName,
+                    value);
+            }
+        }
 
-                    if (IdentifierFields.Contains(fieldName)
-                        && value is string) {
-                        node.SetFieldValue(
-                            DefaultContext.Default,
-                            fieldName,
-                            value);
-                    }
-
-                    if (value is _ast.AST child) {
-                        pending.Push(child);
-                    } else if (value is IEnumerable sequence
-                        && value is not string) {
-                        int index = 0;
-                        foreach (object? item in sequence) {
-                            if (item is _ast.AST itemNode) {
-                                pending.Push(itemNode);
-                            } else if (IdentifierFields.Contains(fieldName)
-                                && item is string itemName
-                                && sequence is PythonList list) {
-                                list[index] = NormalizeIdentifierValue(
-                                    fieldName,
-                                    itemName);
-                            }
-                            index++;
-                        }
-                    }
-                }
+        internal static void NormalizeIdentifierListItem(
+            PythonList list,
+            int index,
+            string fieldName,
+            string value) {
+            if (IsIdentifierField(fieldName)) {
+                list[index] = NormalizeIdentifierValue(
+                    fieldName,
+                    value);
             }
         }
 
