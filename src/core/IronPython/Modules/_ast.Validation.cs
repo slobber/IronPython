@@ -938,12 +938,26 @@ namespace IronPython.Modules {
             object value) {
             if (IsIdentifierField(fieldName)
                 && value is string name) {
+                Dictionary<string, string>? cache =
+                    _ast.IdentifierNormalizationCache;
+                if (cache is not null
+                    && cache.TryGetValue(name, out string? cached)) {
+                    if (IsConstantIdentifierField(fieldName)) {
+                        ThrowIfConstantIdentifier(cached);
+                    }
+                    return cached;
+                }
+
                 string normalizedName = NormalizeIdentifierName(name);
                 if (IsConstantIdentifierField(fieldName)) {
                     ThrowIfConstantIdentifier(normalizedName);
                 }
-                return string.Intern(
+                string internedName = string.Intern(
                     normalizedName);
+                if (cache is not null) {
+                    cache[name] = internedName;
+                }
+                return internedName;
             }
             return value;
         }
@@ -971,12 +985,17 @@ namespace IronPython.Modules {
             _ast.AST node,
             string fieldName,
             object value) {
-            if (value is string
+            if (value is string name
                 && IsIdentifierField(fieldName)) {
-                node.SetFieldValue(
-                    DefaultContext.Default,
+                object normalized = NormalizeIdentifierValue(
                     fieldName,
-                    value);
+                    name);
+                if (!ReferenceEquals(value, normalized)) {
+                    node.SetFieldValueDirect(
+                        DefaultContext.Default,
+                        fieldName,
+                        normalized);
+                }
             }
         }
 
@@ -986,9 +1005,12 @@ namespace IronPython.Modules {
             string fieldName,
             string value) {
             if (IsIdentifierField(fieldName)) {
-                list[index] = NormalizeIdentifierValue(
+                object normalized = NormalizeIdentifierValue(
                     fieldName,
                     value);
+                if (!ReferenceEquals(value, normalized)) {
+                    list[index] = normalized;
+                }
             }
         }
 

@@ -51,7 +51,7 @@ As a local regression checkpoint on Windows 11 x64 with .NET 10:
 
 | Workload | Result |
 | --- | ---: |
-| `ast.parse(argparse.py)` | about 7.2 ms, 4.3 MB |
+| `ast.parse(argparse.py)` | about 6.8 ms, 4.3 MB |
 | `ast.parse(all_syntax.py)` | about 2.0 ms, 1.1 MB |
 | `ast.parse(inspect.py)` | about 10.6 ms, 3.9 MB |
 | `compile(argparse.py)` | about 6.6 ms, 3.9 MB |

@@ -57,6 +57,14 @@ namespace IronPython.Modules {
         [ThreadStatic]
         private static bool _conversionSourceIsAscii;
 
+        [ThreadStatic]
+        private static Dictionary<string, string> _identifierNormalizationCache;
+
+        internal static Dictionary<string, string> IdentifierNormalizationCache {
+            get => _identifierNormalizationCache;
+            set => _identifierNormalizationCache = value;
+        }
+
         [SpecialName]
         public static void PerformModuleReload(
             PythonContext context,
@@ -192,10 +200,15 @@ namespace IronPython.Modules {
                 string previousSource = _conversionSource;
                 bool previousSourceIsAscii =
                     _conversionSourceIsAscii;
+                Dictionary<string, string> previousIdentifierCache =
+                    IdentifierNormalizationCache;
                 _conversionGlobalParent = ast;
                 _conversionSource = sourceUnit.GetCode();
                 _conversionSourceIsAscii =
                     Ascii.IsValid(_conversionSource);
+                IdentifierNormalizationCache =
+                    new Dictionary<string, string>(
+                        StringComparer.Ordinal);
                 try {
                     WarnSyntaxWarnings(
                         sourceUnit,
@@ -220,6 +233,8 @@ namespace IronPython.Modules {
                     _conversionSource = previousSource;
                     _conversionSourceIsAscii =
                         previousSourceIsAscii;
+                    IdentifierNormalizationCache =
+                        previousIdentifierCache;
                 }
             }
         }
@@ -862,6 +877,16 @@ namespace IronPython.Modules {
                     .NormalizeIdentifierValue(
                         name,
                         value);
+                SetFieldValueDirect(
+                    context,
+                    name,
+                    value);
+            }
+
+            internal void SetFieldValueDirect(
+                CodeContext context,
+                string name,
+                object value) {
                 System.Reflection.PropertyInfo property =
                     GetCachedProperty(name);
                 if (property is not null) {
