@@ -91,12 +91,12 @@ Do not reuse:
 Completed on 2026-12-05 with:
 
 - Main repository validated code HEAD
-  `055a4184df1ca739aa42507601c5221c63127cb6`.
+  `6a32c1893eb2f8d45682d8addfae1e0cc0eb7029`.
 - `IronPython.StdLib` at
   `43be43af633ec59f72bad1d56f8e780c283d14ae` on
   `codex/python-3.15.2-final`.
 - DLR at `731eb5768abd1dd6f08aa7258662c06c81b5e603`.
-- GitHub Actions run `47390568144`: 35/35 jobs successful.
+- GitHub Actions run `47441475539`: 35/35 jobs successful.
 
 The run covers every supported platform and architecture under both target
 frameworks:
@@ -118,6 +118,14 @@ Final Windows x64 full-suite validation was run serially:
 - `net10.0`: 832 modules, 351 passed, 0 failed, 481 skipped.
 - `net11.0`: 832 modules, 351 passed, 0 failed, 481 skipped.
 
+Public `ast.parse` performance was profiled and optimized during final
+validation. Identifier normalization and interning are cached for one parse,
+and normalized values that already match the parser-produced reference skip a
+redundant reflected property write. A Windows 11 x64 / .NET 10 `MediumRun`:
+
+- `ast.parse(argparse.py)`: `7.076 ms` before this final optimization;
+- `ast.parse(argparse.py)`: `6.777 ms` after this final optimization.
+
 Resource-sensitive full-suite cases were handled without broad ignores:
 
 - CPython cases that use `IsolationLevel=PROCESS` transparently retry once
@@ -127,6 +135,9 @@ Resource-sensitive full-suite cases were handled without broad ignores:
 - `CPython.test_slice` and `CPython.test_struct` use five-minute
   module-specific timeouts because their otherwise passing matrices exceeded
   the two-minute default under full-suite scheduler pressure.
+- `CPython.test_timeout` uses process isolation so its timing-sensitive socket
+  tests do not inherit accumulated managed GC pressure. This prevents a
+  load-only `testSendall` threshold failure without skipping the test.
 - `CPython.test_operator` received a module-specific five-minute timeout after
   its 112 tests passed in 129.8 seconds on the first saturated Windows CI run,
   exceeding the previous two-minute default.
