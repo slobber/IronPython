@@ -81,3 +81,11 @@ dotnet run --project tests/IronPython.Benchmarks -c Release -f net10.0 -- cold-s
 ```
 
 The primary acceptance target is `net10.0`. `net11.0` is a regression guard.
+
+## GitHub Actions comparison
+
+`.github/workflows/performance.yml` builds the current branch and `v3.4.2` on
+Windows x64/ARM64, Linux x64/ARM64, and macOS ARM64. It runs the same
+`compile`, integer-loop, and function-call workloads in each interpreter and
+uploads per-runner Markdown and JSON comparisons. The workflow runs manually
+and for the `3.15.2-alpha` release tag.
