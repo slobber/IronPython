@@ -18,12 +18,13 @@ param(
     [int] $Iterations = 7,
     [int] $Warmups = 20,
     [int] $BatchSize = 5,
+    [int] $ProcessIterations = 3,
     [int] $ColdIterations = 7
 )
 
 $ErrorActionPreference = "Stop"
 
-function Invoke-Workload(
+function Invoke-WorkloadProcess(
     [string] $ipy,
     [string] $workingDirectory,
     [string] $pythonPath) {
@@ -52,6 +53,35 @@ function Invoke-Workload(
             $results[$parts[1]] = [double]::Parse(
                 $parts[2],
                 [Globalization.CultureInfo]::InvariantCulture)
+        }
+    }
+    return $results
+}
+
+function Invoke-Workload(
+    [string] $ipy,
+    [string] $workingDirectory,
+    [string] $pythonPath) {
+    $processResults = for ($i = 0; $i -lt $ProcessIterations; $i++) {
+        Invoke-WorkloadProcess $ipy $workingDirectory $pythonPath
+    }
+
+    $workloads = @(
+        "ast_parse_argparse",
+        "compile_argparse",
+        "integer_loop",
+        "function_calls")
+    $results = @{}
+    foreach ($workload in $workloads) {
+        $values = @(
+            $processResults |
+                ForEach-Object { $_[$workload] } |
+                Sort-Object)
+        $middle = [int][Math]::Floor($values.Count / 2)
+        $results[$workload] = if ($values.Count % 2 -eq 1) {
+            $values[$middle]
+        } else {
+            ($values[$middle - 1] + $values[$middle]) / 2.0
         }
     }
     return $results
@@ -141,6 +171,7 @@ $markdown = New-Object Text.StringBuilder
 [void]$markdown.AppendLine("- Baseline: .NET 8 / ``v3.4.2``")
 [void]$markdown.AppendLine("- Current: .NET 10 / ``3.15.2-alpha``")
 [void]$markdown.AppendLine("- Steady-state samples use $Warmups warmups, $Iterations batches, and $BatchSize operations per batch.")
+[void]$markdown.AppendLine("- Each steady-state workload is the median of $ProcessIterations fresh interpreter processes.")
 [void]$markdown.AppendLine("- ``cold_compile_argparse`` uses a fresh interpreter process for each of $ColdIterations samples.")
 [void]$markdown.AppendLine()
 [void]$markdown.AppendLine("| Workload | 3.4.2 median | 3.15.2 median | Current / baseline |")

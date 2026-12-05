@@ -94,6 +94,7 @@ jobs:
           -Iterations 7 `
           -Warmups 20 `
           -BatchSize 5 `
+          -ProcessIterations 3 `
           -ColdIterations 7
 
     - name: Upload performance results

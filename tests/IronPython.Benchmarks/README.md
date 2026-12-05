@@ -98,6 +98,8 @@ The comparison separates three parsing/compilation measurements:
   interpreter process.
 
 Steady-state measurements use multiple operations per sample so timer overhead
-and tiered JIT startup do not dominate the result. Do not compare a warm
-`ParserBenchmarks` result directly with the cold-compile duration, and do not
-describe the complete `compile()` path as parser-only performance.
+and tiered JIT startup do not dominate the result. Each workload also takes the
+median of three fresh interpreter processes to reduce runner-level noise. Do
+not compare a warm `ParserBenchmarks` result directly with the cold-compile
+duration, and do not describe the complete `compile()` path as parser-only
+performance.
