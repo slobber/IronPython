@@ -40,7 +40,8 @@ jobs:
     - name: Checkout IronPython 3.4.2 baseline
       uses: actions/checkout@v6
       with:
-        ref: v3.4.2
+        repository: IronLanguages/ironpython3
+        ref: f5bb69b2d4c613e92a457cf474c0ce6b51c170a1
         path: baseline
         fetch-depth: 1
         submodules: recursive
