@@ -1264,7 +1264,16 @@ namespace IronPython.Modules {
                     _ => throw new ArgumentTypeException("Unexpected statement type: " + stmt.GetType()),
                 };
                 ast.GetSourceLocation(stmt);
-                ApplyStatementLocation(ast, stmt);
+                if (stmt is AnnotatedAssignStatement
+                    or ExpressionStatement
+                    or IfStatement
+                    or TryStatement
+                    or ImportStatement
+                    or FromImportStatement
+                    or AsyncForStatement
+                    or AsyncWithStatement) {
+                    ApplyStatementLocation(ast, stmt);
+                }
                 if (ast is FunctionDef
                     or AsyncFunctionDef
                     or ClassDef
@@ -1379,7 +1388,12 @@ namespace IronPython.Modules {
                 };
                 if (expr is ParenthesisExpression) return ast; // don't overwrite the source loc
                 ast.GetSourceLocation(expr);
-                ApplyExpressionLocation(ast, expr);
+                if (expr is AwaitExpression
+                    or ListExpression
+                    or TupleExpression
+                    or ConstantExpression) {
+                    ApplyExpressionLocation(ast, expr);
+                }
                 return ast;
             }
 
