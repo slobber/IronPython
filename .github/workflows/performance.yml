@@ -69,7 +69,7 @@ jobs:
       working-directory: baseline
       run: >
         dotnet build
-        Package/dotnettool/IronPython.Console.csproj
+        Src/IronPythonConsole/IronPythonConsole.csproj
         -c Release -f net8.0
         --nologo
 
