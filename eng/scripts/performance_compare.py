@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Small cross-version IronPython workload used by GitHub Actions."""
 
+import ast
 import sys
 import time
 
@@ -41,22 +42,31 @@ def median(values):
     return (ordered[middle - 1] + ordered[middle]) / 2.0
 
 
-def elapsed_ms(operation, iterations, warmups):
-    for _ in range(warmups):
+def elapsed_ms(operation, iterations, warmups, batch_size=1):
+    for _ in range(warmups * batch_size):
         operation()
     samples = []
     for _ in range(iterations):
         start = time.perf_counter()
-        operation()
-        samples.append((time.perf_counter() - start) * 1000.0)
+        for _ in range(batch_size):
+            operation()
+        samples.append(
+            (time.perf_counter() - start) * 1000.0 / batch_size)
     return median(samples)
 
 
-def measure_compile(source, iterations, warmups):
+def measure_ast_parse(source, iterations, warmups, batch_size):
+    def parse_source():
+        ast.parse(source, "argparse.py")
+
+    return elapsed_ms(parse_source, iterations, warmups, batch_size)
+
+
+def measure_compile(source, iterations, warmups, batch_size):
     def compile_source():
         compile(source, "argparse.py", "exec")
 
-    return elapsed_ms(compile_source, iterations, warmups)
+    return elapsed_ms(compile_source, iterations, warmups, batch_size)
 
 
 def measure_execution(source, iterations, warmups):
@@ -78,12 +88,26 @@ def main():
     if corpus_path is None:
         raise ValueError("--corpus is required")
     iterations = int(read_option("--iterations", "7"))
-    warmups = int(read_option("--warmups", "5"))
+    warmups = int(read_option("--warmups", "20"))
+    batch_size = int(read_option("--batch-size", "5"))
 
     with open(corpus_path, "r", encoding="utf-8") as stream:
         corpus = stream.read()
 
-    report("compile_argparse", measure_compile(corpus, iterations, warmups))
+    if "--single-compile" in sys.argv:
+        start = time.perf_counter()
+        compile(corpus, "argparse.py", "exec")
+        report(
+            "cold_compile_argparse",
+            (time.perf_counter() - start) * 1000.0)
+        return 0
+
+    report(
+        "ast_parse_argparse",
+        measure_ast_parse(corpus, iterations, warmups, batch_size))
+    report(
+        "compile_argparse",
+        measure_compile(corpus, iterations, warmups, batch_size))
     report("integer_loop", measure_execution(INTEGER_LOOP, iterations, warmups))
     report("function_calls", measure_execution(FUNCTION_CALLS, iterations, warmups))
     print("META\tpython\t%s" % sys.version.replace("\n", " "))

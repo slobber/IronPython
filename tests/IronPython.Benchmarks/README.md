@@ -86,6 +86,18 @@ The primary acceptance target is `net10.0`. `net11.0` is a regression guard.
 
 `.github/workflows/performance.yml` builds the current branch and `v3.4.2` on
 Windows x64/ARM64, Linux x64/ARM64, and macOS ARM64. It runs the same
-`compile`, integer-loop, and function-call workloads in each interpreter and
-uploads per-runner Markdown and JSON comparisons. The workflow runs manually
-and for the `3.15.2-alpha` release tag.
+`ast.parse`, `compile`, cold-compile, integer-loop, and function-call workloads
+in each interpreter and uploads per-runner Markdown and JSON comparisons. The
+workflow runs manually and for the `3.15.2-alpha` release tag.
+
+The comparison separates three parsing/compilation measurements:
+
+- `ast_parse_argparse` measures Python's `ast.parse` after warmup.
+- `compile_argparse` measures the full Python `compile()` path after warmup.
+- `cold_compile_argparse` measures the first `compile()` call in a fresh
+  interpreter process.
+
+Steady-state measurements use multiple operations per sample so timer overhead
+and tiered JIT startup do not dominate the result. Do not compare a warm
+`ParserBenchmarks` result directly with the cold-compile duration, and do not
+describe the complete `compile()` path as parser-only performance.

@@ -16,7 +16,9 @@ param(
     [string] $OutputDirectory = "performance-results",
     [string] $RunnerName = $env:RUNNER_NAME,
     [int] $Iterations = 7,
-    [int] $Warmups = 5
+    [int] $Warmups = 20,
+    [int] $BatchSize = 5,
+    [int] $ColdIterations = 7
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,7 +35,8 @@ function Invoke-Workload(
             (Join-Path $PSScriptRoot "performance_compare.py") `
             --corpus $Corpus `
             --iterations $Iterations `
-            --warmups $Warmups
+            --warmups $Warmups `
+            --batch-size $BatchSize
         if ($LASTEXITCODE -ne 0) {
             throw "Performance workload failed for $ipy"
         }
@@ -54,6 +57,46 @@ function Invoke-Workload(
     return $results
 }
 
+function Invoke-ColdCompile(
+    [string] $ipy,
+    [string] $workingDirectory,
+    [string] $pythonPath) {
+    $samples = for ($i = 0; $i -lt $ColdIterations; $i++) {
+        $previousPythonPath = $env:IRONPYTHONPATH
+        Push-Location $workingDirectory
+        try {
+            $env:IRONPYTHONPATH = $pythonPath
+            $output = & dotnet $ipy `
+                (Join-Path $PSScriptRoot "performance_compare.py") `
+                --corpus $Corpus `
+                --single-compile
+            if ($LASTEXITCODE -ne 0) {
+                throw "Cold compile failed for $ipy"
+            }
+        } finally {
+            $env:IRONPYTHONPATH = $previousPythonPath
+            Pop-Location
+        }
+
+        $result = $output |
+            Where-Object { $_ -match "^RESULT`tcold_compile_argparse`t" } |
+            Select-Object -First 1
+        if (!$result) {
+            throw "Cold compile result missing for $ipy"
+        }
+        [double]::Parse(
+            ($result -split "`t")[2],
+            [Globalization.CultureInfo]::InvariantCulture)
+    }
+
+    $sorted = @($samples | Sort-Object)
+    $middle = [int][Math]::Floor($sorted.Count / 2)
+    if ($sorted.Count % 2 -eq 1) {
+        return $sorted[$middle]
+    }
+    return ($sorted[$middle - 1] + $sorted[$middle]) / 2.0
+}
+
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $baseline = Invoke-Workload `
     $BaselineIpy `
@@ -63,7 +106,20 @@ $current = Invoke-Workload `
     $CurrentIpy `
     $CurrentWorkingDirectory `
     $CurrentPythonPath
-$workloads = @("compile_argparse", "integer_loop", "function_calls")
+$baseline["cold_compile_argparse"] = Invoke-ColdCompile `
+    $BaselineIpy `
+    $BaselineWorkingDirectory `
+    $BaselinePythonPath
+$current["cold_compile_argparse"] = Invoke-ColdCompile `
+    $CurrentIpy `
+    $CurrentWorkingDirectory `
+    $CurrentPythonPath
+$workloads = @(
+    "ast_parse_argparse",
+    "compile_argparse",
+    "cold_compile_argparse",
+    "integer_loop",
+    "function_calls")
 
 $rows = foreach ($workload in $workloads) {
     if (!$baseline.ContainsKey($workload) -or !$current.ContainsKey($workload)) {
@@ -84,6 +140,8 @@ $markdown = New-Object Text.StringBuilder
 [void]$markdown.AppendLine("- Runner: ``$RunnerName``")
 [void]$markdown.AppendLine("- Baseline: .NET 8 / ``v3.4.2``")
 [void]$markdown.AppendLine("- Current: .NET 10 / ``3.15.2-alpha``")
+[void]$markdown.AppendLine("- Steady-state samples use $Warmups warmups, $Iterations batches, and $BatchSize operations per batch.")
+[void]$markdown.AppendLine("- ``cold_compile_argparse`` uses a fresh interpreter process for each of $ColdIterations samples.")
 [void]$markdown.AppendLine()
 [void]$markdown.AppendLine("| Workload | 3.4.2 median | 3.15.2 median | Current / baseline |")
 [void]$markdown.AppendLine("| --- | ---: | ---: | ---: |")
