@@ -1053,7 +1053,8 @@ namespace IronPython.Modules {
 
             [PythonHidden]
             protected void GetSourceLocation(Node node) {
-                EnsureLocationAttributes(nameof(lineno));
+                // All nodes converted through this path expose source positions.
+                _attributes = LocationAttributes;
                 if (_conversionGlobalParent is not null) {
                     SourceLocation start =
                         _conversionGlobalParent.IndexToLocation(
@@ -1079,7 +1080,7 @@ namespace IronPython.Modules {
                 => GetSourceLocation(node);
 
             internal void SetSourceSpan(int start, int end) {
-                EnsureLocationAttributes(nameof(lineno));
+                _attributes = LocationAttributes;
                 if (_conversionGlobalParent is null) {
                     return;
                 }
