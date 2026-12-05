@@ -156,8 +156,14 @@ namespace IronPython.Modules {
             }
         }
 
-        internal static PythonAst ConvertToPythonAst(CodeContext codeContext, AST source, string filename) {
-            AstNodeInitializer.Validate(source);
+        internal static PythonAst ConvertToPythonAst(
+            CodeContext codeContext,
+            AST source,
+            string filename,
+            bool validate = true) {
+            if (validate) {
+                AstNodeInitializer.Validate(source);
+            }
             Statement stmt;
             PythonCompilerOptions options = new PythonCompilerOptions(ModuleOptions.ExecOrEvalCode);
             SourceUnit unit = new SourceUnit(codeContext.LanguageContext, NullTextContentProvider.Null, filename, SourceCodeKind.AutoDetect);

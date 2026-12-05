@@ -71,7 +71,11 @@ else:
 ", "", "exec", flags: Modules._ast.PyCF_ONLY_AST);
 
         private static Statement GenYieldFromStatement(Expression expression) {
-            var expr = Modules._ast.ConvertToPythonAst(Runtime.DefaultContext.Default, yieldFromAst, "").Body;
+            var expr = Modules._ast.ConvertToPythonAst(
+                Runtime.DefaultContext.Default,
+                yieldFromAst,
+                "",
+                validate: false).Body;
             Modules._ast._containsYield = false; // reset state of _ast module
 
             return new SuiteStatement(new[] {

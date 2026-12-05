@@ -899,6 +899,28 @@ for v in fNone():
                 vars(ast)))
             compile(b, "<unknown>", mode="exec")
 
+    def test_yield_from_ast_parse(self):
+        tree = ast.parse(
+            "def values():\n"
+            "    yield from range(3)\n")
+        yield_from = tree.body[0].body[0].value
+        self.assertIsInstance(yield_from, ast.YieldFrom)
+        self.assertIsInstance(yield_from.value, ast.Call)
+
+    def test_compile_manual_ast_remains_validated(self):
+        tree = ast.Module(
+            body=[
+                ast.Expr(
+                    value=None,
+                    lineno=1,
+                    col_offset=0,
+                    end_lineno=1,
+                    end_col_offset=0),
+            ],
+            type_ignores=[])
+        with self.assertRaises(ValueError):
+            compile(tree, "<test>", "exec")
+
     def test_snippets(self):
         if sys.version_info >= (3, 8):
             for input, _, kind in (
