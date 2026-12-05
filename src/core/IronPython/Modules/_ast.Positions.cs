@@ -159,71 +159,131 @@ namespace IronPython.Modules {
             }
         }
 
-        private static void PropagateStringExpressionEnds(
-            AST node) {
-            // Parser-produced trees are acyclic. Nodes without fields are the
-            // shared operator/context singletons, so they need no traversal.
-            if (node._fields.Count == 0) {
-                return;
+        internal static void FinalizeParsedStatement(stmt node) {
+            switch (node) {
+                case ClassDef classDef:
+                    classDef.name = NormalizeIdentifier(
+                        nameof(classDef.name),
+                        classDef.name);
+                    SetEndFromBody(classDef, classDef.body);
+                    break;
+                case FunctionDef function:
+                    function.name = NormalizeIdentifier(
+                        nameof(function.name),
+                        function.name);
+                    SetEndFromBody(function, function.body);
+                    break;
+                case AsyncFunctionDef function:
+                    function.name = NormalizeIdentifier(
+                        nameof(function.name),
+                        function.name);
+                    SetEndFromBody(function, function.body);
+                    break;
+                case Global global:
+                    NormalizeIdentifierList(
+                        global.names,
+                        nameof(global.names));
+                    break;
+                case ImportFrom importFrom:
+                    importFrom.module = NormalizeIdentifier(
+                        nameof(importFrom.module),
+                        importFrom.module);
+                    break;
+                case Nonlocal nonlocal:
+                    NormalizeIdentifierList(
+                        nonlocal.names,
+                        nameof(nonlocal.names));
+                    break;
             }
-            if (node is Expr {
-                    value: Constant {
-                        value: string,
-                        end_lineno: int endLine,
-                        end_col_offset: int endColumn
-                    }
-                } expression) {
-                expression.SetEndLocation(
-                    endLine,
-                    endColumn);
-            }
+        }
 
-            foreach (object field in node._fields) {
-                if (field is not string fieldName
-                    || !node.TryGetFieldValue(
+        internal static void FinalizeParsedPattern(pattern node) {
+            switch (node) {
+                case MatchAs matchAs:
+                    matchAs.name = NormalizeIdentifier(
+                        nameof(matchAs.name),
+                        matchAs.name);
+                    break;
+                case MatchMapping mapping:
+                    mapping.rest = NormalizeIdentifier(
+                        nameof(mapping.rest),
+                        mapping.rest);
+                    break;
+                case MatchStar matchStar:
+                    matchStar.name = NormalizeIdentifier(
+                        nameof(matchStar.name),
+                        matchStar.name);
+                    break;
+            }
+        }
+
+        internal static void FinalizeParsedTypeParameter(type_param node) {
+            switch (node) {
+                case ParamSpec paramSpec:
+                    paramSpec.name = NormalizeIdentifier(
+                        nameof(paramSpec.name),
+                        paramSpec.name);
+                    break;
+                case TypeVar typeVar:
+                    typeVar.name = NormalizeIdentifier(
+                        nameof(typeVar.name),
+                        typeVar.name);
+                    break;
+                case TypeVarTuple typeVarTuple:
+                    typeVarTuple.name = NormalizeIdentifier(
+                        nameof(typeVarTuple.name),
+                        typeVarTuple.name);
+                    break;
+            }
+        }
+
+        internal static void FinalizeParsedAlias(alias alias) {
+            alias.name = NormalizeIdentifier(
+                nameof(alias.name),
+                alias.name);
+            alias.asname = NormalizeIdentifier(
+                nameof(alias.asname),
+                alias.asname);
+        }
+
+        internal static void FinalizeParsedExceptHandler(
+            ExceptHandler handler) {
+            handler.name = NormalizeIdentifier(
+                nameof(handler.name),
+                handler.name);
+        }
+
+        private static string? NormalizeIdentifier(
+            string fieldName,
+            string? value) {
+            if (value is null) {
+                return null;
+            }
+            return (string?)AstNodeInitializer.NormalizeIdentifierValue(
+                fieldName,
+                value);
+        }
+
+        private static void NormalizeIdentifierList(
+            PythonList values,
+            string fieldName) {
+            for (int i = 0; i < values.Count; i++) {
+                if (values[i] is string value) {
+                    values[i] = NormalizeIdentifier(
                         fieldName,
-                        out object value)) {
-                    continue;
-                }
-                AstNodeInitializer.NormalizeIdentifierField(
-                    node,
-                    fieldName,
-                    value);
-                if (value is AST child) {
-                    PropagateStringExpressionEnds(child);
-                } else if (value is IEnumerable sequence
-                    && value is not string) {
-                    int index = 0;
-                    foreach (object item in sequence) {
-                        if (item is AST itemNode) {
-                            PropagateStringExpressionEnds(itemNode);
-                        } else if (item is string itemName
-                            && sequence is PythonList list) {
-                            AstNodeInitializer.NormalizeIdentifierListItem(
-                                list,
-                                index,
-                                fieldName,
-                                itemName);
-                        }
-                        index++;
-                    }
+                        value);
                 }
             }
+        }
 
-            PythonList? body = node switch {
-                FunctionDef function => function.body,
-                AsyncFunctionDef function => function.body,
-                ClassDef @class => @class.body,
-                _ => null,
-            };
-            if (body is not null
-                && body.Count > 0
+        private static void SetEndFromBody(
+            stmt node,
+            PythonList body) {
+            if (body.Count > 0
                 && body[body.Count - 1] is AST last
-                && last.end_lineno is int bodyEndLine
-                && last.end_col_offset is int bodyEndColumn) {
-                node.SetEndLocation(
-                    bodyEndLine,
-                    bodyEndColumn);
+                && last.end_lineno is int endLine
+                && last.end_col_offset is int endColumn) {
+                node.SetEndLocation(endLine, endColumn);
             }
         }
 
@@ -331,9 +391,45 @@ namespace IronPython.Modules {
 
                     AddChildNodes(node, pending);
                 }
-            }
 
-            PropagateStringExpressionEnds(root);
+                // Constant end columns are adjusted after the wrapper was
+                // created, so refresh only string-expression wrappers for
+                // non-ASCII sources.
+                RefreshStringExpressionEnds(root);
+            }
+        }
+
+        private static void RefreshStringExpressionEnds(AST node) {
+            if (node._fields.Count == 0) {
+                return;
+            }
+            if (node is Expr {
+                    value: Constant {
+                        value: string,
+                        end_lineno: int endLine,
+                        end_col_offset: int endColumn
+                    }
+                } expression) {
+                expression.SetEndLocation(endLine, endColumn);
+            }
+            foreach (object field in node._fields) {
+                if (field is not string fieldName
+                    || !node.TryGetFieldValue(
+                        fieldName,
+                        out object value)) {
+                    continue;
+                }
+                if (value is AST child) {
+                    RefreshStringExpressionEnds(child);
+                } else if (value is IEnumerable sequence
+                    && value is not string) {
+                    foreach (object item in sequence) {
+                        if (item is AST itemNode) {
+                            RefreshStringExpressionEnds(itemNode);
+                        }
+                    }
+                }
+            }
         }
 
         private static void AddChildNodes(

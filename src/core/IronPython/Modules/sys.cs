@@ -736,14 +736,22 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
                             );
 
                             try {
-                                stack[i] = new FunctionStack(elem.Context, elem.Code, cur, elem.Line);
+                                PythonOps.SetFunctionStackEntry(
+                                    stack,
+                                    i,
+                                    new FunctionStack(
+                                        elem.Context,
+                                        elem.Code,
+                                        cur,
+                                        PythonOps.GetFunctionStackLine(i)));
                             } catch (ArgumentOutOfRangeException) {
                                 throw PythonOps.ValueError("call stack is not deep enough");
                             }
                         }
 
-                        if (elem.Line > 0) {
-                            cur._lineNo = elem.Line;
+                        int line = PythonOps.GetFunctionStackLine(i);
+                        if (line > 0) {
+                            cur._lineNo = line;
                         }
                     }
                     return cur;

@@ -183,15 +183,18 @@ namespace IronPython.Modules {
         internal static AST BuildAst(
             CodeContext context,
             SourceUnit sourceUnit,
+            string sourceCode,
             PythonCompilerOptions opts,
             string mode,
             bool typeComments = false,
             int optimize = 0,
             string moduleName = null,
-            bool optimizedAst = false) {
+            bool optimizedAst = false,
+            bool? sourceIsAscii = null) {
             using (Parser parser = Parser.CreateParser(
                 new CompilerContext(sourceUnit, opts, ThrowingErrorSink.Default),
-                (PythonOptions)context.LanguageContext.Options)) {
+                (PythonOptions)context.LanguageContext.Options,
+                sourceCode)) {
 
                 parser.AllowTopLevelAwait = true;
                 parser.AllowTopLevelFlowControl = true;
@@ -200,13 +203,12 @@ namespace IronPython.Modules {
                 string previousSource = _conversionSource;
                 bool previousSourceIsAscii =
                     _conversionSourceIsAscii;
-                Dictionary<string, string> previousIdentifierCache =
-                    IdentifierNormalizationCache;
                 _conversionGlobalParent = ast;
-                _conversionSource = sourceUnit.GetCode();
+                _conversionSource = sourceCode;
                 _conversionSourceIsAscii =
-                    Ascii.IsValid(_conversionSource);
-                IdentifierNormalizationCache =
+                    sourceIsAscii
+                    ?? Ascii.IsValid(_conversionSource);
+                IdentifierNormalizationCache ??=
                     new Dictionary<string, string>(
                         StringComparer.Ordinal);
                 try {
@@ -219,7 +221,7 @@ namespace IronPython.Modules {
                         result);
                     if (typeComments && result is Module module) {
                         module.type_ignores = ParseTypeIgnores(
-                            sourceUnit.GetCode());
+                            sourceCode);
                     }
                     if (optimize > 0 || optimizedAst) {
                         AstOptimizer.Optimize(
@@ -233,8 +235,6 @@ namespace IronPython.Modules {
                     _conversionSource = previousSource;
                     _conversionSourceIsAscii =
                         previousSourceIsAscii;
-                    IdentifierNormalizationCache =
-                        previousIdentifierCache;
                 }
             }
         }
@@ -275,7 +275,7 @@ namespace IronPython.Modules {
                 }
 
                 string tag = text.Substring(ignore.Length).Trim();
-                typeIgnores.Add(new TypeIgnore(i + 1, tag));
+                typeIgnores.AddNoLock(new TypeIgnore(i + 1, tag));
             }
             return typeIgnores;
         }
@@ -877,16 +877,6 @@ namespace IronPython.Modules {
                     .NormalizeIdentifierValue(
                         name,
                         value);
-                SetFieldValueDirect(
-                    context,
-                    name,
-                    value);
-            }
-
-            internal void SetFieldValueDirect(
-                CodeContext context,
-                string name,
-                object value) {
                 System.Reflection.PropertyInfo property =
                     GetCachedProperty(name);
                 if (property is not null) {
@@ -1224,9 +1214,9 @@ namespace IronPython.Modules {
                     foreach (Statement s in suite.Statements)
                         if (s is SuiteStatement)  // multiple stmt in a line
                             foreach (Statement s2 in ((SuiteStatement)s).Statements)
-                                list.Add(Convert(s2));
+                                list.AddNoLock(Convert(s2));
                         else
-                            list.Add(Convert(s));
+                            list.AddNoLock(Convert(s));
 
                     return list;
                 }
@@ -1268,6 +1258,14 @@ namespace IronPython.Modules {
                 };
                 ast.GetSourceLocation(stmt);
                 ApplyStatementLocation(ast, stmt);
+                if (ast is FunctionDef
+                    or AsyncFunctionDef
+                    or ClassDef
+                    or Global
+                    or ImportFrom
+                    or Nonlocal) {
+                    FinalizeParsedStatement(ast);
+                }
                 return ast;
             }
 
@@ -1275,7 +1273,11 @@ namespace IronPython.Modules {
                 PythonList list = new PythonList(names.Count);
 
                 if (names == FromImportStatement.Star) // does it ever happen?
-                    list.Add(new alias("*", null));
+                {
+                    var alias = new alias("*", null);
+                    FinalizeParsedAlias(alias);
+                    list.AddNoLock(alias);
+                }
                 else
                     for (int i = 0; i < names.Count; i++)
                     {
@@ -1290,7 +1292,8 @@ namespace IronPython.Modules {
                             alias,
                             names[i].StartIndex,
                             end < 0 ? names[i].EndIndex : end);
-                        list.Add(alias);
+                        FinalizeParsedAlias(alias);
+                        list.AddNoLock(alias);
                     }
 
                 return list;
@@ -1300,17 +1303,28 @@ namespace IronPython.Modules {
                 PythonList list = new PythonList(names.Count);
 
                 if (names == FromImportStatement.Star)
-                    list.Add(new alias("*", null));
+                {
+                    var alias = new alias("*", null);
+                    FinalizeParsedAlias(alias);
+                    list.AddNoLock(alias);
+                }
                 else
                     for (int i = 0; i < names.Count; i++)
-                        list.Add(new alias(names[i], asnames[i]));
+                    {
+                        var alias = new alias(names[i], asnames[i]);
+                        FinalizeParsedAlias(alias);
+                        list.AddNoLock(alias);
+                    }
 
                 return list;
             }
 
             internal static expr TrySliceConvert(AstExpression expr) {
-                if (expr is SliceExpression)
-                    return new Slice((SliceExpression)expr);
+                if (expr is SliceExpression sliceExpression) {
+                    var slice = new Slice(sliceExpression);
+                    slice.SetSourceLocation(sliceExpression);
+                    return slice;
+                }
                 if (expr is TupleExpression && ((TupleExpression)expr).IsExpandable)
                     return Convert(expr);
                 return null;
@@ -1393,6 +1407,8 @@ namespace IronPython.Modules {
                     throw new ArgumentTypeException("Unexpected node type: " + node.GetType());
 
                 ast.GetSourceLocation(node);
+                FinalizeParsedExceptHandler(
+                    (ExceptHandler)ast);
                 return ast;
             }
 
@@ -1417,7 +1433,7 @@ namespace IronPython.Modules {
 
                 PythonList comps = new PythonList();
                 for (int i = 0; i < cfCollector.Count; i++)
-                    comps.Add(new comprehension(cfCollector[i], cifCollector[i].ToArray()));
+                    comps.AddNoLock(new comprehension(cfCollector[i], cifCollector[i].ToArray()));
                 return comps;
             }
 
@@ -1504,7 +1520,10 @@ namespace IronPython.Modules {
             }
 
             internal ArgType(Parameter parameter) : this() {
-                arg = parameter.Name;
+                arg = (string)AstNodeInitializer
+                    .NormalizeIdentifierValue(
+                        nameof(arg),
+                        parameter.Name);
                 annotation = parameter.Annotation == null ? null : Convert(parameter.Annotation);
                 GetSourceLocation(parameter);
                 if (parameter.Annotation is not null) {
@@ -1575,19 +1594,19 @@ namespace IronPython.Modules {
                             kwarg = new ArgType(param);
                             break;
                         case ParameterKind.KeywordOnly:
-                            kwonlyargs.Add(new ArgType(param));
-                            kw_defaults.Add(param.DefaultValue == null ? null : Convert(param.DefaultValue));
+                            kwonlyargs.AddNoLock(new ArgType(param));
+                            kw_defaults.AddNoLock(param.DefaultValue == null ? null : Convert(param.DefaultValue));
                             break;
                         case ParameterKind.PositionalOnly:
-                            posonlyargs.Add(new ArgType(param));
+                            posonlyargs.AddNoLock(new ArgType(param));
                             if (param.DefaultValue != null) {
-                                defaults.Add(Convert(param.DefaultValue));
+                                defaults.AddNoLock(Convert(param.DefaultValue));
                             }
                             break;
                         default:
-                            args.Add(new ArgType(param));
+                            args.AddNoLock(new ArgType(param));
                             if (param.DefaultValue != null)
-                                defaults.Add(Convert(param.DefaultValue));
+                                defaults.AddNoLock(Convert(param.DefaultValue));
                             break;
                     }
                 }
@@ -1668,7 +1687,7 @@ namespace IronPython.Modules {
                 iter = Convert(listFor.List);
                 ifs = new PythonList(listIfs.Length);
                 foreach (ComprehensionIf listIf in listIfs)
-                    ifs.Add(Convert(listIf.Test));
+                    ifs.AddNoLock(Convert(listIf.Test));
                 is_async = listFor.IsAsync ? 1 : 0;
             }
 
@@ -1769,7 +1788,10 @@ namespace IronPython.Modules {
 
             internal keyword(IronPython.Compiler.Ast.Keyword arg)
                 : this() {
-                this.arg = arg.Name;
+                this.arg = (string)AstNodeInitializer
+                    .NormalizeIdentifierValue(
+                        nameof(this.arg),
+                        arg.Name);
                 value = Convert(arg.Expression);
                 SetKeywordLocation(this, arg);
             }
@@ -1926,7 +1948,7 @@ namespace IronPython.Modules {
                 : this() {
                 targets = new PythonList(stmt.Left.Count);
                 foreach (AstExpression expr in stmt.Left)
-                    targets.Add(Convert(expr, Store.Instance));
+                    targets.AddNoLock(Convert(expr, Store.Instance));
 
                 value = Convert(stmt.Right);
             }
@@ -2030,7 +2052,10 @@ namespace IronPython.Modules {
             internal Attribute(MemberExpression attr, expr_context ctx)
                 : this() {
                 value = Convert(attr.Target);
-                this.attr = attr.Name;
+                this.attr = (string)AstNodeInitializer
+                    .NormalizeIdentifierValue(
+                        nameof(this.attr),
+                        attr.Name);
                 this.ctx = ctx;
             }
 
@@ -2251,11 +2276,11 @@ namespace IronPython.Modules {
                 : this() {
                 args = new PythonList(call.Args.Count);
                 foreach (var arg in call.Args) {
-                    args.Add(Convert(arg));
+                    args.AddNoLock(Convert(arg));
                 }
                 keywords = new PythonList(call.Kwargs.Count);
                 foreach (var arg in call.Kwargs) {
-                    keywords.Add(new keyword(arg));
+                    keywords.AddNoLock(new keyword(arg));
                 }
                 func = Convert(call.Target);
             }
@@ -2315,11 +2340,11 @@ namespace IronPython.Modules {
                 name = def.Name;
                 bases = new PythonList(def.Bases.Count);
                 foreach (var arg in def.Bases) {
-                    bases.Add(Convert(arg));
+                    bases.AddNoLock(Convert(arg));
                 }
                 keywords = new PythonList(def.Keywords.Count);
                 foreach (var arg in def.Keywords) {
-                    keywords.Add(new keyword(arg));
+                    keywords.AddNoLock(new keyword(arg));
                 }
                 body = ConvertStatements(def.Body);
                 decorator_list = ConvertDecorators(def.Decorators);
@@ -2384,12 +2409,12 @@ namespace IronPython.Modules {
                 while (BinaryExpression.IsComparison(expr.Right)) {
                     BinaryExpression right = (BinaryExpression)expr.Right;
                     // start accumulating ops and comparators
-                    ops.Add(Convert(expr.Operator));
-                    comparators.Add(Convert(right.Left));
+                    ops.AddNoLock(Convert(expr.Operator));
+                    comparators.AddNoLock(Convert(right.Left));
                     expr = right;
                 }
-                ops.Add(Convert(expr.Operator));
-                comparators.Add(Convert(expr.Right));
+                ops.AddNoLock(Convert(expr.Operator));
+                comparators.AddNoLock(Convert(expr.Right));
             }
 
             internal override AstExpression Revert() {
@@ -2492,7 +2517,7 @@ namespace IronPython.Modules {
                 : this() {
                 targets = new PythonList(stmt.Expressions.Count);
                 foreach (AstExpression expr in stmt.Expressions)
-                    targets.Add(Convert(expr, Del.Instance));
+                    targets.AddNoLock(Convert(expr, Del.Instance));
             }
 
             internal override Statement Revert() {
@@ -2521,8 +2546,8 @@ namespace IronPython.Modules {
                 keys = new PythonList(expr.Items.Count);
                 values = new PythonList(expr.Items.Count);
                 foreach (SliceExpression item in expr.Items) {
-                    keys.Add(item.SliceStart is null ? null : Convert(item.SliceStart));
-                    values.Add(Convert(item.SliceStop));
+                    keys.AddNoLock(item.SliceStart is null ? null : Convert(item.SliceStart));
+                    values.AddNoLock(Convert(item.SliceStop));
                 }
             }
 
@@ -2779,8 +2804,12 @@ namespace IronPython.Modules {
             }
 
             internal FormattedValue(FormattedValueExpression expr)
-                : this(Convert(expr.Value), expr.Conversion ?? -1, expr.FormatSpec == null ? null : Convert(expr.FormatSpec)) {
-                SetSourceLocation(expr);
+                : this(
+                    Convert(expr.Value),
+                    expr.Conversion ?? -1,
+                    expr.FormatSpec == null
+                        ? null
+                        : Convert(expr.FormatSpec)) {
             }
 
             internal override AstExpression Revert() {
@@ -3341,7 +3370,7 @@ namespace IronPython.Modules {
                 : this() {
                 values = new PythonList(expr.Values.Count);
                 foreach (var val in expr.Values)
-                    values.Add(Convert(val));
+                    values.AddNoLock(Convert(val));
                 ApplyJoinedStringLocations(expr, this);
             }
 
@@ -3436,7 +3465,7 @@ namespace IronPython.Modules {
                 : this() {
                 elts = new PythonList(list.Items.Count);
                 foreach (AstExpression expr in list.Items)
-                    elts.Add(Convert(expr, ctx));
+                    elts.AddNoLock(Convert(expr, ctx));
 
                 this.ctx = ctx;
             }
@@ -3594,14 +3623,22 @@ namespace IronPython.Modules {
                 : this(id, ctx, null, null) { }
 
             internal Name(Parameter para)
-                : this(para.Name, Param.Instance) {
+                : this(
+                    (string)AstNodeInitializer
+                        .NormalizeIdentifierValue(
+                            nameof(id),
+                            para.Name),
+                    Param.Instance) {
                 GetSourceLocation(para);
             }
 
             internal Name(NameExpression expr, expr_context ctx)
-                : this(expr.Name, ctx) {
-                GetSourceLocation(expr);
-            }
+                : this(
+                    (string)AstNodeInitializer
+                        .NormalizeIdentifierValue(
+                            nameof(id),
+                            expr.Name),
+                    ctx) { }
 
             internal override AstExpression Revert() {
                 return new NameExpression(id);
@@ -3856,7 +3893,7 @@ namespace IronPython.Modules {
                 : this() {
                 elts = new PythonList(setExpression.Items.Count);
                 foreach (AstExpression item in setExpression.Items) {
-                    elts.Add(Convert(item));
+                    elts.AddNoLock(Convert(item));
                 }
             }
 
@@ -3926,7 +3963,6 @@ namespace IronPython.Modules {
                     upper = Convert(expr.SliceStop);
                 if (expr.SliceStep != null)
                     step = Convert(expr.SliceStep);
-                SetSourceLocation(expr);
             }
 
             public expr lower { get; set; }
@@ -4099,7 +4135,7 @@ namespace IronPython.Modules {
 
                 handlers = new PythonList(stmt.Handlers.Count);
                 foreach (TryStatementHandler tryStmt in stmt.Handlers)
-                    handlers.Add(Convert(tryStmt));
+                    handlers.AddNoLock(Convert(tryStmt));
 
                 orelse = ConvertStatements(stmt.Else, true);
                 finalbody = ConvertStatements(stmt.Finally, true);
@@ -4142,7 +4178,7 @@ namespace IronPython.Modules {
                 : this() {
                 elts = new PythonList(list.Items.Count);
                 foreach (AstExpression expr in list.Items)
-                    elts.Add(Convert(expr, ctx));
+                    elts.AddNoLock(Convert(expr, ctx));
 
                 this.ctx = ctx;
             }

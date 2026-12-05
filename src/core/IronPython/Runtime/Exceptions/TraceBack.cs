@@ -432,8 +432,9 @@ namespace IronPython.Runtime.Exceptions {
 
         public object f_lineno {
             get {
-                if (_lineNo > 0) {
-                    return _lineNo;
+                int line = PythonOps.GetTracebackFrameLine(this);
+                if (line > 0) {
+                    return line;
                 }
                 return 1;
             }

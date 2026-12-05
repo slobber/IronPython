@@ -147,12 +147,22 @@ namespace IronPython.Runtime {
                     if (pushedByCaller) {
                         FunctionStack entry = thread[thread.Count - 1];
                         try {
-                            thread[thread.Count - 1] = new FunctionStack(entry.Context, entry.Code, pyFrame);
+                            PythonOps.SetFunctionStackEntry(
+                                thread,
+                                thread.Count - 1,
+                                new FunctionStack(
+                                    entry.Context,
+                                    entry.Code,
+                                    pyFrame,
+                                    PythonOps.GetFunctionStackLine(
+                                        thread.Count - 1)));
                         } catch (ArgumentOutOfRangeException) {
                             return;
                         }
                     } else {
-                        thread.Add(new FunctionStack(pyFrame));
+                        PythonOps.AddFunctionStackEntry(
+                            thread,
+                            new FunctionStack(pyFrame));
                     }
 
                     if (traceDispatchObject != null) {
@@ -191,7 +201,9 @@ namespace IronPython.Runtime {
                         FunctionStack top = thread[thread.Count - 1];
                         if (top.Code == ((PythonDebuggingPayload)customPayload).Code && top.Frame is not { PushedByCaller: true }) {
                             try {
-                                thread.RemoveAt(thread.Count - 1);
+                                PythonOps.RemoveFunctionStackEntry(
+                                    thread,
+                                    thread.Count - 1);
                             } catch (ArgumentOutOfRangeException) {
                                 // A concurrent suspension already moved the entry.
                             }

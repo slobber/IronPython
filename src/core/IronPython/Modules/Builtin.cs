@@ -334,7 +334,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 throw PythonOps.SyntaxError(
                     "source code string cannot contain null bytes");
             }
-            ValidateSourceString(source);
+            bool sourceIsAscii = Ascii.IsValid(source);
+            ValidateSourceString(source, sourceIsAscii);
 
             var sourceUnit = context.LanguageContext.CreateSnippet(source, sfilename, sourceCodeKind);
 
@@ -346,7 +347,9 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 dont_inherit,
                 _feature_version,
                 optimize,
-                module);
+                module,
+                source,
+                sourceIsAscii);
         }
 
         private static SourceCodeKind ValidateCompileMode(string mode) {
@@ -359,8 +362,20 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             }
         }
 
-        private static void ValidateSourceString(string source) {
-            for (int index = 0; index < source.Length; index++) {
+        private static void ValidateSourceString(
+            string source,
+            bool? sourceIsAscii = null) {
+            if (sourceIsAscii == true) {
+                return;
+            }
+            int index = 0;
+            while (index < source.Length) {
+                int relative = source.AsSpan(index)
+                    .IndexOfAnyInRange('\uD800', '\uDFFF');
+                if (relative < 0) {
+                    return;
+                }
+                index += relative;
                 char current = source[index];
                 if (char.IsHighSurrogate(current)) {
                     if (index + 1 < source.Length
@@ -383,6 +398,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                         index + 1,
                         "surrogates not allowed");
                 }
+                index++;
             }
         }
 
@@ -394,7 +410,10 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             bool dont_inherit,
             int featureVersion,
             object? optimize,
-            object? module) {
+            object? module,
+            string? sourceCode = null,
+            bool? sourceIsAscii = null) {
+            sourceCode ??= sourceUnit.GetCode();
             bool astOnly = false;
             int iflags = flags != null
                 ? Converter.ConvertToIndex(flags)
@@ -413,13 +432,13 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             }
             if ((iflags & _ast.PyCF_TYPE_COMMENTS) != 0
                 && ContainsBareStarTypeComment(
-                    sourceUnit.GetCode())) {
+                    sourceCode)) {
                 throw PythonOps.SyntaxError(
                     "bare * has associated type comment");
             }
             if (mode == "single"
                 && TryGetTopLevelIndent(
-                    sourceUnit.GetCode(),
+                    sourceCode,
                     out int indent,
                     out int indentLine,
                     out int indentColumn)) {
@@ -461,21 +480,27 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 WarnCodeGeneration(
                     context,
                     sourceUnit,
-                    sourceUnit.GetCode(),
+                    sourceCode,
                     null);
             }
 
             return !astOnly ?
-                (object)FunctionCode.FromSourceUnit(sourceUnit, opts, true) :
+                (object)FunctionCode.FromSourceUnit(
+                    sourceUnit,
+                    opts,
+                    true,
+                    sourceCode) :
                 (object)_ast.BuildAst(
                     context,
                     sourceUnit,
+                    sourceCode,
                     opts,
                     mode,
                     (iflags & _ast.PyCF_TYPE_COMMENTS) != 0,
                 optimizeValue,
                     module as string,
-                    optimizedAst);
+                    optimizedAst,
+                    sourceIsAscii);
         }
 
         private static bool TryGetTopLevelIndent(

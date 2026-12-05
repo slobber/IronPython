@@ -5,6 +5,8 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 using IronPython.Runtime.Operations;
 
@@ -12,46 +14,95 @@ using Microsoft.Scripting;
 
 namespace IronPython.Modules {
     public static partial class _ast {
+        private readonly struct CachedSyntaxWarning {
+            internal CachedSyntaxWarning(
+                int index,
+                int line,
+                string message,
+                int length) {
+                Index = index;
+                Line = line;
+                Message = message;
+                Length = length;
+            }
+
+            internal int Index { get; }
+
+            internal int Line { get; }
+
+            internal string Message { get; }
+
+            internal int Length { get; }
+        }
+
+        private static readonly ConditionalWeakTable<
+            string,
+            CachedSyntaxWarning[]> SyntaxWarningCache = new();
+        private static readonly ConditionalWeakTable<
+            string,
+            CachedSyntaxWarning[]> CodeGenerationWarningCache = new();
+
         internal static void WarnSyntaxWarnings(
             SourceUnit sourceUnit,
             string source,
             string? moduleName) {
-            WarnImplicitWord(
-                sourceUnit,
-                source,
-                moduleName);
-            WarnInvalidStringEscapes(
-                sourceUnit,
-                source,
-                moduleName);
+            CachedSyntaxWarning[] warnings =
+                SyntaxWarningCache.GetValue(
+                    source,
+                    ScanSyntaxWarnings);
+            foreach (CachedSyntaxWarning warning in warnings) {
+                ReportWarning(
+                    sourceUnit,
+                    warning.Index,
+                    warning.Line,
+                    warning.Message,
+                    moduleName,
+                    warning.Length,
+                    source);
+            }
+        }
+
+        private static CachedSyntaxWarning[] ScanSyntaxWarnings(
+            string source) {
+            var warnings = new List<CachedSyntaxWarning>();
+            ScanImplicitWord(source, warnings);
+            ScanInvalidStringEscapes(source, warnings);
+            return warnings.ToArray();
         }
 
         internal static void WarnCodeGenerationWarnings(
             SourceUnit sourceUnit,
             string source,
             string? moduleName) {
-            WarnAssertTuple(
-                sourceUnit,
-                source,
-                moduleName);
-            WarnIsLiteral(
-                sourceUnit,
-                source,
-                moduleName);
-            WarnReturnInFinally(
-                sourceUnit,
-                source,
-                moduleName);
-            WarnFromLazyImport(
-                sourceUnit,
-                source,
-                moduleName);
+            CachedSyntaxWarning[] warnings =
+                CodeGenerationWarningCache.GetValue(
+                    source,
+                    ScanCodeGenerationWarnings);
+            foreach (CachedSyntaxWarning warning in warnings) {
+                ReportWarning(
+                    sourceUnit,
+                    warning.Index,
+                    warning.Line,
+                    warning.Message,
+                    moduleName,
+                    warning.Length,
+                    source);
+            }
         }
 
-        private static void WarnAssertTuple(
-            SourceUnit sourceUnit,
+        private static CachedSyntaxWarning[] ScanCodeGenerationWarnings(
+            string source) {
+            var warnings = new List<CachedSyntaxWarning>();
+            ScanAssertTuple(source, warnings);
+            ScanIsLiteral(source, warnings);
+            ScanReturnInFinally(source, warnings);
+            ScanFromLazyImport(source, warnings);
+            return warnings.ToArray();
+        }
+
+        private static void ScanAssertTuple(
             string source,
-            string? moduleName) {
+            List<CachedSyntaxWarning> warnings) {
             string[] lines = source
                 .Replace("\r\n", "\n")
                 .Replace('\r', '\n')
@@ -62,20 +113,18 @@ namespace IronPython.Modules {
                         "assert(",
                         StringComparison.Ordinal)
                     && text.Contains(',')) {
-                    ReportWarning(
-                        sourceUnit,
+                    warnings.Add(new CachedSyntaxWarning(
                         GetLineStart(source, i),
                         i + 1,
                         "assertion is always true, perhaps remove parentheses?",
-                        moduleName);
+                        1));
                 }
             }
         }
 
-        private static void WarnIsLiteral(
-            SourceUnit sourceUnit,
+        private static void ScanIsLiteral(
             string source,
-            string? moduleName) {
+            List<CachedSyntaxWarning> warnings) {
             string[] lines = source
                 .Replace("\r\n", "\n")
                 .Replace('\r', '\n')
@@ -100,19 +149,17 @@ namespace IronPython.Modules {
                             && char.IsDigit(right[1]))) {
                     continue;
                 }
-                ReportWarning(
-                    sourceUnit,
+                warnings.Add(new CachedSyntaxWarning(
                     GetLineStart(source, i),
                     i + 1,
                     "'is' with a literal is always false or true",
-                    moduleName);
+                    1));
             }
         }
 
-        private static void WarnReturnInFinally(
-            SourceUnit sourceUnit,
+        private static void ScanReturnInFinally(
             string source,
-            string? moduleName) {
+            List<CachedSyntaxWarning> warnings) {
             string[] lines = source
                 .Replace("\r\n", "\n")
                 .Replace('\r', '\n')
@@ -135,12 +182,11 @@ namespace IronPython.Modules {
                 } else if (finallyIndents.Count > 0
                     && indent > finallyIndents.Peek()
                     && GetFinallyControlStatement(text) is { } keyword) {
-                    ReportWarning(
-                        sourceUnit,
+                    warnings.Add(new CachedSyntaxWarning(
                         GetLineStart(source, i) + indent,
                         i + 1,
                         $"'{keyword}' in a 'finally' block",
-                        moduleName);
+                        1));
                 }
             }
         }
@@ -161,10 +207,9 @@ namespace IronPython.Modules {
             return null;
         }
 
-        private static void WarnFromLazyImport(
-            SourceUnit sourceUnit,
+        private static void ScanFromLazyImport(
             string source,
-            string? moduleName) {
+            List<CachedSyntaxWarning> warnings) {
             int index = 0;
             while ((index = source.IndexOf(
                     "from",
@@ -227,13 +272,11 @@ namespace IronPython.Modules {
                         line++;
                     }
                 }
-                ReportWarning(
-                    sourceUnit,
+                warnings.Add(new CachedSyntaxWarning(
                     lazyStart,
                     line,
                     $"did you mean 'lazy from {dots} import'?",
-                    moduleName,
-                    length: 4);
+                    4));
                 index = importStart + 6;
             }
         }
@@ -290,10 +333,12 @@ namespace IronPython.Modules {
             return index;
         }
 
-        private static void WarnImplicitWord(
-            SourceUnit sourceUnit,
+        private static void ScanImplicitWord(
             string source,
-            string? moduleName) {
+            List<CachedSyntaxWarning> warnings) {
+            if (!HasImplicitWordCandidate(source)) {
+                return;
+            }
             int line = 1;
             for (int i = 0; i < source.Length; i++) {
                 char current = source[i];
@@ -331,13 +376,28 @@ namespace IronPython.Modules {
                     continue;
                 }
 
-                ReportWarning(
-                    sourceUnit,
+                warnings.Add(new CachedSyntaxWarning(
                     i,
                     line,
                     "invalid decimal literal",
-                    moduleName);
+                    1));
             }
+        }
+
+        private static bool HasImplicitWordCandidate(
+            string source) {
+            int index = 0;
+            while ((index = source.IndexOf(
+                    "or",
+                    index,
+                    StringComparison.Ordinal)) >= 0) {
+                if (index > 0
+                    && char.IsDigit(source[index - 1])) {
+                    return true;
+                }
+                index += 2;
+            }
+            return false;
         }
 
         private static int SkipStringLiteral(string source, int start) {
@@ -367,10 +427,12 @@ namespace IronPython.Modules {
             return source.Length;
         }
 
-        private static void WarnInvalidStringEscapes(
-            SourceUnit sourceUnit,
+        private static void ScanInvalidStringEscapes(
             string source,
-            string? moduleName) {
+            List<CachedSyntaxWarning> warnings) {
+            if (source.AsSpan().IndexOf('\\') < 0) {
+                return;
+            }
             int line = 1;
             int column = 1;
             bool inComment = false;
@@ -439,12 +501,11 @@ namespace IronPython.Modules {
                                 ref i,
                                 ref column,
                                 escaped)) {
-                            ReportWarning(
-                                sourceUnit,
+                            warnings.Add(new CachedSyntaxWarning(
                                 escapeStart,
                                 escapeLine,
                                 "invalid escape sequence",
-                                moduleName);
+                                1));
                         } else {
                             i++;
                             column++;
@@ -566,8 +627,11 @@ namespace IronPython.Modules {
             int line,
             string message,
             string? moduleName,
-            int length = 1) {
-            int lineStart = GetLineStart(sourceUnit.GetCode(), line - 1);
+            int length = 1,
+            string? sourceCode = null) {
+            int lineStart = GetLineStart(
+                sourceCode ?? sourceUnit.GetCode(),
+                line - 1);
             int column = index - lineStart + 1;
             var start = new SourceLocation(
                 index,

@@ -498,7 +498,10 @@ namespace IronPython.Runtime {
                 }
 
                 var constants = new List<object> {
-                    _initialDoc,
+                    _initialDoc is string doc
+                        ? Compiler.Ast.ConstantExpression
+                            .InternIdentifierText(doc)
+                        : _initialDoc,
                     null
                 };
                 if (_lambda is Compiler.Ast.ScopeStatement scope) {
@@ -774,8 +777,16 @@ namespace IronPython.Runtime {
         /// If the code is being used for compile (vs. exec/eval/execfile) then it needs to be
         /// registered in case our tracing mode changes.
         /// </summary>
-        internal static FunctionCode FromSourceUnit(SourceUnit sourceUnit, PythonCompilerOptions options, bool register) {
-            var code = PythonContext.CompilePythonCode(sourceUnit, options, ThrowingErrorSink.Default);
+        internal static FunctionCode FromSourceUnit(
+            SourceUnit sourceUnit,
+            PythonCompilerOptions options,
+            bool register,
+            string sourceCode = null) {
+            var code = PythonContext.CompilePythonCode(
+                sourceUnit,
+                options,
+                ThrowingErrorSink.Default,
+                sourceCode);
             if (sourceUnit.CodeProperties == ScriptCodeParseResult.Empty) {
                 // source span is made up
                 throw new SyntaxErrorException("unexpected EOF while parsing",

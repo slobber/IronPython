@@ -3366,14 +3366,18 @@ namespace IronPython.Runtime.Operations {
                             stack.Code,
                             lastTraceBackFrame
                         );
-                        stacks[stackIndex] = new FunctionStack(
-                            stack.Context,
-                            stack.Code,
-                            tbf,
-                            stack.Line);
+                        SetFunctionStackEntry(
+                            stacks,
+                            stackIndex,
+                            new FunctionStack(
+                                stack.Context,
+                                stack.Code,
+                                tbf,
+                                GetFunctionStackLine(stackIndex)));
                     }
-                    if (stack.Line > 0) {
-                        tbf._lineNo = stack.Line;
+                    int line = GetFunctionStackLine(stackIndex);
+                    if (line > 0) {
+                        tbf._lineNo = line;
                     }
 
                     lastTraceBackFrame = tbf;
@@ -3427,11 +3431,14 @@ namespace IronPython.Runtime.Operations {
                     && ReferenceEquals(
                         current.Context.Dict,
                         frame.Context.Dict)) {
-                    stack[i] = new FunctionStack(
-                        current.Context,
-                        current.Code,
-                        frame,
-                        current.Line);
+                    SetFunctionStackEntry(
+                        stack,
+                        i,
+                        new FunctionStack(
+                            current.Context,
+                            current.Code,
+                            frame,
+                            GetFunctionStackLine(i)));
                     return;
                 }
             }
@@ -6450,6 +6457,10 @@ namespace IronPython.Runtime.Operations {
 
         [ThreadStatic]
         private static List<FunctionStack>? _funcStack;
+        [ThreadStatic]
+        internal static int _funcLine;
+        [ThreadStatic]
+        internal static TraceBackFrame? _funcFrame;
 
         public static List<FunctionStack> GetFunctionStack() {
             return _funcStack ?? (_funcStack = new List<FunctionStack>());
@@ -6477,31 +6488,102 @@ namespace IronPython.Runtime.Operations {
 
         public static List<FunctionStack> PushFrame(CodeContext/*!*/ context, FunctionCode function) {
             List<FunctionStack> stack = GetFunctionStack();
-            stack.Add(new FunctionStack(context, function));
+            AddFunctionStackEntry(stack, new FunctionStack(context, function));
             return stack;
         }
 
-        public static void UpdateCurrentLine(int line) {
-            List<FunctionStack>? stack = _funcStack;
-            if (stack is null) {
-                return;
+        internal static void AddFunctionStackEntry(
+            List<FunctionStack> stack,
+            FunctionStack entry) {
+            SaveCurrentLine(stack);
+            int count = stack.Count;
+            if (count == stack.Capacity) {
+                stack.Add(entry);
+            } else {
+                CollectionsMarshal.SetCount(stack, count + 1);
+                CollectionsMarshal.AsSpan(stack)[count] = entry;
             }
+            _funcLine = entry.Line;
+            _funcFrame = entry.Frame;
+        }
+
+        internal static int GetFunctionStackLine(int index) {
+            List<FunctionStack> stack = _funcStack!;
+            return index == stack.Count - 1
+                ? _funcLine
+                : stack[index].Line;
+        }
+
+        internal static int GetTracebackFrameLine(TraceBackFrame frame) {
+            return ReferenceEquals(_funcFrame, frame)
+                ? _funcLine
+                : frame._lineNo;
+        }
+
+        internal static void SetFunctionStackEntry(
+            List<FunctionStack> stack,
+            int index,
+            FunctionStack entry) {
+            stack[index] = entry;
+            if (index == stack.Count - 1) {
+                _funcLine = entry.Line;
+                _funcFrame = entry.Frame;
+            }
+        }
+
+        internal static void SetFunctionStackEntry(
+            IList<FunctionStack> stack,
+            int index,
+            FunctionStack entry) {
+            stack[index] = entry;
+            if (ReferenceEquals(stack, _funcStack)
+                && index == stack.Count - 1) {
+                _funcLine = entry.Line;
+                _funcFrame = entry.Frame;
+            }
+        }
+
+        internal static void RemoveFunctionStackRange(
+            List<FunctionStack> stack,
+            int index,
+            int count) {
+            if (index + count == stack.Count) {
+                CollectionsMarshal.SetCount(stack, index);
+            } else {
+                stack.RemoveRange(index, count);
+            }
+            RestoreCurrentLine(stack);
+        }
+
+        internal static void RemoveFunctionStackEntry(
+            List<FunctionStack> stack,
+            int index) {
+            if (index == stack.Count - 1) {
+                CollectionsMarshal.SetCount(stack, index);
+            } else {
+                stack.RemoveAt(index);
+            }
+            RestoreCurrentLine(stack);
+        }
+
+        private static void SaveCurrentLine(List<FunctionStack> stack) {
             if (stack.Count == 0) {
                 return;
             }
-            int index = stack.Count - 1;
-            FunctionStack current = stack[index];
-            if (current.Context is null || current.Code is null) {
+            ref FunctionStack current =
+                ref CollectionsMarshal.AsSpan(stack)[stack.Count - 1];
+            current.Line = _funcLine;
+        }
+
+        private static void RestoreCurrentLine(List<FunctionStack> stack) {
+            if (stack.Count == 0) {
+                _funcLine = 0;
+                _funcFrame = null;
                 return;
             }
-            if (current.Frame is not null) {
-                current.Frame._lineNo = line;
-            }
-            stack[index] = new FunctionStack(
-                current.Context,
-                current.Code,
-                current.Frame,
-                line);
+            FunctionStack current = stack[stack.Count - 1];
+            _funcLine = current.Line;
+            _funcFrame = current.Frame;
         }
 
         /// <summary>
@@ -6520,13 +6602,13 @@ namespace IronPython.Runtime.Operations {
             if (index >= 0) {
                 // Completed nested scopes should already be gone. Remove any stale entries
                 // they left behind so the caller restores the frame stack it started with.
-                stack.RemoveRange(index, stack.Count - index);
+                RemoveFunctionStackRange(stack, index, stack.Count - index);
             }
         }
 
         public static void PopFrameTop(List<FunctionStack> stack) {
             if (stack.Count > 0) {
-                stack.RemoveAt(stack.Count - 1);
+                RemoveFunctionStackEntry(stack, stack.Count - 1);
             }
         }
 
@@ -6584,7 +6666,7 @@ namespace IronPython.Runtime.Operations {
                 // matching frame is therefore intentionally idempotent.
                 if (index >= 0) {
                     try {
-                        stack.RemoveAt(index);
+                        RemoveFunctionStackEntry(stack, index);
                     } catch (ArgumentOutOfRangeException) {
                         // Another suspension notification already removed it.
                     }
@@ -6718,13 +6800,13 @@ namespace IronPython.Runtime.Operations {
     }
 
     [DebuggerDisplay("Code = {Code.co_name}, Line = {Frame.f_lineno}")]
-    public readonly struct FunctionStack {
+    public struct FunctionStack {
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Security", "CA2104:DoNotDeclareReadOnlyMutableReferenceTypes")]
         public readonly CodeContext/*!*/ Context;
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Security", "CA2104:DoNotDeclareReadOnlyMutableReferenceTypes")]
         public readonly FunctionCode/*!*/ Code;
         public readonly TraceBackFrame? Frame;
-        public readonly int Line;
+        public int Line;
 
         internal FunctionStack(CodeContext/*!*/ context, FunctionCode/*!*/ code) {
             Assert.NotNull(context, code);

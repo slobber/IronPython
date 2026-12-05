@@ -83,11 +83,11 @@ namespace IronPython.Modules {
                 for (int index = 0; index < expression.Strings.Length; index++) {
                     if (expression.Strings[index].Length > 0) {
                         Constant text = new(expression.Strings[index]);
-                        values.Add(text);
+                        values.AddNoLock(text);
                     }
                     if (index < expression.Interpolations.Length) {
                         Interpolation interpolation = new(expression.Interpolations[index]);
-                        values.Add(interpolation);
+                        values.AddNoLock(interpolation);
                     }
                 }
                 ApplyTemplateStringLocations(expression, this);

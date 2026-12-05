@@ -465,7 +465,7 @@ namespace IronPython.Runtime {
             var entry = new FunctionStack(context, code);
             var stack = PythonOps.GetFunctionStack();
             lock (stack) {
-                stack.Add(entry);
+                PythonOps.AddFunctionStackEntry(stack, entry);
             }
             _stackEntry = entry;
         }
@@ -484,7 +484,7 @@ namespace IronPython.Runtime {
             if (_stackEntry is { } entry) {
                 var stack = PythonOps.GetFunctionStack();
                 lock (stack) {
-                    stack.Add(entry);
+                    PythonOps.AddFunctionStackEntry(stack, entry);
                 }
             }
         }

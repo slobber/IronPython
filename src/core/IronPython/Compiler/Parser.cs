@@ -9,6 +9,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 using Microsoft.Scripting;
@@ -78,6 +79,7 @@ namespace IronPython.Compiler {
         private bool _containsTopLevelYield;
         private SourceCodeReader _sourceReader;
         private string _sourceCode;
+        private bool _sourceCodeContainsDollar;
         private int _errorCode;
         private readonly CompilerContext _context;
         private PythonAst _globalParent;
@@ -85,6 +87,8 @@ namespace IronPython.Compiler {
 
         private static readonly char[] newLineChar = new char[] { '\n' };
         private static readonly char[] whiteSpace = { ' ', '\t' };
+        private static readonly ConditionalWeakTable<SourceUnit, string>
+            SourceCodeCache = new();
 
         #region Construction
 
@@ -109,7 +113,10 @@ namespace IronPython.Compiler {
             Reset(tokenizer.SourceUnit, languageFeatures);
         }
 
-        public static Parser CreateParser(CompilerContext context, PythonOptions options) {
+        public static Parser CreateParser(
+            CompilerContext context,
+            PythonOptions options,
+            string sourceCode = null) {
             ContractUtils.RequiresNotNull(context, nameof(context));
             ContractUtils.RequiresNotNull(options, nameof(options));
 
@@ -137,6 +144,7 @@ namespace IronPython.Compiler {
 
             Parser result = new Parser(context, tokenizer, context.Errors, context.ParserSink, compilerOptions.Module);
             result._sourceReader = reader;
+            result._sourceCode = sourceCode;
             return result;
         }
 
@@ -3494,9 +3502,10 @@ namespace IronPython.Compiler {
             if (arg.Name != null) {
                 for (int i = 0; i < names.Count; i++) {
                     if (names[i] is Keyword k && k.Name == arg.Name) {
-                        if (_sourceCode.IndexOf(
+                        if ((!_sourceCodeContainsDollar
+                                || _sourceCode.IndexOf(
                                 '$',
-                                arg.EndIndex) < 0) {
+                                arg.EndIndex) < 0)) {
                             ReportSyntaxError(
                                 arg.StartIndex,
                                 arg.EndIndex,
@@ -4993,7 +5002,10 @@ namespace IronPython.Compiler {
 
             _parsingStarted = true;
 
-            _sourceCode = _sourceUnit.GetCode();
+            _sourceCode ??= SourceCodeCache.GetValue(
+                _sourceUnit,
+                static sourceUnit => sourceUnit.GetCode());
+            _sourceCodeContainsDollar = _sourceCode.Contains('$');
             FetchLookahead();
         }
 

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 
 using Microsoft.Scripting.Interpreter;
 using Microsoft.Scripting.Runtime;
@@ -17,11 +18,11 @@ namespace IronPython.Compiler.Ast {
     using Ast = MSAst.Expression;
 
     public class ConstantExpression : Expression, IInstructionProvider {
+        [ThreadStatic]
+        private static Dictionary<string, string> _identifierText;
+
         public ConstantExpression(object value) {
-            Value = value is string text
-                && IsIdentifierText(text)
-                    ? string.Intern(text)
-                    : value;
+            Value = value;
         }
 
         public object Value { get; }
@@ -37,7 +38,7 @@ namespace IronPython.Compiler.Ast {
                 return (bool)Value ? TrueExpr : FalseExpr;
             }
 
-            return GlobalParent.Constant(Value);
+            return GlobalParent.Constant(CompilableValue);
         }
 
         internal override ConstantExpression ConstantFold() => this;
@@ -66,7 +67,7 @@ namespace IronPython.Compiler.Ast {
 
         internal override bool CanThrow => false;
 
-        internal override object GetConstantValue() => Value;
+        internal override object GetConstantValue() => CompilableValue;
 
         internal override bool IsConstant => true;
 
@@ -85,13 +86,39 @@ namespace IronPython.Compiler.Ast {
             return true;
         }
 
+        internal static string InternIdentifierText(string value) {
+            Dictionary<string, string> cache = _identifierText;
+            if (cache is not null
+                && cache.TryGetValue(value, out string cached)) {
+                return cached;
+            }
+            if (!IsIdentifierText(value)) {
+                return value;
+            }
+
+            cache ??= _identifierText =
+                new Dictionary<string, string>(
+                    StringComparer.Ordinal);
+            cached = string.Intern(value);
+            cache[value] = cached;
+            return cached;
+        }
+
+        private object CompilableValue {
+            get {
+                return Value is string text
+                    ? InternIdentifierText(text)
+                    : Value;
+            }
+        }
+
         #region IInstructionProvider Members
 
         void IInstructionProvider.AddInstructions(LightCompiler compiler) {
             if (Value is bool) {
                 compiler.Instructions.EmitLoad((bool)Value);
             } else {
-                compiler.Instructions.EmitLoad(Value);
+                compiler.Instructions.EmitLoad(CompilableValue);
             }
         }
 

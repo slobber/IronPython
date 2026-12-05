@@ -11,6 +11,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 
 using IronPython.Runtime;
+using IronPython.Runtime.Operations;
 
 using Microsoft.Scripting.Actions;
 using Microsoft.Scripting.Interpreter;
@@ -119,10 +120,11 @@ namespace IronPython.Compiler.Ast {
                 i++;
             }
 
-            return Parent.Invoke(
-                new CallSignature(kinds),
-                values
-            );
+            return MSAst.Expression.Block(
+                Parent.UpdateCurrentLine(Span.Start.Line),
+                Parent.Invoke(
+                    new CallSignature(kinds),
+                    values));
 
             static void ScanArgs(ReadOnlySpan<Expression> args, out int numArgs, out int firstArgPos) {
                 numArgs = 0;
@@ -217,6 +219,12 @@ namespace IronPython.Compiler.Ast {
 
         void IInstructionProvider.AddInstructions(LightCompiler compiler) {
             ReadOnlySpan<Expression> args = _args;
+            if (Parent.PyContext.PythonOptions.Frames
+                && Span.Start.Line > 0) {
+                compiler.Instructions.Emit(
+                    new UpdateCurrentLineInstruction(
+                        Span.Start.Line));
+            }
 
             if (Kwargs.Count > 0) {
                 compiler.Compile(Reduce());
@@ -306,6 +314,25 @@ namespace IronPython.Compiler.Ast {
             public override int ProducedStack => 1;
 
             public override string InstructionName => "Python Invoke" + (ConsumedStack - 1);
+        }
+
+        private sealed class UpdateCurrentLineInstruction : Instruction {
+            private readonly int _line;
+
+            public UpdateCurrentLineInstruction(int line) {
+                _line = line;
+            }
+
+            public override int ConsumedStack => 0;
+
+            public override int ProducedStack => 0;
+
+            public override string InstructionName => "UpdateCurrentLine";
+
+            public override int Run(InterpretedFrame frame) {
+                PythonOps._funcLine = _line;
+                return +1;
+            }
         }
 
         #region Generated Python Call Expression Instructions

@@ -273,7 +273,7 @@ namespace IronPython.Modules {
                             ? null
                             : AST.Convert(matchCase.Guard),
                         ConvertStatements(matchCase.Body));
-                    cases.Add(converted);
+                    cases.AddNoLock(converted);
                 }
             }
 
@@ -411,7 +411,9 @@ namespace IronPython.Modules {
 
             internal TypeAlias(TypeAliasStatement statement) : this() {
                 name = new Name(
-                    statement.Name,
+                    (string)AstNodeInitializer.NormalizeIdentifierValue(
+                        nameof(Name.id),
+                        statement.Name),
                     Store.Instance,
                     statement.Start.Line,
                     statement.Start.Column - 1);
@@ -420,7 +422,7 @@ namespace IronPython.Modules {
                     statement.NameEndIndex);
                 foreach (TypeParameterExpression typeParameter
                     in statement.TypeParameters) {
-                    type_params.Add(ConvertTypeParameter(typeParameter));
+                    type_params.AddNoLock(ConvertTypeParameter(typeParameter));
                 }
                 value = AST.Convert(statement.Value);
             }
@@ -471,6 +473,7 @@ namespace IronPython.Modules {
                     "Unexpected pattern type: " + pattern.GetType())
             };
             converted.SetSourceLocation(pattern);
+            FinalizeParsedPattern(converted);
             return converted;
         }
 
@@ -478,7 +481,7 @@ namespace IronPython.Modules {
             CompilerMatchMapping pattern) {
             PythonList keys = new();
             foreach (CompilerExpression key in pattern.Keys) {
-                keys.Add(AST.Convert(key));
+                keys.AddNoLock(AST.Convert(key));
             }
             return new MatchMapping(
                 keys,
@@ -490,7 +493,7 @@ namespace IronPython.Modules {
             CompilerMatchClass pattern) {
             PythonList keywordNames = new();
             foreach (string name in pattern.KeywordNames) {
-                keywordNames.Add(name);
+                keywordNames.AddNoLock(name);
             }
             return new MatchClass(
                 AST.Convert(pattern.Cls),
@@ -503,7 +506,7 @@ namespace IronPython.Modules {
             System.Collections.Generic.IReadOnlyList<CompilerPattern> patterns) {
             PythonList converted = new(patterns.Count);
             foreach (CompilerPattern pattern in patterns) {
-                converted.Add(ConvertPattern(pattern));
+                converted.AddNoLock(ConvertPattern(pattern));
             }
             return converted;
         }
@@ -553,6 +556,7 @@ namespace IronPython.Modules {
                         : AST.Convert(typeParameter.DefaultValue))
             };
             converted.SetSourceLocation(typeParameter);
+            FinalizeParsedTypeParameter(converted);
             return converted;
         }
 
@@ -561,7 +565,7 @@ namespace IronPython.Modules {
                 typeParameters) {
             PythonList converted = new(typeParameters.Count);
             foreach (TypeParameterExpression typeParameter in typeParameters) {
-                converted.Add(ConvertTypeParameter(typeParameter));
+                converted.AddNoLock(ConvertTypeParameter(typeParameter));
             }
             return converted;
         }
@@ -592,7 +596,7 @@ namespace IronPython.Modules {
                         }
                     }
                 }
-                converted.Add(convertedDecorator);
+                converted.AddNoLock(convertedDecorator);
             }
             return converted;
         }

@@ -862,13 +862,18 @@ namespace IronPython.Runtime {
             return PythonOptions.NoAdaptiveCompilation && (filter == null || source.HasPath && filter.IsMatch(source.Path));
         }
 
-        private static PyAst.PythonAst ParseAndBindAst(CompilerContext context) {
+        private static PyAst.PythonAst ParseAndBindAst(
+            CompilerContext context,
+            string sourceCode = null) {
             ScriptCodeParseResult properties = ScriptCodeParseResult.Complete;
             bool propertiesSet = false;
             int errorCode = 0;
 
             PyAst.PythonAst ast;
-            using (Parser parser = Parser.CreateParser(context, PythonContext.GetPythonOptions(null))) {
+            using (Parser parser = Parser.CreateParser(
+                context,
+                PythonContext.GetPythonOptions(null),
+                sourceCode)) {
                 switch (context.SourceUnit.Kind) {
                     case SourceCodeKind.InteractiveCode:
                         ast = parser.ParseInteractiveCode(out properties);
@@ -914,7 +919,11 @@ namespace IronPython.Runtime {
             return ast;
         }
 
-        internal static ScriptCode CompilePythonCode(SourceUnit/*!*/ sourceUnit, CompilerOptions/*!*/ options, ErrorSink/*!*/ errorSink) {
+        internal static ScriptCode CompilePythonCode(
+            SourceUnit/*!*/ sourceUnit,
+            CompilerOptions/*!*/ options,
+            ErrorSink/*!*/ errorSink,
+            string sourceCode = null) {
             var pythonOptions = (PythonCompilerOptions)options;
 
             if (sourceUnit.Kind == SourceCodeKind.File) {
@@ -923,13 +932,16 @@ namespace IronPython.Runtime {
 
             CompilerContext context = new CompilerContext(sourceUnit, options, errorSink);
 
-            PyAst.PythonAst ast = ParseAndBindAst(context);
+            PyAst.PythonAst ast = ParseAndBindAst(
+                context,
+                sourceCode);
             if (ast == null) {
                 return null;
             }
 
             if (((PythonContext)sourceUnit.LanguageContext).IsInitialized) {
-                string source = sourceUnit.GetCode();
+                string source = sourceCode
+                    ?? sourceUnit.GetCode();
                 string warningModule = pythonOptions.ModuleName;
                 if (warningModule is null) {
                     warningModule = sourceUnit.Path is { } path

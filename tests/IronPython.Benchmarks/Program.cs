@@ -12,6 +12,10 @@ internal static class Program {
             return CorpusSmoke.Run();
         }
 
+        if (args.Length != 0 && args[0] == "parser-profile") {
+            return ParserProfileRunner.Run(args[1..]);
+        }
+
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
         return 0;
     }

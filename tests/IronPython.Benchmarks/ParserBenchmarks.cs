@@ -16,6 +16,7 @@ namespace IronPython.Benchmarks;
 [CategoriesColumn]
 public class ParserBenchmarks {
     private readonly Dictionary<string, SourceUnit> _sourceUnits = new(StringComparer.Ordinal);
+    private readonly PythonOptions _parserOptions = new();
     private PythonContext _pythonContext = null!;
 
     [GlobalSetup]
@@ -60,7 +61,7 @@ public class ParserBenchmarks {
     private PythonAst Parse(string name) {
         var options = new PythonCompilerOptions(ModuleOptions.ExecOrEvalCode);
         var context = new CompilerContext(_sourceUnits[name], options, ErrorSink.Null);
-        using Parser parser = Parser.CreateParser(context, new PythonOptions());
+        using Parser parser = Parser.CreateParser(context, _parserOptions);
         return parser.ParseFile(makeModule: true);
     }
 }

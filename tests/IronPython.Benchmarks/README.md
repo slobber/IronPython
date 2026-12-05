@@ -23,6 +23,12 @@ Run the corpus smoke check after cloning:
 dotnet run --project tests/IronPython.Benchmarks -c Release -f net10.0 -- corpus-smoke
 ```
 
+Run a low-overhead stopwatch profile for one corpus file:
+
+```powershell
+dotnet run --project tests/IronPython.Benchmarks -c Release -f net10.0 -- parser-profile argparse.py 1000
+```
+
 ## Benchmarks
 
 Run the complete in-process suite:
@@ -47,19 +53,24 @@ The public API suite covers `argparse.py`, `all_syntax.py`, and `inspect.py`.
 The parser and compilation suites use the Python 3.4.2 corpus described above,
 so the same commands can be run against the 3.4.2 baseline branch.
 
-As a local regression checkpoint on Windows 11 x64 with .NET 10:
+As a local regression checkpoint on Windows 11 x64 with .NET 10
+(`ShortRun`, not a release threshold):
 
 | Workload | Result |
 | --- | ---: |
-| `ast.parse(argparse.py)` | about 6.8 ms, 4.3 MB |
-| `ast.parse(all_syntax.py)` | about 2.0 ms, 1.1 MB |
-| `ast.parse(inspect.py)` | about 10.6 ms, 3.9 MB |
-| `compile(argparse.py)` | about 6.6 ms, 3.9 MB |
-| `compile(all_syntax.py)` | about 2.3 ms, 0.8 MB |
-| `compile(inspect.py)` | about 6.9 ms, 3.7 MB |
-| 200,000 Python function calls | about 27-31 ms, 9.1 MB |
+| `ParserBenchmarks.ParseArgparse` | about 2.26 ms, 1.7 MB |
+| `ParserBenchmarks.ParseCollections` | about 0.62 ms, 0.7 MB |
+| `ParserBenchmarks.ParseInspect` | about 1.50 ms, 1.3 MB |
+| `ParserBenchmarks.ParseJsonEncoder` | about 4.12 ms, 2.4 MB |
+| `ParserBenchmarks.ParseTextwrap` | about 0.16 ms, 0.2 MB |
+| `ParserBenchmarks.ParseTyping` | about 1.24 ms, 1.2 MB |
+| `ParserBenchmarks.ParseAllSyntax` | about 0.85 ms, 0.6 MB |
+| `CompilationBenchmarks.CompileArgparse` | about 3.58 ms, 22.5 MB |
+| `CompilationBenchmarks.CompileAllSyntax` | about 1.07 ms, 6.5 MB |
+| `ExecutionBenchmarks.FunctionCalls` | about 25 ms, 9.1 MB |
+| `ExecutionBenchmarks.StarCalls` | about 13 ms, 4.6 MB |
+| `ExecutionBenchmarks.IntegerLoop` | about 75 ms, 34.1 MB |
 
-These are `ShortRun`/`MediumRun` reference values, not release thresholds.
 Run the suite on the target machine before comparing changes.
 
 Cold-start samples launch a fresh `ipy.dll` process for every sample:

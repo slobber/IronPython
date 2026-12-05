@@ -123,7 +123,9 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo ForLoopDispose = GetMethod((Action<KeyValuePair<IEnumerator, IDisposable>>)PythonOps.ForLoopDispose);
         public static readonly MethodInfo GetClosureTupleFromContext = GetMethod((Func<CodeContext, MutableTuple>)PythonOps.GetClosureTupleFromContext);
         public static readonly MethodInfo PushFrame = GetMethod((Func<CodeContext, FunctionCode, List<FunctionStack>>)PythonOps.PushFrame);
-        public static readonly MethodInfo UpdateCurrentLine = GetMethod((Action<int>)PythonOps.UpdateCurrentLine);
+        public static readonly FieldInfo CurrentLine = typeof(PythonOps).GetField(
+            nameof(PythonOps._funcLine),
+            BindingFlags.Static | BindingFlags.NonPublic)!;
 #if DEBUG
         public static readonly MethodInfo PopFrame = GetMethod((Action<CodeContext, FunctionCode, List<FunctionStack>>)PythonOps.PopFrame);
 #endif

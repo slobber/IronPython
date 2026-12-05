@@ -981,39 +981,6 @@ namespace IronPython.Modules {
             }
         }
 
-        internal static void NormalizeIdentifierField(
-            _ast.AST node,
-            string fieldName,
-            object value) {
-            if (value is string name
-                && IsIdentifierField(fieldName)) {
-                object normalized = NormalizeIdentifierValue(
-                    fieldName,
-                    name);
-                if (!ReferenceEquals(value, normalized)) {
-                    node.SetFieldValueDirect(
-                        DefaultContext.Default,
-                        fieldName,
-                        normalized);
-                }
-            }
-        }
-
-        internal static void NormalizeIdentifierListItem(
-            PythonList list,
-            int index,
-            string fieldName,
-            string value) {
-            if (IsIdentifierField(fieldName)) {
-                object normalized = NormalizeIdentifierValue(
-                    fieldName,
-                    value);
-                if (!ReferenceEquals(value, normalized)) {
-                    list[index] = normalized;
-                }
-            }
-        }
-
         private static bool IsMatchValueConstant(object? value)
             => value is not null
                 && value is not bool
