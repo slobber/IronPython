@@ -116,10 +116,15 @@ namespace IronPython.Runtime {
             }
         }
 
-        public object __getitem__([NotNone] object parameters) {
-            object?[] arguments = parameters is PythonTuple tuple
+        public object __getitem__(
+            CodeContext context,
+            [NotNone] params object?[] parameters) {
+            object key = parameters.Length == 1
+                ? parameters[0]!
+                : PythonTuple.MakeTuple(parameters);
+            object?[] arguments = key is PythonTuple tuple
                 ? tuple.ToArray()
-                : new[] { parameters };
+                : new[] { key };
             if (_typeParameters.Count == 0) {
                 throw PythonOps.TypeError("Only generic type aliases are subscriptable");
             }

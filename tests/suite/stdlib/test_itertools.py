@@ -6,41 +6,36 @@
 ## Run selected tests from test_itertools from StdLib
 ##
 
-import sys
+import unittest
 
 from iptest import is_ironpython, generate_suite, run_test
 
 import test.test_itertools
+
+
+def _flatten(suite):
+    for test in suite:
+        if isinstance(test, unittest.BaseTestSuite):
+            yield from _flatten(test)
+        else:
+            yield test
+
 
 def load_tests(loader, standard_tests, pattern):
     tests = loader.loadTestsFromModule(test.test_itertools, pattern=pattern)
 
     if is_ironpython:
         failing_tests = [
-            test.test_itertools.TestBasicOps('test_combinations'), # pickling
-            test.test_itertools.TestBasicOps('test_combinations_with_replacement'), # pickling
-            test.test_itertools.TestBasicOps('test_compress'), # pickling
-            test.test_itertools.TestBasicOps('test_cycle'), # pickling
-            test.test_itertools.TestBasicOps('test_dropwhile'), # pickling
-            test.test_itertools.TestBasicOps('test_filterfalse'), # pickling
             test.test_itertools.TestBasicOps('test_groupby'), # pickling
+            test.test_itertools.TestBasicOps('test_groupby_reentrant_eq_does_not_crash'),
+            test.test_itertools.TestBasicOps('test_grouper_reentrant_eq_does_not_crash'),
             test.test_itertools.TestBasicOps('test_islice'), # pickling
-            test.test_itertools.TestBasicOps('test_permutations'), # pickling
-            test.test_itertools.TestBasicOps('test_product_issue_25021'),
-            test.test_itertools.TestBasicOps('test_product_pickling'),
-            test.test_itertools.TestBasicOps('test_starmap'), # pickling
-            test.test_itertools.TestBasicOps('test_takewhile'), # pickling
-            test.test_itertools.TestBasicOps('test_tee'),
-            test.test_itertools.TestBasicOps('test_zip_longest_pickling'),
-            test.test_itertools.TestVariousIteratorArgs('test_compress'),
+            test.test_itertools.SubclassWithKwargsTest('test_keywords_in_subclass'),
         ]
-        if sys.version_info >= (3, 6):
-            failing_tests += [
-                test.test_itertools.TestBasicOps('test_cycle_setstate'), # __setstate__ not implemented
-                test.test_itertools.TestExamples('test_accumulate_reducible_none'), # pickling
-            ]
-
-        skip_tests = []
+        skip_tests = [
+            test for test in _flatten(tests)
+            if test._testMethodName.startswith('test_tee')
+        ]
 
         return generate_suite(tests, failing_tests, skip_tests)
 

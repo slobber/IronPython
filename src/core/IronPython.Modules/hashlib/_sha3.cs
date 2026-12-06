@@ -90,44 +90,44 @@ namespace IronPython.Modules {
 
         [PythonType]
         public sealed class sha3_224 : Sha3FixedBase {
-            public sha3_224() : base("sha3_224", new Sha3Digest(224)) { }
-            public sha3_224([NotNone] IBufferProtocol data) : this() => update(data);
-            public sha3_224([NotNone] string data) : this() => update(data);
+            public sha3_224(bool usedforsecurity = true) : base("sha3_224", new Sha3Digest(224)) { }
+            public sha3_224([NotNone] IBufferProtocol data, bool usedforsecurity = true) : this() => update(data);
+            public sha3_224([NotNone] string data, bool usedforsecurity = true) : this() => update(data);
         }
 
         [PythonType]
         public sealed class sha3_256 : Sha3FixedBase {
-            public sha3_256() : base("sha3_256", new Sha3Digest(256)) { }
-            public sha3_256([NotNone] IBufferProtocol data) : this() => update(data);
-            public sha3_256([NotNone] string data) : this() => update(data);
+            public sha3_256(bool usedforsecurity = true) : base("sha3_256", new Sha3Digest(256)) { }
+            public sha3_256([NotNone] IBufferProtocol data, bool usedforsecurity = true) : this() => update(data);
+            public sha3_256([NotNone] string data, bool usedforsecurity = true) : this() => update(data);
         }
 
         [PythonType]
         public sealed class sha3_384 : Sha3FixedBase {
-            public sha3_384() : base("sha3_384", new Sha3Digest(384)) { }
-            public sha3_384([NotNone] IBufferProtocol data) : this() => update(data);
-            public sha3_384([NotNone] string data) : this() => update(data);
+            public sha3_384(bool usedforsecurity = true) : base("sha3_384", new Sha3Digest(384)) { }
+            public sha3_384([NotNone] IBufferProtocol data, bool usedforsecurity = true) : this() => update(data);
+            public sha3_384([NotNone] string data, bool usedforsecurity = true) : this() => update(data);
         }
 
         [PythonType]
         public sealed class sha3_512 : Sha3FixedBase {
-            public sha3_512() : base("sha3_512", new Sha3Digest(512)) { }
-            public sha3_512([NotNone] IBufferProtocol data) : this() => update(data);
-            public sha3_512([NotNone] string data) : this() => update(data);
+            public sha3_512(bool usedforsecurity = true) : base("sha3_512", new Sha3Digest(512)) { }
+            public sha3_512([NotNone] IBufferProtocol data, bool usedforsecurity = true) : this() => update(data);
+            public sha3_512([NotNone] string data, bool usedforsecurity = true) : this() => update(data);
         }
 
         [PythonType]
         public sealed class shake_128 : ShakeBase {
-            public shake_128() : base("shake_128", new ShakeDigest(128)) { }
-            public shake_128([NotNone] IBufferProtocol data) : this() => update(data);
-            public shake_128([NotNone] string data) : this() => update(data);
+            public shake_128(bool usedforsecurity = true) : base("shake_128", new ShakeDigest(128)) { }
+            public shake_128([NotNone] IBufferProtocol data, bool usedforsecurity = true) : this() => update(data);
+            public shake_128([NotNone] string data, bool usedforsecurity = true) : this() => update(data);
         }
 
         [PythonType]
         public sealed class shake_256 : ShakeBase {
-            public shake_256() : base("shake_256", new ShakeDigest(256)) { }
-            public shake_256([NotNone] IBufferProtocol data) : this() => update(data);
-            public shake_256([NotNone] string data) : this() => update(data);
+            public shake_256(bool usedforsecurity = true) : base("shake_256", new ShakeDigest(256)) { }
+            public shake_256([NotNone] IBufferProtocol data, bool usedforsecurity = true) : this() => update(data);
+            public shake_256([NotNone] string data, bool usedforsecurity = true) : this() => update(data);
         }
     }
 }

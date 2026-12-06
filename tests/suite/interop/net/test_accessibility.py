@@ -22,10 +22,6 @@ class AccessibilityTest(IronPythonTestCase):
         x.protected_static_method
         x.protected_static_property  # bug 370438
         x.protected_static_event     # bug 370432
-        if str(x).startswith("<C1 object") or str(x).startswith("<C2 object"):
-            print("Skipping (https://github.com/IronLanguages/main/issues/721)...")
-        else:
-            x.protected_static_nestedclass
     
     def all_read(self, x):
         self.assertRaises(AttributeError, lambda: x.private_static_field)

@@ -111,23 +111,21 @@ namespace IronPython.Modules {
 
         public static object RAND_pseudo_bytes(int num) => PythonTuple.MakeTuple(PythonNT.urandom(num), true);
 
-        #endregion
+        public static PythonList get_sigalgs() => new() {
+            "rsa_pss_rsae_sha256",
+            "rsa_pss_rsae_sha384",
+            "rsa_pss_rsae_sha512",
+            "rsa_pss_pss_sha256",
+            "rsa_pss_pss_sha384",
+            "rsa_pss_pss_sha512",
+            "ecdsa_secp256r1_sha256",
+            "ecdsa_secp384r1_sha384",
+            "ecdsa_secp521r1_sha512",
+            "ed25519",
+            "ed448",
+        };
 
-        public static PythonList get_sigalgs() {
-            return new PythonList {
-                "rsa_pss_rsae_sha256",
-                "rsa_pss_rsae_sha384",
-                "rsa_pss_rsae_sha512",
-                "rsa_pss_pss_sha256",
-                "rsa_pss_pss_sha384",
-                "rsa_pss_pss_sha512",
-                "ecdsa_secp256r1_sha256",
-                "ecdsa_secp384r1_sha384",
-                "ecdsa_secp521r1_sha512",
-                "ed25519",
-                "ed448"
-            };
-        }
+        #endregion
 
         [PythonType]
         public class _SSLContext {
@@ -184,6 +182,8 @@ namespace IronPython.Modules {
             } = SSL_VERIFY_NONE;
 
             public int protocol { get; set; }
+
+            public int verify_flags { get; set; } = VERIFY_X509_TRUSTED_FIRST;
 
             public bool check_hostname {
                 get;
@@ -530,6 +530,10 @@ namespace IronPython.Modules {
                         break;
                     case PythonSsl.PROTOCOL_TLSv1_2:
                         result = SslProtocols.Tls12;
+                        break;
+                    case PythonSsl.PROTOCOL_TLS_CLIENT:
+                    case PythonSsl.PROTOCOL_TLS_SERVER:
+                        result = SslProtocols.None;
                         break;
                     default:
                         throw new InvalidOperationException("bad ssl protocol type: " + protocol);
@@ -1302,7 +1306,7 @@ Returns the number of bytes written.")]
         public const int OP_CIPHER_SERVER_PREFERENCE = 0; // 0x400000;
         public const int OP_SINGLE_DH_USE = 0; // 0x100000;
         public const int OP_SINGLE_ECDH_USE = 0; // 0x80000;
-        public const int OP_NO_SSLv2 = 0x01000000;
+        public const int OP_NO_SSLv2 = 0;
         public const int OP_NO_SSLv3 = 0x02000000;
         public const int OP_NO_TLSv1 = 0x04000000;
         public const int OP_NO_TLSv1_1 = 0x10000000;
@@ -1326,17 +1330,18 @@ Returns the number of bytes written.")]
         public const int VERIFY_CRL_CHECK_LEAF = 0x4; // from openssl/x509_vfy.h
         public const int VERIFY_CRL_CHECK_CHAIN = 0x4 | 0x8; // from openssl/x509_vfy.h
         public const int VERIFY_X509_STRICT = 0x20; // from openssl/x509_vfy.h
+        public const int VERIFY_X509_PARTIAL_CHAIN = 0x80000;
         public const int VERIFY_X509_TRUSTED_FIRST = 0x8000; // from openssl/x509_vfy.h
 
         public const bool HAS_SNI = true;
         public const bool HAS_ECDH = true;
         public const bool HAS_NPN = false;
         public const bool HAS_ALPN = false;
-        public const bool HAS_TLS_UNIQUE = false;
-        public const bool HAS_TLSv1_3 = false;
         public const bool HAS_PSK = false;
         public const bool HAS_PSK_TLS13 = false;
         public const bool HAS_PHA = false;
+        public const bool HAS_TLS_UNIQUE = false;
+        public const bool HAS_TLSv1_3 = false;
 
         public const bool HAS_SSLv2 = false;
         public const bool HAS_SSLv3 = false;

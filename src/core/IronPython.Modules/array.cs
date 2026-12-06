@@ -35,7 +35,8 @@ namespace IronPython.Modules {
         public static readonly PythonType/*!*/ ArrayType = DynamicHelpers.GetPythonTypeFromType(typeof(array));
 
         public static readonly PythonTuple typecodes = PythonTuple.MakeTuple(
-            "b", "B", "u", "w", "h", "H", "i", "I", "l", "L", "q", "Q", "f", "d", "e", "Zf", "Zd");
+            "u", "w", "b", "B", "h", "H", "i", "I", "l", "L",
+            "q", "Q", "f", "d", "e", "Zf", "Zd");
 
         private static array ArrayReconstructor(CodeContext context, [NotNone] PythonType cls, [NotNone] string typecode, int mformat_code, [NotNone] Bytes items) {
             if (typecode.Length != 1 && typecode is not ("Zf" or "Zd"))
@@ -44,7 +45,8 @@ namespace IronPython.Modules {
                 throw PythonOps.ValueError("bad typecode (must be b, B, u, w, h, H, i, I, l, L, q, Q, f, d, e, Zf or Zd)");
 
             var actualTypeCode = MachineFormatToTypeCode(mformat_code, out bool isBigEndian, out string? encoding);
-            if (TypeCodeToMachineFormat(typecode) == mformat_code) {
+            if (TypeCodeToMachineFormat(typecode) == mformat_code
+                || typecode is "u" or "w" && mformat_code is >= 18 and <= 21) {
                 // if typecodes are equivelent, use original
                 actualTypeCode = typecode;
             }
@@ -57,7 +59,7 @@ namespace IronPython.Modules {
 
             array res;
             if (cls == arrayType) {
-                res = new array(actualTypeCode);
+                res = new array(context, actualTypeCode);
             } else if (cls.CreateInstance(context, actualTypeCode) is array arr) {
                 res = arr;
             } else {
@@ -143,6 +145,17 @@ namespace IronPython.Modules {
 
         public static readonly BuiltinFunction _array_reconstructor = BuiltinFunction.MakeFunction(nameof(_array_reconstructor), ArrayUtils.ConvertAll(typeof(ArrayModule).GetMember(nameof(ArrayReconstructor), BindingFlags.NonPublic | BindingFlags.Static), x => (MethodBase)x), typeof(ArrayModule));
 
+        [StructLayout(LayoutKind.Sequential)]
+        private readonly struct FloatComplex {
+            public FloatComplex(float real, float imaginary) {
+                Real = real;
+                Imaginary = imaginary;
+            }
+
+            public float Real { get; }
+            public float Imaginary { get; }
+        }
+
         [PythonType]
         public class array : IEnumerable, IWeakReferenceable, ICollection, ICodeFormattable, IList<object>, IStructuralEquatable, IBufferProtocol {
             //  _data is readonly to ensure proper size locking during buffer exports
@@ -152,7 +165,11 @@ namespace IronPython.Modules {
             private readonly string _declaredTypeCode;
             private WeakRefTracker? _tracker;
 
-            public array([NotNone] string type) {
+            public array(CodeContext context, [NotNone] string type) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
+            }
+
+            private array([NotNone] string type) {
                 if (type is null) {
                     throw PythonOps.TypeErrorForBadInstance("expected character, got {0}", type);
                 }
@@ -172,23 +189,22 @@ namespace IronPython.Modules {
                     _complexElementCode = '\0';
                 }
                 _data = CreateData(_typeCode, _complexElementCode);
-                if (_typeCode == 'u') {
-                    PythonOps.Warn(
-                        DefaultContext.Default,
-                        PythonExceptions.DeprecationWarning,
-                        "The 'u' type code is deprecated and will be removed in Python 3.16");
-                }
             }
 
-            public array([NotNone] string type, [NotNone] Bytes initializer) : this(type) {
+            public void __init__([NotNone] params object[] args) { }
+
+            public array(CodeContext context, [NotNone] string type, [NotNone] Bytes initializer) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
                 frombytes(initializer);
             }
 
-            public array([NotNone] string type, [NotNone] ByteArray initializer) : this(type) {
+            public array(CodeContext context, [NotNone] string type, [NotNone] ByteArray initializer) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
                 frombytes(initializer);
             }
 
-            public array([NotNone] string type, [NotNone] array initializer) : this(type) {
+            public array(CodeContext context, [NotNone] string type, [NotNone] array initializer) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
                 if (_typeCode is not ('u' or 'w') && initializer._typeCode is 'u' or 'w') {
                     throw PythonOps.TypeError("cannot use a unicode array to initialize an array with typecode '{0}'", _typeCode);
                 }
@@ -196,7 +212,16 @@ namespace IronPython.Modules {
                 ExtendIter(initializer);
             }
 
-            public array([NotNone] string type, object? initializer) : this(type) {
+            public array(CodeContext context, [NotNone] string type, object? initializer) : this(type) {
+                WarnIfDeprecated(context, _typeCode);
+                Initialize(initializer);
+            }
+
+            private array([NotNone] string type, object? initializer) : this(type) {
+                Initialize(initializer);
+            }
+
+            private void Initialize(object? initializer) {
                 if (_typeCode is not ('u' or 'w')) {
                     if (initializer is string || initializer is Extensible<string>)
                         throw PythonOps.TypeError("cannot use a str to initialize an array with typecode '{0}'", _typeCode);
@@ -205,6 +230,15 @@ namespace IronPython.Modules {
                 }
 
                 ExtendIter(initializer);
+            }
+
+            private static void WarnIfDeprecated(CodeContext context, char typeCode) {
+                if (typeCode == 'u') {
+                    PythonOps.Warn(
+                        context,
+                        PythonExceptions.DeprecationWarning,
+                        "The 'u' type code is deprecated and will be removed in Python 3.16");
+                }
             }
 
             private array(char typeCode, ArrayData data, char complexElementCode = '\0') {
@@ -222,7 +256,7 @@ namespace IronPython.Modules {
                     'b' => new ArrayData<sbyte>(),
                     'B' => new ArrayData<byte>(),
                     'u' => new ArrayData<char>(),
-                    'w' => new ArrayData<char>(),
+                    'w' => new ArrayData<uint>(),
                     'h' => new ArrayData<short>(),
                     'H' => new ArrayData<ushort>(),
                     'i' => new ArrayData<int>(),
@@ -234,9 +268,76 @@ namespace IronPython.Modules {
                     'f' => new ArrayData<float>(),
                     'd' => new ArrayData<double>(),
                     'e' => new ArrayData<Half>(),
-                    'Z' => new ArrayData<Complex>(),
+                    'Z' => complexElementCode == 'f'
+                        ? new ArrayData<FloatComplex>()
+                        : new ArrayData<Complex>(),
                     _ => throw PythonOps.ValueError("bad typecode (must be b, B, u, w, h, H, i, I, l, L, q, Q, f, d, e, Zf or Zd)"),
                 };
+            }
+
+            private object? ConvertStorageValue(object? value) {
+                if (value is null) {
+                    throw PythonOps.TypeError("array item cannot be None");
+                }
+
+                return _typeCode switch {
+                    'b' => checked((sbyte)ToIntegerInRange(value, sbyte.MinValue, sbyte.MaxValue)),
+                    'B' => checked((byte)ToIntegerInRange(value, byte.MinValue, byte.MaxValue)),
+                    'h' => checked((short)ToIntegerInRange(value, short.MinValue, short.MaxValue)),
+                    'H' => checked((ushort)ToIntegerInRange(value, ushort.MinValue, ushort.MaxValue)),
+                    'i' => checked((int)ToIntegerInRange(value, int.MinValue, int.MaxValue)),
+                    'I' => checked((uint)ToIntegerInRange(value, uint.MinValue, uint.MaxValue)),
+                    'l' => TypecodeOps.IsCLong32Bit
+                        ? checked((int)ToIntegerInRange(value, int.MinValue, int.MaxValue))
+                        : checked((long)ToIntegerInRange(value, long.MinValue, long.MaxValue)),
+                    'L' => TypecodeOps.IsCLong32Bit
+                        ? checked((uint)ToIntegerInRange(value, uint.MinValue, uint.MaxValue))
+                        : checked((ulong)ToIntegerInRange(value, ulong.MinValue, ulong.MaxValue)),
+                    'q' => checked((long)ToIntegerInRange(value, long.MinValue, long.MaxValue)),
+                    'Q' => checked((ulong)ToIntegerInRange(value, ulong.MinValue, ulong.MaxValue)),
+                    'w' => ConvertWideCharacter(value),
+                    'f' => (float)Converter.ConvertToDouble(value),
+                    'd' => Converter.ConvertToDouble(value),
+                    'e' => (Half)Converter.ConvertToDouble(value),
+                    'Z' when _complexElementCode == 'f' => ToFloatComplex(Converter.ConvertToComplex(value)),
+                    'Z' => Converter.ConvertToComplex(value),
+                    _ => value
+                };
+            }
+
+            private static BigInteger ToIntegerInRange(
+                object value,
+                BigInteger minimum,
+                BigInteger maximum) {
+                BigInteger integer = Converter.ConvertToBigInteger(PythonOps.Index(value));
+                if (integer < minimum || integer > maximum) {
+                    throw PythonOps.OverflowError("array item out of range");
+                }
+                return integer;
+            }
+
+            private static uint ConvertWideCharacter(object? value) {
+                if (value is not string s || string.IsNullOrEmpty(s)) {
+                    throw PythonOps.TypeError("array item must be unicode character");
+                }
+                if (s.Length == 1) {
+                    return s[0];
+                }
+                if (s.Length == 2 && char.IsSurrogatePair(s[0], s[1])) {
+                    return (uint)char.ConvertToUtf32(s[0], s[1]);
+                }
+                throw PythonOps.TypeError("array item must be unicode character");
+            }
+
+            private static FloatComplex ToFloatComplex(Complex value)
+                => new FloatComplex((float)value.Real, (float)value.Imaginary);
+
+            private Complex GetComplexValue(ArrayData data, int index) {
+                if (_complexElementCode == 'f') {
+                    FloatComplex value = ((ArrayData<FloatComplex>)data)[index];
+                    return new Complex(value.Real, value.Imaginary);
+                }
+                return ((ArrayData<Complex>)data)[index];
             }
 
             [SpecialName]
@@ -277,11 +378,22 @@ namespace IronPython.Modules {
             }
 
             public static array operator *([NotNone] array array, BigInteger value) {
+                if (value > SysModule.maxsize
+                    || value < -SysModule.maxsize - BigInteger.One) {
+                    throw PythonOps.OverflowError(
+                        "cannot fit 'long' into an index-sized integer");
+                }
+
+                BigInteger totalSize =
+                    value * array.__len__() * array.itemsize;
+                if (totalSize > SysModule.maxsize
+                    || totalSize > int.MaxValue) {
+                    throw PythonOps.MemoryError("");
+                }
+
                 int intValue;
                 if (!value.AsInt32(out intValue)) {
                     throw PythonOps.OverflowError("cannot fit 'long' into an index-sized integer");
-                } else if (value * array.__len__() * array.itemsize > SysModule.maxsize) {
-                    throw PythonOps.MemoryError("");
                 }
 
                 return array * intValue;
@@ -296,7 +408,7 @@ namespace IronPython.Modules {
             }
 
             public void append(object? iterable) {
-                _data.Add(iterable);
+                _data.Add(ConvertStorageValue(iterable));
             }
 
             internal IntPtr GetArrayAddress() {
@@ -332,7 +444,15 @@ namespace IronPython.Modules {
                 FromStream(ms);
             }
 
-            public int count(object? x) => _data.CountItems(x);
+            public int count(object? x) {
+                int count = 0;
+                for (int i = 0; i < _data.Count; i++) {
+                    if (PythonOps.EqualRetBool(x, this[i])) {
+                        count++;
+                    }
+                }
+                return count;
+            }
 
             private void ExtendArray(array pa) {
                 if (typecode != pa.typecode) {
@@ -349,7 +469,7 @@ namespace IronPython.Modules {
                     return;
                 }
 
-                if (_typeCode is ('u' or 'w') && iterable is string str) {
+                if (_typeCode is 'u' or 'w' && iterable is string str) {
                     FromUnicode(str);
                     return;
                 }
@@ -371,17 +491,15 @@ namespace IronPython.Modules {
             public void fromlist(CodeContext context, [NotNone] PythonList iterable) {
                 IEnumerator ie = PythonOps.GetEnumerator(context, iterable);
 
-                List<object> items = new List<object>();
                 while (ie.MoveNext()) {
-                    if (!_data.CanStore(ie.Current)) {
+                    object? value = ConvertStorageValue(ie.Current);
+                    if (!_data.CanStore(value)) {
                         throw PythonOps.TypeError("expected {0}, got {1}",
                             DynamicHelpers.GetPythonTypeFromType(_data.StorageType).Name,
                             PythonOps.GetPythonTypeName(ie.Current));
                     }
-                    items.Add(ie.Current);
+                    _data.Add(value);
                 }
-
-                ExtendIter(items);
             }
 
             public void fromfile(CodeContext/*!*/ context, [NotNone] PythonIOModule._IOBase f, int n) {
@@ -435,15 +553,28 @@ namespace IronPython.Modules {
             }
 
             private void FromUnicode(string s) {
-                ArrayData<char> data = (ArrayData<char>)_data;
-                data.AddRange(s);
+                if (_typeCode == 'w') {
+                    var data = (ArrayData<uint>)_data;
+                    for (int i = 0; i < s.Length; i++) {
+                        int codePoint = char.IsHighSurrogate(s[i])
+                            && i + 1 < s.Length
+                            && char.IsLowSurrogate(s[i + 1])
+                                ? char.ConvertToUtf32(s[i], s[++i])
+                                : s[i];
+                        data.Add((uint)codePoint);
+                    }
+                } else {
+                    ((ArrayData<char>)_data).AddRange(s);
+                }
             }
 
             public int index(object? x) {
-                if (x == null) throw PythonOps.ValueError("got None, expected value");
-                int res = _data.IndexOf(x);
-                if (res == -1) throw PythonOps.ValueError("x not found");
-                return res;
+                for (int i = 0; i < _data.Count; i++) {
+                    if (PythonOps.EqualRetBool(x, this[i])) {
+                        return i;
+                    }
+                }
+                throw PythonOps.ValueError("x not found");
             }
 
             public int index(object? x, object? start, object? stop = null) {
@@ -458,7 +589,7 @@ namespace IronPython.Modules {
                 if (i < 0) i = _data.Count + i;
                 if (i < 0) i = 0;
 
-                _data.Insert(i, x);
+                _data.Insert(i, ConvertStorageValue(x));
             }
 
             public int itemsize
@@ -480,7 +611,13 @@ namespace IronPython.Modules {
             }
 
             public void remove(object? value) {
-                if (!_data.Remove(value)) throw PythonOps.ValueError("couldn't find value to remove");
+                for (int i = 0; i < _data.Count; i++) {
+                    if (PythonOps.EqualRetBool(value, this[i])) {
+                        _data.RemoveAt(i);
+                        return;
+                    }
+                }
+                throw PythonOps.ValueError("couldn't find value to remove");
             }
 
             public void reverse()
@@ -496,8 +633,8 @@ namespace IronPython.Modules {
                     switch (_typeCode) {
                         case 'b': return (int)((ArrayData<sbyte>)_data)[index];
                         case 'B': return (int)((ArrayData<byte>)_data)[index];
-                        case 'u':
-                        case 'w': return ScriptingRuntimeHelpers.CharToString(((ArrayData<char>)_data)[index]);
+                        case 'u': return ScriptingRuntimeHelpers.CharToString(((ArrayData<char>)_data)[index]);
+                        case 'w': return char.ConvertFromUtf32((int)((ArrayData<uint>)_data)[index]);
                         case 'h': return (int)((ArrayData<short>)_data)[index];
                         case 'H': return (int)((ArrayData<ushort>)_data)[index];
                         case 'i': return ((ArrayData<int>)_data)[index];
@@ -509,14 +646,18 @@ namespace IronPython.Modules {
                         case 'f': return (double)((ArrayData<float>)_data)[index];
                         case 'd': return ((ArrayData<double>)_data)[index];
                         case 'e': return (double)((ArrayData<Half>)_data)[index];
-                        case 'Z': return ((ArrayData<Complex>)_data)[index];
+                        case 'Z': return GetComplexValue(_data, index);
                         default: throw new InvalidOperationException(); // should never happen
                     }
                 }
                 [param: AllowNull]
                 set {
                     index = PythonOps.FixIndex(index, _data.Count);
-                    _data[index] = value;
+                    object? storageValue = ConvertStorageValue(value);
+                    if ((uint)index >= (uint)_data.Count) {
+                        throw PythonOps.IndexError("array index out of range");
+                    }
+                    _data[index] = storageValue;
                 }
             }
 
@@ -526,8 +667,8 @@ namespace IronPython.Modules {
                 switch (_typeCode) {
                     case 'b': bw.Write(((ArrayData<sbyte>)_data)[index]); break;
                     case 'B': bw.Write(((ArrayData<byte>)_data)[index]); break;
-                    case 'u':
-                    case 'w': WriteBinaryChar(bw, ((ArrayData<char>)_data)[index]); break;
+                    case 'u': WriteBinaryChar(bw, ((ArrayData<char>)_data)[index]); break;
+                    case 'w': bw.Write(((ArrayData<uint>)_data)[index]); break;
                     case 'h': bw.Write(((ArrayData<short>)_data)[index]); break;
                     case 'H': bw.Write(((ArrayData<ushort>)_data)[index]); break;
                     case 'i': bw.Write(((ArrayData<int>)_data)[index]); break;
@@ -538,9 +679,9 @@ namespace IronPython.Modules {
                     case 'Q': bw.Write(((ArrayData<ulong>)_data)[index]); break;
                     case 'f': bw.Write(((ArrayData<float>)_data)[index]); break;
                     case 'd': bw.Write(((ArrayData<double>)_data)[index]); break;
-                    case 'e': bw.Write((Half)((ArrayData<Half>)_data)[index]); break;
-                    case 'Z':
-                        Complex complex = ((ArrayData<Complex>)_data)[index];
+                    case 'e': bw.Write(BitConverter.HalfToUInt16Bits(((ArrayData<Half>)_data)[index])); break;
+                    case 'Z': {
+                        Complex complex = GetComplexValue(_data, index);
                         if (_complexElementCode == 'f') {
                             bw.Write((float)complex.Real);
                             bw.Write((float)complex.Imaginary);
@@ -549,6 +690,7 @@ namespace IronPython.Modules {
                             bw.Write(complex.Imaginary);
                         }
                         break;
+                    }
                     default: throw new InvalidOperationException(); // should never happen
                 }
                 return ms.ToArray();
@@ -640,7 +782,7 @@ namespace IronPython.Modules {
             }
 
             private void SliceAssign(int index, object? value) {
-                _data[index] = value;
+                _data[index] = ConvertStorageValue(value);
             }
 
             public void tofile(CodeContext context, [NotNone] PythonIOModule._IOBase f) {
@@ -670,7 +812,16 @@ namespace IronPython.Modules {
             public string tounicode(CodeContext/*!*/ context) {
                 if (_typeCode is not ('u' or 'w')) throw PythonOps.ValueError("only unicode arrays can be converted to unicode");
 
-                return new string(((ArrayData<char>)_data).Data, 0, _data.Count);
+                if (_typeCode == 'u') {
+                    return new string(((ArrayData<char>)_data).Data, 0, _data.Count);
+                }
+
+                var builder = new StringBuilder(_data.Count);
+                var data = (ArrayData<uint>)_data;
+                for (int i = 0; i < data.Count; i++) {
+                    builder.Append(char.ConvertFromUtf32((int)data[i]));
+                }
+                return builder.ToString();
             }
 
             public string/*!*/ typecode {
@@ -690,8 +841,8 @@ namespace IronPython.Modules {
                     switch (_typeCode) {
                         case 'b': bw.Write(((ArrayData<sbyte>)_data)[i]); break;
                         case 'B': bw.Write(((ArrayData<byte>)_data)[i]); break;
-                        case 'u':
-                        case 'w': WriteBinaryChar(bw, ((ArrayData<char>)_data)[i]); break;
+                        case 'u': WriteBinaryChar(bw, ((ArrayData<char>)_data)[i]); break;
+                        case 'w': bw.Write(((ArrayData<uint>)_data)[i]); break;
                         case 'h': bw.Write(((ArrayData<short>)_data)[i]); break;
                         case 'H': bw.Write(((ArrayData<ushort>)_data)[i]); break;
                         case 'i': bw.Write(((ArrayData<int>)_data)[i]); break;
@@ -704,7 +855,7 @@ namespace IronPython.Modules {
                         case 'd': bw.Write(((ArrayData<double>)_data)[i]); break;
                         case 'e': bw.Write(BitConverter.HalfToUInt16Bits(((ArrayData<Half>)_data)[i])); break;
                         case 'Z':
-                            Complex complex = ((ArrayData<Complex>)_data)[i];
+                            Complex complex = GetComplexValue(_data, i);
                             if (_complexElementCode == 'f') {
                                 bw.Write((float)complex.Real);
                                 bw.Write((float)complex.Imaginary);
@@ -751,8 +902,8 @@ namespace IronPython.Modules {
                     switch (_typeCode) {
                         case 'b': ((ArrayData<sbyte>)_data).Add((sbyte)br.ReadByte()); break;
                         case 'B': ((ArrayData<byte>)_data).Add(br.ReadByte()); break;
-                        case 'u':
-                        case 'w': ((ArrayData<char>)_data).Add(ReadBinaryChar(br)); break;
+                        case 'u': ((ArrayData<char>)_data).Add(ReadBinaryChar(br)); break;
+                        case 'w': ((ArrayData<uint>)_data).Add(br.ReadUInt32()); break;
                         case 'h': ((ArrayData<short>)_data).Add(br.ReadInt16()); break;
                         case 'H': ((ArrayData<ushort>)_data).Add(br.ReadUInt16()); break;
                         case 'i': ((ArrayData<int>)_data).Add(br.ReadInt32()); break;
@@ -766,7 +917,7 @@ namespace IronPython.Modules {
                         case 'e': ((ArrayData<Half>)_data).Add(BitConverter.UInt16BitsToHalf(br.ReadUInt16())); break;
                         case 'Z':
                             if (_complexElementCode == 'f') {
-                                ((ArrayData<Complex>)_data).Add(new Complex(br.ReadSingle(), br.ReadSingle()));
+                                ((ArrayData<FloatComplex>)_data).Add(new FloatComplex(br.ReadSingle(), br.ReadSingle()));
                             } else {
                                 ((ArrayData<Complex>)_data).Add(new Complex(br.ReadDouble(), br.ReadDouble()));
                             }
@@ -784,8 +935,8 @@ namespace IronPython.Modules {
                     switch (_typeCode) {
                         case 'b': ((ArrayData<sbyte>)_data)[i] = (sbyte)br.ReadByte(); break;
                         case 'B': ((ArrayData<byte>)_data)[i] = br.ReadByte(); break;
-                        case 'u':
-                        case 'w': ((ArrayData<char>)_data)[i] = ReadBinaryChar(br); break;
+                        case 'u': ((ArrayData<char>)_data)[i] = ReadBinaryChar(br); break;
+                        case 'w': ((ArrayData<uint>)_data)[i] = br.ReadUInt32(); break;
                         case 'h': ((ArrayData<short>)_data)[i] = br.ReadInt16(); break;
                         case 'H': ((ArrayData<ushort>)_data)[i] = br.ReadUInt16(); break;
                         case 'i': ((ArrayData<int>)_data)[i] = br.ReadInt32(); break;
@@ -798,9 +949,11 @@ namespace IronPython.Modules {
                         case 'd': ((ArrayData<double>)_data)[i] = br.ReadDouble(); break;
                         case 'e': ((ArrayData<Half>)_data)[i] = BitConverter.UInt16BitsToHalf(br.ReadUInt16()); break;
                         case 'Z':
-                            ((ArrayData<Complex>)_data)[i] = _complexElementCode == 'f'
-                                ? new Complex(br.ReadSingle(), br.ReadSingle())
-                                : new Complex(br.ReadDouble(), br.ReadDouble());
+                            if (_complexElementCode == 'f') {
+                                ((ArrayData<FloatComplex>)_data)[i] = new FloatComplex(br.ReadSingle(), br.ReadSingle());
+                            } else {
+                                ((ArrayData<Complex>)_data)[i] = new Complex(br.ReadDouble(), br.ReadDouble());
+                            }
                             break;
                         default: throw new InvalidOperationException(); // should never happen
                     }
@@ -821,8 +974,8 @@ namespace IronPython.Modules {
                     switch (_typeCode) {
                         case 'b': ((ArrayData<sbyte>)_data)[i] = (sbyte)br.ReadByte(); break;
                         case 'B': ((ArrayData<byte>)_data)[i] = br.ReadByte(); break;
-                        case 'u':
-                        case 'w': ((ArrayData<char>)_data)[i] = ReadBinaryChar(br); break;
+                        case 'u': ((ArrayData<char>)_data)[i] = ReadBinaryChar(br); break;
+                        case 'w': ((ArrayData<uint>)_data)[i] = br.ReadUInt32(); break;
                         case 'h': ((ArrayData<short>)_data)[i] = br.ReadInt16(); break;
                         case 'H': ((ArrayData<ushort>)_data)[i] = br.ReadUInt16(); break;
                         case 'i': ((ArrayData<int>)_data)[i] = br.ReadInt32(); break;
@@ -835,9 +988,11 @@ namespace IronPython.Modules {
                         case 'd': ((ArrayData<double>)_data)[i] = br.ReadDouble(); break;
                         case 'e': ((ArrayData<Half>)_data)[i] = BitConverter.UInt16BitsToHalf(br.ReadUInt16()); break;
                         case 'Z':
-                            ((ArrayData<Complex>)_data)[i] = _complexElementCode == 'f'
-                                ? new Complex(br.ReadSingle(), br.ReadSingle())
-                                : new Complex(br.ReadDouble(), br.ReadDouble());
+                            if (_complexElementCode == 'f') {
+                                ((ArrayData<FloatComplex>)_data)[i] = new FloatComplex(br.ReadSingle(), br.ReadSingle());
+                            } else {
+                                ((ArrayData<Complex>)_data)[i] = new Complex(br.ReadDouble(), br.ReadDouble());
+                            }
                             break;
                         default: throw new InvalidOperationException(); // should never happen
                     }
@@ -866,8 +1021,8 @@ namespace IronPython.Modules {
                 switch (_typeCode) {
                     case 'b': return new[] { (byte)((ArrayData<sbyte>)_data)[index] };
                     case 'B': return new[] { ((ArrayData<byte>)_data)[index] };
-                    case 'u':
-                    case 'w': return BitConverter.GetBytes(((ArrayData<char>)_data)[index]);
+                    case 'u': return BitConverter.GetBytes(((ArrayData<char>)_data)[index]);
+                    case 'w': return BitConverter.GetBytes(((ArrayData<uint>)_data)[index]);
                     case 'h': return BitConverter.GetBytes(((ArrayData<short>)_data)[index]);
                     case 'H': return BitConverter.GetBytes(((ArrayData<ushort>)_data)[index]);
                     case 'i': return BitConverter.GetBytes(((ArrayData<int>)_data)[index]);
@@ -880,7 +1035,7 @@ namespace IronPython.Modules {
                     case 'd': return BitConverter.GetBytes(((ArrayData<double>)_data)[index]);
                     case 'e': return BitConverter.GetBytes(BitConverter.HalfToUInt16Bits(((ArrayData<Half>)_data)[index]));
                     case 'Z': {
-                        Complex complex = ((ArrayData<Complex>)_data)[index];
+                        Complex complex = GetComplexValue(_data, index);
                         return _complexElementCode == 'f'
                             ? BitConverter.GetBytes((float)complex.Real)
                                 .Concat(BitConverter.GetBytes((float)complex.Imaginary)).ToArray()
@@ -895,8 +1050,8 @@ namespace IronPython.Modules {
                 switch (_typeCode) {
                     case 'b': return (sbyte)bytes[0];
                     case 'B': return bytes[0];
-                    case 'u':
-                    case 'w': return BitConverter.ToChar(bytes, 0);
+                    case 'u': return BitConverter.ToChar(bytes, 0);
+                    case 'w': return BitConverter.ToUInt32(bytes, 0);
                     case 'h': return BitConverter.ToInt16(bytes, 0);
                     case 'H': return BitConverter.ToUInt16(bytes, 0);
                     case 'i': return BitConverter.ToInt32(bytes, 0);
@@ -910,7 +1065,7 @@ namespace IronPython.Modules {
                     case 'e': return BitConverter.UInt16BitsToHalf(BitConverter.ToUInt16(bytes, 0));
                     case 'Z':
                         return _complexElementCode == 'f'
-                            ? new Complex(BitConverter.ToSingle(bytes, 0), BitConverter.ToSingle(bytes, 4))
+                            ? new FloatComplex(BitConverter.ToSingle(bytes, 0), BitConverter.ToSingle(bytes, 4))
                             : new Complex(BitConverter.ToDouble(bytes, 0), BitConverter.ToDouble(bytes, 8));
                     default: throw new InvalidOperationException(); // should never happen
                 }
@@ -926,8 +1081,8 @@ namespace IronPython.Modules {
                 switch (_typeCode) {
                     case 'b': dataTuple = PythonTuple.MakeTuple(((ArrayData<sbyte>)_data).Data); break;
                     case 'B': dataTuple = PythonTuple.MakeTuple(((ArrayData<byte>)_data).Data); break;
-                    case 'u':
-                    case 'w': dataTuple = PythonTuple.MakeTuple(((ArrayData<char>)_data).Data); break;
+                    case 'u': dataTuple = PythonTuple.MakeTuple(((ArrayData<char>)_data).Data); break;
+                    case 'w': dataTuple = PythonTuple.MakeTuple(((ArrayData<uint>)_data).Data); break;
                     case 'h': dataTuple = PythonTuple.MakeTuple(((ArrayData<short>)_data).Data); break;
                     case 'H': dataTuple = PythonTuple.MakeTuple(((ArrayData<ushort>)_data).Data); break;
                     case 'i': dataTuple = PythonTuple.MakeTuple(((ArrayData<int>)_data).Data); break;
@@ -939,7 +1094,13 @@ namespace IronPython.Modules {
                     case 'f': dataTuple = PythonTuple.MakeTuple(((ArrayData<float>)_data).Data); break;
                     case 'd': dataTuple = PythonTuple.MakeTuple(((ArrayData<double>)_data).Data); break;
                     case 'e': dataTuple = PythonTuple.MakeTuple(((ArrayData<Half>)_data).Data); break;
-                    case 'Z': dataTuple = PythonTuple.MakeTuple(((ArrayData<Complex>)_data).Data); break;
+                    case 'Z':
+                        var complexValues = new Complex[_data.Count];
+                        for (int i = 0; i < complexValues.Length; i++) {
+                            complexValues[i] = GetComplexValue(_data, i);
+                        }
+                        dataTuple = PythonTuple.MakeTuple(complexValues);
+                        break;
                     default: throw new InvalidOperationException(); // should never happen
                 }
 
@@ -977,9 +1138,9 @@ namespace IronPython.Modules {
                 }
 
                 StringBuilder sb = new StringBuilder(res);
-                if (_typeCode == 'u') {
+                if (_typeCode is 'u' or 'w') {
                     char quote = '\'';
-                    string s = new string(((ArrayData<char>)_data).Data, 0, _data.Count);
+                    string s = tounicode(DefaultContext.Default);
                     if (s.Contains('\'') && !s.Contains('\"')) {
                         quote = '\"';
                     }
@@ -1031,7 +1192,12 @@ namespace IronPython.Modules {
             }
 
             public bool __contains__(object? value) {
-                return _data.Contains(value);
+                for (int i = 0; i < _data.Count; i++) {
+                    if (PythonOps.EqualRetBool(value, this[i])) {
+                        return true;
+                    }
+                }
+                return false;
             }
 
             #endregion
@@ -1148,11 +1314,6 @@ namespace IronPython.Modules {
             private bool _iterating;
             private bool _started;
 
-            internal arrayiterator(array a) {
-                _array = a;
-                Reset();
-            }
-
             public arrayiterator([NotNone] array a, bool reverse = false) {
                 _array = a;
                 _reverse = reverse;
@@ -1166,7 +1327,9 @@ namespace IronPython.Modules {
 
             public object __reduce__(CodeContext context) {
                 var type = DynamicHelpers.GetPythonType(this);
-                var args = PythonTuple.MakeTuple(_array, _reverse);
+                var args = PythonTuple.MakeTuple(
+                    _array,
+                    _reverse);
                 if (_started) {
                     return PythonTuple.MakeTuple(
                         type,
@@ -1186,16 +1349,18 @@ namespace IronPython.Modules {
 
             [PythonHidden]
             public bool MoveNext() {
-                if (_iterating) {
-                    if (_reverse) {
-                        _index--;
-                        _iterating = _index >= 0;
-                    } else {
-                        _index++;
-                        _iterating = _index < _array.Count;
-                    }
-                    _started = true;
+                if (!_iterating) {
+                    return false;
                 }
+
+                if (_reverse) {
+                    _index--;
+                    _iterating = _index >= 0;
+                } else {
+                    _index++;
+                    _iterating = _index < _array.Count;
+                }
+                _started = true;
                 return _iterating;
             }
 

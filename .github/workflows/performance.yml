@@ -1,0 +1,104 @@
+name: Performance comparison
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 3.15.2-alpha
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: compare (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - windows-latest
+          - windows-11-arm
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-latest
+
+    steps:
+    - name: Checkout current branch
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        submodules: recursive
+        token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
+
+    - name: Checkout IronPython 3.4.2 baseline
+      uses: actions/checkout@v6
+      with:
+        repository: IronLanguages/ironpython3
+        ref: f5bb69b2d4c613e92a457cf474c0ce6b51c170a1
+        path: baseline
+        fetch-depth: 1
+        submodules: recursive
+        token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: |
+          8.0.x
+          10.0.x
+          11.0.x
+
+    - name: Show .NET information
+      run: dotnet --info
+
+    - name: Build 3.15.2
+      run: >
+        dotnet build
+        src/executables/IronPython.Console/IronPython.Console.csproj
+        -c Release -f net10.0
+        --nologo
+
+    - name: Build 3.4.2
+      working-directory: baseline
+      run: >
+        dotnet build
+        Src/IronPythonConsole/IronPythonConsole.csproj
+        -c Release -f net8.0
+        --nologo
+
+    - name: Run cross-version performance comparison
+      shell: pwsh
+      run: |
+        $baseline = Get-ChildItem `
+          "${{ github.workspace }}/baseline/bin/Release/net8.0/ipy.dll" `
+          -ErrorAction Stop
+        $current = Get-ChildItem `
+          "${{ github.workspace }}/bin/Release/net10.0/ipy.dll" `
+          -ErrorAction Stop
+        ./eng/scripts/compare-performance.ps1 `
+          -CurrentIpy $current.FullName `
+          -BaselineIpy $baseline.FullName `
+          -Corpus "${{ github.workspace }}/baseline/Src/StdLib/Lib/argparse.py" `
+          -CurrentWorkingDirectory "${{ github.workspace }}" `
+          -BaselineWorkingDirectory "${{ github.workspace }}/baseline" `
+          -CurrentPythonPath "${{ github.workspace }}/src/core/IronPython.StdLib/lib" `
+          -BaselinePythonPath "${{ github.workspace }}/baseline/Src/StdLib/Lib" `
+          -RunnerName "${{ matrix.runner }}" `
+          -Iterations 7 `
+          -Warmups 20 `
+          -BatchSize 5 `
+          -ProcessIterations 3 `
+          -ColdIterations 7
+
+    - name: Upload performance results
+      uses: actions/upload-artifact@v7
+      with:
+        name: performance-${{ matrix.runner }}
+        path: performance-results/

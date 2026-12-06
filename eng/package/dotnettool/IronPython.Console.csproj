@@ -8,6 +8,8 @@
     <UseAppHost>false</UseAppHost>
     <IncludeSymbols>false</IncludeSymbols>
     <IncludeBuildOutput>false</IncludeBuildOutput>
+    <OutputPath>$(RootDir)obj\dotnettool\bin\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>$(RootDir)obj\dotnettool\obj\$(Configuration)\</IntermediateOutputPath>
     <PackageOutputPath>$(PackageDir)</PackageOutputPath>
     <NoWarn>$(NoWarn);NU5110;NU5111</NoWarn>
 

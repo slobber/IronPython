@@ -221,7 +221,7 @@ namespace IronPython.Runtime.Operations {
         [StaticExtensionMethod]
         public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, BigInteger @object) {
             if (cls == TypeCache.String) {
-                return @object.ToString();
+                return BigIntegerOps.__repr__(@object);
             } else {
                 return cls.CreateInstance(context, __new__(context, TypeCache.String, @object));
             }
@@ -301,10 +301,15 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static string __format__(CodeContext/*!*/ context, [NotNone] string self, [NotNone] string formatSpec) {
-            StringFormatSpec spec = StringFormatSpec.FromString(formatSpec);
+            StringFormatSpec spec = StringFormatSpec.FromString(
+                formatSpec,
+                "str");
 
             if (spec.Type != null && spec.Type != 's') {
                 throw PythonOps.ValueError("Unknown format code '{0}' for object of type 'str'", spec.TypeRepr);
+            } else if (spec.NegativeZeroCoercion) {
+                throw PythonOps.ValueError(
+                    "Negative zero coercion (z) not allowed");
             } else if (spec.Sign != null) {
                 throw PythonOps.ValueError("Sign not allowed in string format specifier");
             } else if (spec.Alignment == '=') {
@@ -1414,17 +1419,20 @@ namespace IronPython.Runtime.Operations {
             [NotNone] string self,
             object? other) {
             if (other is string s) return Add(self, s);
+            if (other is Extensible<string> es) return Add(self, es.Value);
             if (other is char c) return Add(self, c);
-            if (other is not null
-                && PythonTypeOps.TryInvokeBinaryOperator(
-                    context,
-                    other,
-                    self,
-                    "__radd__",
-                    out object result)) {
-                return result;
-            }
             return NotImplementedType.Value;
+        }
+
+        public static string __add__([NotNone] string self, object? other) {
+            if (other is string s) return Add(self, s);
+            if (other is Extensible<string> es) return Add(self, es.Value);
+            if (other is char c) return Add(self, c);
+            throw PythonOps.TypeError(
+                "can only concatenate str (not \"{0}\") to str",
+                other is TemplateObject
+                    ? "string.templatelib.Template"
+                    : PythonOps.GetPythonTypeName(other));
         }
 
         [SpecialName]
@@ -1936,7 +1944,13 @@ namespace IronPython.Runtime.Operations {
                 case "ignore": e = setFallback(e, new DecoderReplacementFallback(string.Empty)); break;
                 case "surrogateescape": e = pe = new PythonSurrogateEscapeEncoding(e); break;
                 case "surrogatepass": e = pe = new PythonSurrogatePassEncoding(e); break;
-                default: e = pe = new PythonErrorHandlerEncoding(context, e, errors); break;
+                default:
+                    if (e is UnicodeEscapeEncoding ue) {
+                        e = ue.WithErrorHandler(context, errors);
+                    } else {
+                        e = pe = new PythonErrorHandlerEncoding(context, e, errors);
+                    }
+                    break;
             }
 
             string decoded = string.Empty;
@@ -2139,6 +2153,7 @@ namespace IronPython.Runtime.Operations {
 
                 // "euc-jp" is ambiguous between cp20932 and cp51932
                 d["euc_jp"] = d["cp51932"] = makeEncodingProxy(() => Encoding.GetEncoding(51932));
+                d["euc_jis_2004"] = d["euc_jisx0213"] = makeEncodingProxy(() => Encoding.GetEncoding(51932));
 
                 // set up rule breakers
 
@@ -2371,10 +2386,22 @@ namespace IronPython.Runtime.Operations {
 
         private class UnicodeEscapeEncoding : Encoding {
             private readonly bool _raw;
+            private readonly CodeContext? _context;
+            private readonly string? _errors;
 
-            public UnicodeEscapeEncoding(bool raw) {
+            public UnicodeEscapeEncoding(
+                bool raw,
+                CodeContext? context = null,
+                string? errors = null) {
                 _raw = raw;
+                _context = context;
+                _errors = errors;
             }
+
+            internal UnicodeEscapeEncoding WithErrorHandler(
+                CodeContext context,
+                string errors)
+                => new UnicodeEscapeEncoding(_raw, context, errors);
 
             private string EscapeEncode(string s, int index, int count) {
                 return _raw ?
@@ -2441,9 +2468,41 @@ namespace IronPython.Runtime.Operations {
             public override int GetMaxCharCount(int byteCount) => byteCount;
 
             private LiteralParser.ParseStringErrorHandler<byte>? GetErrorHandler() {
-                // For 'strict' handler, the default error handler of LiteralParser.DoParseString
-                // offers better error reporting, so use that one.
-                if (DecoderFallback is ExceptionFallback) return default;
+                if (_context is not null) {
+                    object handler = LightExceptions.CheckAndThrow(
+                        PythonOps.LookupEncodingError(_context, _errors!));
+                    return delegate (in ReadOnlySpan<byte> data, int start, int end, string reason) {
+                        object error = PythonExceptions.CreatePythonThrowable(
+                            PythonExceptions.UnicodeDecodeError,
+                            "unicode-escape",
+                            Bytes.Make(data.ToArray()),
+                            start,
+                            end,
+                            reason);
+                        object? result = PythonCalls.Call(handler, error);
+
+                        if (result is PythonTuple replacement
+                            && replacement.__len__() == 2
+                            && Converter.TryConvertToInt32(replacement[1], out int newPosition)
+                            && newPosition == end
+                            && Converter.TryConvertToString(replacement[0], out string? text)
+                            && text is not null) {
+                            return text.ToCharArray();
+                        }
+
+                        throw PythonOps.TypeError(
+                            "decoding error handler must return (str, int) tuple");
+                    };
+                }
+
+                if (DecoderFallback is ExceptionFallback) {
+                    return delegate (in ReadOnlySpan<byte> data, int start, int end, string reason) {
+                        throw PythonOps.UnicodeDecodeError(
+                            reason,
+                            data.Slice(start, end - start).ToArray(),
+                            start);
+                    };
+                }
 
                 DecoderFallbackBuffer? fbuf = null;
 

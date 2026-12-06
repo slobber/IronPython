@@ -25,8 +25,7 @@ def load_tests(loader, standard_tests, pattern):
             test.test_codeccallbacks.CodecCallbackTest('test_decodehelper'), # Moving cursor not implemented
             test.test_codeccallbacks.CodecCallbackTest('test_decoding_callbacks'), # Moving cursor not implemented
             test.test_codeccallbacks.CodecCallbackTest('test_encodehelper'), # Moving cursor not implemented
-            test.test_codeccallbacks.CodecCallbackTest('test_mutatingdecodehandler'), # Moving cursor not implemented
-            test.test_codeccallbacks.CodecCallbackTest('test_unencodablereplacement'), # UnicodeEncodeError not raised by encode
+            test.test_codeccallbacks.CodecCallbackTest('test_mutating_decode_handler'), # Moving cursor not implemented
             test.test_codeccallbacks.CodecCallbackTest('test_unicodedecodeerror'), # TypeError not raised by UnicodeDecodeError
             test.test_codeccallbacks.CodecCallbackTest('test_unicodeencodeerror'), # TypeError not raised by UnicodeEncodeError
             test.test_codeccallbacks.CodecCallbackTest('test_unicodetranslateerror'), # UTF-16 vs. UTF-32
@@ -45,6 +44,24 @@ def load_tests(loader, standard_tests, pattern):
 
         skip_tests = []
 
+        failing_tests += [
+            test.test_codeccallbacks.CodecCallbackTest(
+                'test_decodehelper_bug36819'),
+            test.test_codeccallbacks.CodecCallbackTest(
+                'test_encode_unencodable_replacement'),
+            test.test_codeccallbacks.CodecCallbackTest(
+                'test_encode_nonascii_replacement'),
+            test.test_codeccallbacks.CodecCallbackTest(
+                'test_encode_odd_bytes_replacement'),
+            test.test_codeccallbacks.CodecCallbackTest(
+                'test_encodehelper_bug36819'),
+            test.test_codeccallbacks.CodecCallbackTest(
+                'test_mutating_decode_handler_unicode_escape'),
+            test.test_codeccallbacks.CodecCallbackTest(
+                'test_reject_unregister_builtin_error_handler'),
+            test.test_codeccallbacks.CodecCallbackTest(
+                'test_surrogatepass_truncated_encoding_name'),
+        ]
         return generate_suite(tests, failing_tests, skip_tests)
 
     else:

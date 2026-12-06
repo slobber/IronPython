@@ -31,8 +31,6 @@ namespace IronPython.Compiler.Ast {
 
         public bool IsLazy { get; }
 
-        public bool AllowGlobalLazyMode { get; }
-
         internal PythonVariable[] Variables { get; set; }
 
         public FromImportStatement(
@@ -40,14 +38,12 @@ namespace IronPython.Compiler.Ast {
             string[] names,
             string[] asNames,
             bool fromFuture,
-            bool isLazy = false,
-            bool allowGlobalLazyMode = false) {
+            bool isLazy = false) {
             _root = root;
             _names = names;
             _asNames = asNames;
             IsFromFuture = fromFuture;
             IsLazy = isLazy;
-            AllowGlobalLazyMode = allowGlobalLazyMode;
         }
 
         public override MSAst.Expression Reduce() {
@@ -68,25 +64,24 @@ namespace IronPython.Compiler.Ast {
                 ReadOnlyCollectionBuilder<MSAst.Expression> statements = new ReadOnlyCollectionBuilder<MSAst.Expression>();
                 MSAst.ParameterExpression module = Ast.Variable(typeof(object), "module");
 
-                if (IsLazy || AllowGlobalLazyMode) {
+                if (IsLazy) {
                     for (int i = 0; i < _names.Length; i++) {
-                        MSAst.Expression lazyValue = Ast.Call(
-                            IsLazy
-                                ? AstMethods.LazyImportFrom
-                                : AstMethods.ImportFromOrLazy,
-                            Parent.LocalContext,
-                            AstUtils.Constant(_root.MakeString()),
-                            AstUtils.Constant(_names[i]),
-                            AstUtils.Constant(GetLevel()));
                         statements.Add(
                             GlobalParent.AddDebugInfoAndVoid(
                                 AssignValue(
                                     Parent.GetVariableExpression(Variables[i]),
-                                    lazyValue),
+                                    Ast.Call(
+                                        AstMethods.LazyImportFrom,
+                                        Parent.LocalContext,
+                                        AstUtils.Constant(_root.MakeString()),
+                                        AstUtils.Constant(_names[i]),
+                                        AstUtils.Constant(GetLevel()))),
                                 Span));
                     }
                     statements.Add(AstUtils.Empty());
-                    return GlobalParent.AddDebugInfo(Ast.Block(statements.ToArray()), Span);
+                    return GlobalParent.AddDebugInfo(
+                        Ast.Block(statements.ToArray()),
+                        Span);
                 }
 
                 // Create initializer of the array of names being passed to ImportWithNames

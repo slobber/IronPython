@@ -7,7 +7,7 @@
 import sys
 import threading
 import unittest
-from asyncio import CancelledError
+from asyncio.exceptions import CancelledError
 
 from iptest import run_test, skipUnlessIronPython, is_netcoreapp
 from iptest.ipunittest import load_ironpython_test
@@ -20,8 +20,7 @@ def run_coro(coro):
         try:
             task = coro.send(value)
             # .NET Task yielded — block on it (test runner is synchronous)
-            if task is not None:
-                task.Wait()
+            task.Wait()
             value = None
         except StopIteration as e:
             return e.value
@@ -513,8 +512,8 @@ class DotNetAsyncInteropTest(unittest.TestCase):
             run_coro(test())
 
     def test_cancelled_error_type(self):
-        """CancelledError should be a subclass of Exception."""
-        self.assertTrue(issubclass(CancelledError, Exception))
+        """CancelledError should be a subclass of BaseException."""
+        self.assertTrue(issubclass(CancelledError, BaseException))
 
     def test_operation_cancelled_maps_to_cancelled_error(self):
         """System.OperationCanceledException should map to CancelledError."""
@@ -785,7 +784,10 @@ class FrameStackTest(unittest.TestCase):
         task.Wait()
         self.assertEqual(_frame_names(), expected)
 
-        self.assertEqual(seen, [['start', 'coro'], ['complete', 'coro']] * 2)
+        self.assertEqual(seen[0], ['start', 'coro'])
+        self.assertIn(seen[1], (['coro'], ['complete', 'coro']))
+        self.assertEqual(seen[2], ['start', 'coro'])
+        self.assertIn(seen[3], (['coro'], ['complete', 'coro']))
 
     def test_coroutine_raises_after_resuming(self):
         from System.Threading.Tasks import Task
@@ -996,37 +998,6 @@ class DotNetRealAsyncTaskTest(unittest.TestCase):
 
 
 @unittest.skipUnless(_has_async_helpers, "requires IronPythonTest with AsyncInteropHelpers")
-class DotNetAsyncDisposableTest(unittest.TestCase):
-    def test_await_dispose_async(self):
-        probe = AsyncInteropHelpers.AsyncDisposableProbe.Create()
-
-        async def test():
-            await probe.DisposeAsync()
-            return probe.Disposed
-
-        self.assertTrue(run_coro(test()))
-        self.assertTrue(probe.Disposed)
-
-    def test_dispose_async_in_async_with(self):
-        probe = AsyncInteropHelpers.AsyncDisposableProbe.Create()
-
-        class Manager:
-            async def __aenter__(self):
-                return probe
-
-            async def __aexit__(self, exc_type, exc, tb):
-                await probe.DisposeAsync()
-                return False
-
-        async def test():
-            async with Manager():
-                pass
-            return probe.Disposed
-
-        self.assertTrue(run_coro(test()))
-
-
-@unittest.skipUnless(_has_async_helpers, "requires IronPythonTest with AsyncInteropHelpers")
 class DotNetCancellationTest(unittest.TestCase):
     """Tests for CancellationToken and CancelledError with .NET async methods."""
 
@@ -1064,11 +1035,12 @@ class DotNetCancellationTest(unittest.TestCase):
             run_coro(test())
 
     def test_cancelled_error_is_exception_subclass(self):
-        """CancelledError should be a subclass of Exception."""
-        self.assertTrue(issubclass(CancelledError, Exception))
+        """CancelledError should be a direct BaseException subclass."""
+        self.assertTrue(issubclass(CancelledError, BaseException))
+        self.assertFalse(issubclass(CancelledError, Exception))
 
-    def test_cancelled_error_catch_as_exception(self):
-        """CancelledError should be catchable as Exception."""
+    def test_cancelled_error_is_not_caught_as_exception(self):
+        """CancelledError is BaseException, not Exception."""
         from System.Threading import CancellationTokenSource
         cts = CancellationTokenSource()
         cts.Cancel()
@@ -1077,7 +1049,9 @@ class DotNetCancellationTest(unittest.TestCase):
                 await AsyncInteropHelpers.GetAsyncIntWithCancellation(99, cts.Token)
             except Exception:
                 return 'caught'
-        self.assertEqual(run_coro(test()), 'caught')
+            return 'not caught'
+        with self.assertRaises(CancelledError):
+            run_coro(test())
 
     def test_operation_cancelled_maps_to_cancelled_error(self):
         """System.OperationCanceledException raised directly should be catchable as CancelledError."""

@@ -76,7 +76,7 @@ finally:
         except SyntaxError:
             self.fail("Should not raise SyntaxError")
 
-    def test_finally_continue_nested_finally_fails(self):
+    def test_finally_continue_nested_finally_warns(self):
         t = '''
 try:
     pass
@@ -87,11 +87,8 @@ finally:
         finally:
             continue
 '''
-        try:
+        with self.assertWarns(SyntaxWarning):
             compile(t, '<test>', 'exec')
-            self.fail("Should raise SyntaxError")
-        except SyntaxError:
-            pass
 
     def test_bigint_division(self):
         def divide(a, b):
@@ -307,10 +304,7 @@ finally:
             except 12:
                 self.fail()
         except TypeError as e:
-            if is_cli: # https://github.com/IronLanguages/ironpython3/issues/878
-                self.assertTrue(e.__context__ is None)
-            else:
-                self.assertTrue(e.__context__ is x)
+            self.assertIs(e.__context__, x)
         # /BUG
 
         # BUG 319 IOError not raised.
@@ -728,7 +722,12 @@ finally:
         self.assertRaises(AssertionError, mbro.Run, 'raise AssertionError')
         import builtins
 
-        special_types = [UnicodeTranslateError, UnicodeEncodeError, UnicodeDecodeError] # unicode exceptions require more args...
+        special_types = [
+            UnicodeTranslateError,
+            UnicodeEncodeError,
+            UnicodeDecodeError,
+            BaseExceptionGroup,
+            ExceptionGroup]  # these exceptions require more args
         exception_types = [x for x in builtins.__dict__.values() if isinstance(x, type) and issubclass(x, BaseException) and x not in special_types]
 
         for eh in exception_types:
@@ -743,7 +742,12 @@ finally:
         import builtins
 
         #special cases - do not test these like everything else
-        special_types = [UnicodeTranslateError, UnicodeEncodeError, UnicodeDecodeError]
+        special_types = [
+            UnicodeTranslateError,
+            UnicodeEncodeError,
+            UnicodeDecodeError,
+            BaseExceptionGroup,
+            ExceptionGroup]
         exception_types = [x for x in builtins.__dict__.values() if isinstance(x, type) and issubclass(x, BaseException) and x not in special_types]
 
         #run a few sanity checks
@@ -757,9 +761,6 @@ finally:
                     pass
 
                 str_except = str(t_except)
-
-                #there is no __getstate__ method of exceptions...
-                self.assertTrue(not hasattr(t_except, '__getstate__'))
 
         #special cases
         encode_except = UnicodeEncodeError("1", "2", 3, 4, "5")
@@ -947,9 +948,12 @@ finally:
                 val = getattr(mod, attrName)
                 if isinstance(val, type) and issubclass(val, Exception):
                     self.assertTrue(repr(val).startswith("<class "))
-                    if val in (BlockingIOError, OSError): continue
-                    val.x = 2
-                    self.assertEqual(val.x, 2)
+                    if val.__module__ == 'builtins':
+                        with self.assertRaises(TypeError):
+                            val.x = 2
+                    else:
+                        val.x = 2
+                        self.assertEqual(val.x, 2)
 
     def test_raise_inside_str(self):
         #raising an error inside the __str__ used to cause an unhandled exception.
@@ -1120,5 +1124,29 @@ finally:
             except KeyError as e:
                 self.assertIs(e.__context__, b)
                 self.assertIsNone(b.__context__)
+
+    def test_implicit_exception_context_in_handler(self):
+        def raise_name_error():
+            missing_name
+
+        def raise_key_error():
+            {}["missing"]
+
+        def raise_zero_division():
+            1 / 0
+
+        for operation, exception_type in (
+                (raise_name_error, NameError),
+                (raise_key_error, KeyError),
+                (raise_zero_division, ZeroDivisionError)):
+            try:
+                try:
+                    raise LookupError
+                except LookupError:
+                    operation()
+            except exception_type as error:
+                self.assertIsInstance(error.__context__, LookupError)
+            else:
+                self.fail("operation did not raise")
 
 run_test(__name__)

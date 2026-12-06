@@ -5,12 +5,15 @@
 from __future__ import print_function
 
 import collections
+import collections.abc
 import functools
 from pathlib import Path
 
 def test_main(level='full'):
     import sys
     import operator
+
+    sys.path.insert(0, str(Path(__file__).parent))
 
     old_args = sys.argv
     if sys.argv.count('update') == 0:
@@ -46,7 +49,7 @@ def test_main(level='full'):
         g = __import__(gen)
         one = g.main()
 
-        if isinstance(one, collections.Sequence):
+        if isinstance(one, collections.abc.Sequence):
             failures = functools.reduce(
                 operator.__add__,
                 map(lambda r: 0 if r else 1, one),

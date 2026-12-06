@@ -183,9 +183,10 @@ namespace IronPython.Modules {
         #endregion
 
         [PythonType, PythonHidden]
-        public sealed class @lock {
+        public sealed class @lock : IWeakReferenceable {
             private AutoResetEvent? blockEvent;
             private Thread? curHolder;
+            private WeakRefTracker? weakRef;
 
             public object __enter__() {
                 acquire();
@@ -264,13 +265,28 @@ namespace IronPython.Modules {
                     are.Close();
                 }
             }
+
+            WeakRefTracker? IWeakReferenceable.GetWeakRef()
+                => weakRef;
+
+            bool IWeakReferenceable.SetWeakRef(WeakRefTracker? value) {
+                weakRef = value;
+                return true;
+            }
+
+            void IWeakReferenceable.SetFinalizer(WeakRefTracker? value) {
+                weakRef = value;
+            }
         }
 
         [PythonType]
-        public sealed class RLock {
+        public class RLock : IWeakReferenceable {
             private AutoResetEvent? blockEvent;
             private Thread? curHolder;
             private int count;
+            private WeakRefTracker? weakRef;
+
+            public void __init__() { }
 
             public object __enter__() {
                 acquire();
@@ -370,11 +386,26 @@ namespace IronPython.Modules {
             public bool _is_owned()
                 => curHolder == Thread.CurrentThread;
 
+            public int _recursion_count()
+                => curHolder == Thread.CurrentThread ? count : 0;
+
             private void CreateBlockEvent() {
                 AutoResetEvent are = new AutoResetEvent(false);
                 if (Interlocked.CompareExchange(ref blockEvent, are, null) != null) {
                     are.Close();
                 }
+            }
+
+            WeakRefTracker? IWeakReferenceable.GetWeakRef()
+                => weakRef;
+
+            bool IWeakReferenceable.SetWeakRef(WeakRefTracker? value) {
+                weakRef = value;
+                return true;
+            }
+
+            void IWeakReferenceable.SetFinalizer(WeakRefTracker? value) {
+                weakRef = value;
             }
         }
 
@@ -403,9 +434,10 @@ namespace IronPython.Modules {
                 if (timeout is null) {
                     _thread.Join();
                 } else {
-                    int milliseconds = timeout is double seconds
-                        ? (int)Math.Ceiling(seconds * 1000)
-                        : Converter.ConvertToInt32(timeout);
+                    double seconds = Converter.ConvertToDouble(timeout);
+                    int milliseconds = (int)Math.Min(
+                        Math.Ceiling(seconds * 1000),
+                        int.MaxValue);
                     _thread.Join(milliseconds);
                 }
             }

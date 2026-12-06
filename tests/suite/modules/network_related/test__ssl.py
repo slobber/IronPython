@@ -40,10 +40,7 @@ class _SslTest(IronPythonTestCase):
         self.assertEqual(_ssl.PROTOCOL_TLSv1, 3)
         self.assertEqual(_ssl.PROTOCOL_TLSv1_1, 4)
         self.assertEqual(_ssl.PROTOCOL_TLSv1_2, 5)
-        if sys.version_info >= (3,7):
-            self.assertEqual(_ssl.OP_NO_SSLv2, 0)
-        else:
-            self.assertEqual(_ssl.OP_NO_SSLv2, 0x1000000)
+        self.assertEqual(_ssl.OP_NO_SSLv2, 0)
         self.assertEqual(_ssl.OP_NO_SSLv3, 0x2000000)
         self.assertEqual(_ssl.OP_NO_TLSv1, 0x4000000)
         self.assertEqual(_ssl.OP_NO_TLSv1_1, 0x10000000)

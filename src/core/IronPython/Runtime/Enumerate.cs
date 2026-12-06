@@ -28,14 +28,14 @@ namespace IronPython.Runtime {
         private readonly IEnumerator _iter;
         private object _index;
 
-        public Enumerate(CodeContext context, object iter) {
-            _iter = PythonOps.GetEnumerator(context, iter);
+        public Enumerate(CodeContext context, object iterable) {
+            _iter = PythonOps.GetEnumerator(context, iterable);
             _index = ScriptingRuntimeHelpers.Int32ToObject(-1);
         }
 
-        public Enumerate(CodeContext context, object iter, object start) {
+        public Enumerate(CodeContext context, object iterable, object start) {
             object index = PythonOps.Index(start);
-            _iter = PythonOps.GetEnumerator(context, iter);
+            _iter = PythonOps.GetEnumerator(context, iterable);
             _index = context.LanguageContext.Operation(Binding.PythonOperationKind.Subtract, index, ScriptingRuntimeHelpers.Int32ToObject(1));
         }
 
@@ -131,6 +131,18 @@ namespace IronPython.Runtime {
             }
         }
 
+        public PythonTuple __reduce__(CodeContext context) {
+            context.TryLookupBuiltin("iter", out object iter);
+            if (_sinkState) {
+                return PythonTuple.MakeTuple(
+                    iter,
+                    PythonTuple.MakeTuple(PythonTuple.EMPTY));
+            }
+            return PythonTuple.MakeTuple(
+                iter,
+                PythonTuple.MakeTuple(_target, _sentinel));
+        }
+
         #region IEnumerator implementation
 
         object IEnumerator.Current {
@@ -151,9 +163,12 @@ namespace IronPython.Runtime {
             _current = _site.Target(_site, _context, _target);
 
             bool hit = _sentinel == _current || PythonOps.EqualRetBool(_context, _sentinel, _current);
-            if (hit) _sinkState = true;
+            if (hit || _sinkState) {
+                _sinkState = true;
+                return false;
+            }
 
-            return !hit;
+            return true;
         }
 
         void IEnumerator.Reset() {

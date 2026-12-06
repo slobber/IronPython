@@ -11,24 +11,28 @@ using System.Collections.Generic;
 using IronPython.Runtime.Binding;
 using IronPython.Runtime.Exceptions;
 
+using Microsoft.Scripting;
+
 using AstUtils = Microsoft.Scripting.Ast.Utils;
 
 namespace IronPython.Compiler.Ast {
     using Ast = MSAst.Expression;
 
     public class ComprehensionFor : ComprehensionIterator {
-        private static int _asyncCounter;
-
-        public ComprehensionFor(Expression lhs, Expression list) {
+        public ComprehensionFor(
+            Expression lhs,
+            Expression list,
+            bool isAsync = false) {
             Left = lhs;
             List = list;
+            IsAsync = isAsync;
         }
 
         public Expression Left { get; }
 
         public Expression List { get; }
 
-        public bool IsAsync { get; set; }
+        public bool IsAsync { get; }
 
         internal override MSAst.Expression Transform(MSAst.Expression body) {
             if (IsAsync) {
@@ -43,54 +47,55 @@ namespace IronPython.Compiler.Ast {
             );
         }
 
-        private MSAst.Expression TransformAsync(MSAst.Expression body) {
-            int id = System.Threading.Interlocked.Increment(ref _asyncCounter);
+        private MSAst.Expression TransformAsync(
+            MSAst.Expression body) {
             MSAst.ParameterExpression iterator = Ast.Variable(
                 typeof(object),
-                "$async_comprehension_iter" + id);
-            MSAst.ParameterExpression item = Ast.Variable(
+                "async_comprehension_iterator");
+            MSAst.ParameterExpression value = Ast.Variable(
                 typeof(object),
-                "$async_comprehension_item" + id);
+                "async_comprehension_value");
             MSAst.LabelTarget complete = Ast.Label(
-                typeof(void),
-                "$async_comprehension_complete" + id);
+                "async_comprehension_complete");
 
-            MSAst.Expression getIterator = Parent.GlobalParent.Operation(
+            MSAst.Expression initialize = Ast.Assign(
+                iterator,
+                GlobalParent.Operation(
+                    typeof(object),
+                    PythonOperationKind.AIter,
+                    List));
+            MSAst.Expression next = GlobalParent.Operation(
                 typeof(object),
-                PythonOperationKind.AIter,
-                AstUtils.Convert(List, typeof(object)));
-            MSAst.Expression awaitNext = AstUtils.Await(
+                PythonOperationKind.ANext,
+                iterator);
+            MSAst.Expression awaited = AstUtils.Await(
                 Ast.Call(
                     AstMethods.AsTaskForAwait,
-                    Parent.GlobalParent.Operation(
-                        typeof(object),
-                        PythonOperationKind.ANext,
-                        iterator)));
+                    AstUtils.Convert(next, typeof(object))));
+            MSAst.Expression iteration = Ast.Block(
+                Ast.Assign(value, awaited),
+                Left.TransformSet(
+                    SourceSpan.None,
+                    value,
+                    PythonOperationKind.None),
+                body);
+            MSAst.Expression loop = AstUtils.Loop(
+                Ast.Constant(true),
+                null,
+                Ast.TryCatch(
+                    iteration,
+                    Ast.Catch(
+                        typeof(StopAsyncIterationException),
+                        Ast.Break(complete))),
+                null,
+                complete,
+                null);
 
             return Ast.Block(
-                new[] { iterator, item },
-                Ast.Assign(iterator, getIterator),
-                AstUtils.Loop(
-                    Ast.Constant(true),
-                    null,
-                    Ast.Block(
-                        Ast.TryCatch(
-                            Ast.Block(
-                                Ast.Assign(item, awaitNext),
-                                Ast.Empty()),
-                            Ast.Catch(
-                                typeof(StopAsyncIterationException),
-                                Ast.Block(
-                                    Ast.Break(complete),
-                                    Ast.Empty()))),
-                        Left.TransformSet(
-                            Microsoft.Scripting.SourceSpan.None,
-                            item,
-                            PythonOperationKind.None),
-                        body),
-                    null,
-                    complete,
-                    null));
+                new[] { iterator, value },
+                initialize,
+                loop,
+                AstUtils.Empty());
         }
 
         public override void Walk(PythonWalker walker) {

@@ -360,7 +360,8 @@ def fetest(%s):
             d = {'assertEqual':self.assertEqual}
             exec(func, d, d)
 
-            args = list(range(size)) if is_cli else [0]*size
+            # exec() does not write back into optimized frame locals (PEP 667).
+            args = [0] * size
             exec("assertEqual(list(fetest(%s)),%s)" % (str(args)[1:-1], str([x*x for x in args])), d, d)
 
         lstate(1)
@@ -498,7 +499,7 @@ def fetest(%s):
         self.assertEqual(2 in f(), True)
 
     def test_generator_attrs(self):
-        expectedAttributes = ['gi_running', 'send', '__next__', '__iter__', '__name__', 'close', 'throw', 'gi_frame', 'gi_code']
+        expectedAttributes = ['gi_running', 'gi_suspended', 'send', '__next__', '__iter__', '__name__', '__qualname__', 'close', 'throw', 'gi_frame', 'gi_code']
         if not is_cli: expectedAttributes += ['__del__']
         expectedAttributes.sort()
         def f(): yield 2
@@ -521,7 +522,7 @@ def fetest(%s):
         class KNew(object):
             pass
 
-        self.assertRaisesMessage(TypeError, "object() takes no parameters",
+        self.assertRaisesMessage(TypeError, "KNew() takes no arguments",
                             lambda: KNew(*(i for i in range(10))) != None)
 
     def test_ipy3_gh260(self):

@@ -255,6 +255,20 @@ namespace IronPython.Runtime.Binding {
                         ),
                         BindingRestrictions.Combine(types)
                     );
+                } else if (types[0].LimitType == typeof(PythonType)) {
+                    res = new DynamicMetaObject(
+                        operation.Throw(
+                            Ast.Call(
+                                typeof(PythonOps).GetMethod(nameof(PythonOps.TypeErrorForNonIterableObject)),
+                                AstUtils.Convert(
+                                    types[0].Expression,
+                                    typeof(object)
+                                )
+                            ),
+                            typeof(bool)
+                        ),
+                        BindingRestrictions.Combine(types)
+                    );
                 } else {
                     ParameterExpression curIndex = Ast.Variable(typeof(int), "count");
                     sf = SlotOrFunction.GetSlotOrFunction(state, "__getitem__", types[0], new DynamicMetaObject(curIndex, BindingRestrictions.Empty));
@@ -294,8 +308,8 @@ namespace IronPython.Runtime.Binding {
                                                     state.Convert(typeof(bool), ConversionResultKind.ExplicitCast)
                                                 ),
                                                 typeof(bool),
-                                                types[1].Expression,
-                                                getItemRes
+                                                getItemRes,
+                                                types[1].Expression
                                             ),
                                             Ast.Assign(containsRes, AstUtils.Constant(true)),
                                             Ast.Break(target)
@@ -418,14 +432,11 @@ namespace IronPython.Runtime.Binding {
             );
         }
 
-        private static DynamicExpression/*!*/ HashConvertToInt(PythonContext/*!*/ state, Expression/*!*/ expression) {
-            return DynamicExpression.Dynamic(
-                state.Convert(
-                    typeof(int),
-                    ConversionResultKind.ExplicitCast
-                ),
-                typeof(int),
-                expression
+        private static Expression/*!*/ HashConvertToInt(PythonContext/*!*/ state, Expression/*!*/ expression) {
+            return Ast.Call(
+                typeof(PythonOps).GetMethod(nameof(PythonOps.HashResultToInt)),
+                AstUtils.Constant(state.SharedContext),
+                AstUtils.Convert(expression, typeof(object))
             );
         }
 
@@ -474,7 +485,7 @@ namespace IronPython.Runtime.Binding {
                     ),
                     self.Restrictions
                 );
-            } else if (self.Value is PythonType) {
+            } else if (self.Value is PythonType or MappingProxy) {
                 self = self.Restrict(self.GetLimitType());
                 return new DynamicMetaObject(
                     Expression.Call(
@@ -779,7 +790,8 @@ namespace IronPython.Runtime.Binding {
             }
 
             // TODO: this is incorrect - if the rslot returns NotImplemented then fslot is never called and a TypeError will be raised (https://github.com/IronLanguages/ironpython3/issues/1479)
-            if (fParent != null && (rbinder.Success || rSlot != null) && rParent != fParent && rParent.IsSubclassOf(fParent)) {
+            if (fParent != null && (rbinder.Success || rSlot != null) && rParent != null
+                && rParent != fParent && rParent.IsSubclassOf(fParent)) {
                 // Python says if x + subx and subx defines __r*__ we should call r*.
                 fbinder = SlotOrFunction.Empty;
                 fSlot = null;
@@ -1096,6 +1108,20 @@ namespace IronPython.Runtime.Binding {
         /// Extended slicing maps to the normal .NET multi-parameter input.  
         /// </summary>
         private static DynamicMetaObject/*!*/ MakeIndexerOperation(DynamicMetaObjectBinder/*!*/ operation, PythonIndexType op, DynamicMetaObject/*!*/[]/*!*/ types, DynamicMetaObject errorSuggestion) {
+            if (ReferenceEquals(types[0].Value, Uninitialized.Instance)) {
+                var check = Ast.Call(
+                    typeof(PythonOps).GetMethod(nameof(PythonOps.CheckUninitializedLocal)),
+                    AstUtils.Convert(types[0].Expression, typeof(object)),
+                    AstUtils.Constant("local variable"));
+                return new DynamicMetaObject(
+                    Ast.Block(
+                        check,
+                        AstUtils.Constant(null, typeof(object))),
+                    BindingRestrictions.GetInstanceRestriction(
+                        types[0].Expression,
+                        Uninitialized.Instance));
+            }
+
             string item;
             DynamicMetaObject indexedType = types[0].Restrict(types[0].GetLimitType());
             PythonContext state = PythonContext.GetPythonContext(operation);
@@ -1691,6 +1717,7 @@ namespace IronPython.Runtime.Binding {
                 case PythonOperationKind.Multiply: return "*";
                 case PythonOperationKind.MatMult: return "@";
                 case PythonOperationKind.FloorDivide: return "//";
+                case PythonOperationKind.DivMod: return "divmod()";
                 case PythonOperationKind.TrueDivide: return "/";
                 case PythonOperationKind.Mod: return "%";
                 case PythonOperationKind.LeftShift: return "<<";
@@ -1723,6 +1750,7 @@ namespace IronPython.Runtime.Binding {
                 case PythonOperationKind.ReverseMultiply: return "*";
                 case PythonOperationKind.ReverseMatMult: return "@";
                 case PythonOperationKind.ReverseFloorDivide: return "//";
+                case PythonOperationKind.ReverseDivMod: return "divmod()";
                 case PythonOperationKind.ReverseTrueDivide: return "/";
                 case PythonOperationKind.ReverseMod: return "%";
                 case PythonOperationKind.ReverseLeftShift: return "<<";

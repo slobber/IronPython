@@ -311,6 +311,10 @@ namespace IronPython.Runtime.Operations {
             return MathUtils.BitLength((int)value);
         }
 
+        public static int bit_count(SByte value) {
+            return MathUtils.GetBitCount(BigInteger.Abs(value));
+        }
+
         public static Bytes to_bytes(SByte value) {
             return Int64Ops.to_bytes(value, 1, "big", false);
         }
@@ -716,6 +720,10 @@ namespace IronPython.Runtime.Operations {
             return MathUtils.BitLength((int)value);
         }
 
+        public static int bit_count(Byte value) {
+            return MathUtils.GetBitCount(BigInteger.Abs(value));
+        }
+
         public static Bytes to_bytes(Byte value) {
             return UInt64Ops.to_bytes(value, 1, "big", false);
         }
@@ -1042,6 +1050,10 @@ namespace IronPython.Runtime.Operations {
 
         public static int bit_length(Int16 value) {
             return MathUtils.BitLength((int)value);
+        }
+
+        public static int bit_count(Int16 value) {
+            return MathUtils.GetBitCount(BigInteger.Abs(value));
         }
 
         public static Bytes to_bytes(Int16 value) {
@@ -1457,6 +1469,10 @@ namespace IronPython.Runtime.Operations {
 
         public static int bit_length(UInt16 value) {
             return MathUtils.BitLength((int)value);
+        }
+
+        public static int bit_count(UInt16 value) {
+            return MathUtils.GetBitCount(BigInteger.Abs(value));
         }
 
         public static Bytes to_bytes(UInt16 value) {
@@ -2164,6 +2180,10 @@ namespace IronPython.Runtime.Operations {
             return MathUtils.BitLengthUnsigned(value);
         }
 
+        public static int bit_count(UInt32 value) {
+            return MathUtils.GetBitCount(BigInteger.Abs(value));
+        }
+
         public static Bytes to_bytes(UInt32 value) {
             return UInt64Ops.to_bytes(value, 1, "big", false);
         }
@@ -2493,6 +2513,10 @@ namespace IronPython.Runtime.Operations {
 
         public static int bit_length(Int64 value) {
             return MathUtils.BitLength(value);
+        }
+
+        public static int bit_count(Int64 value) {
+            return MathUtils.GetBitCount(BigInteger.Abs(value));
         }
 
         #endregion
@@ -2883,6 +2907,10 @@ namespace IronPython.Runtime.Operations {
 
         public static int bit_length(UInt64 value) {
             return MathUtils.BitLengthUnsigned(value);
+        }
+
+        public static int bit_count(UInt64 value) {
+            return MathUtils.GetBitCount(BigInteger.Abs(value));
         }
 
         #endregion

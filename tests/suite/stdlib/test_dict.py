@@ -23,12 +23,19 @@ def load_tests(loader, standard_tests, pattern):
             test.test_dict.DictTest('test_merge_and_mutate'),
             test.test_dict.DictTest('test_oob_indexing_dictiter_iternextitem'),
             test.test_dict.DictTest('test_setdefault_atomic'),
+            test.test_dict.DictTest('test_container_iterator'), # managed GC cycle timing
+            test.test_dict.DictTest('test_free_after_iterating'), # managed GC finalization
+            test.test_dict.DictTest('test_split_table_update_with_str_subclass'), # CPython split-table layout
+            test.test_dict.DictTest('test_update_type_error'), # CPython exception notes and wording
+            test.test_dict.DictTest('test_reversed_dict_keys_changed_during_iteration'), # CPython table-position diagnostics
+            test.test_dict.DictTest('test_unhashable_key'), # CPython dict-specific key error wording
+            test.test_dict.FrozenDictTests('test_hash'), # .NET tuple hashing reports the outer tuple for nested unhashable values
         ]
 
         skip_tests = []
         if is_mono:
             skip_tests += [
-                test.test_dict.DictTest('test_container_iterator'), # https://github.com/IronLanguages/ironpython3/issues/544
+                    test.test_dict.DictTest('test_container_iterator'), # https://github.com/IronLanguages/ironpython3/issues/544
             ]
             if sys.version_info >= (3, 6):
                 skip_tests += [

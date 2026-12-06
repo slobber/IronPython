@@ -103,7 +103,9 @@ namespace IronPython.Runtime {
         private void DoFormatCode() {
             // we already pulled the first %
             if (_index == _str.Length)
-                throw PythonOps.ValueError("incomplete format, expected format character at index {0}", _index);
+                throw PythonOps.ValueError(
+                    "stray % at position {0}",
+                    _index - 1);
 
             // Index is placed right after the %.
             Debug.Assert(_str[_index - 1] == '%');
@@ -136,6 +138,13 @@ namespace IronPython.Runtime {
                 value = GetKey(key);
             }
             _opts.Value = value;
+
+            if (_curCh == '%') {
+                throw PythonOps.ValueError(
+                    "stray % at position {0} or unexpected format character '%' at position {1}",
+                    _index - 3,
+                    _index - 1);
+            }
 
             WriteConversion();
         }
@@ -327,10 +336,27 @@ namespace IronPython.Runtime {
                     if (!_asBytes) goto default;
                     AppendBytes(); return;
                 default:
+                    if (char.IsControl(_curCh)
+                        || char.IsWhiteSpace(_curCh)) {
+                        if (_asBytes) {
+                            throw PythonOps.ValueError(
+                                "stray % at position {0} or unexpected format character with code 0x{1:x2} at position {2}",
+                                _index - 2,
+                                (int)_curCh,
+                                _index - 1);
+                        }
+                        throw PythonOps.ValueError(
+                            "stray % at position {0} or unexpected format character U+{1:X4} at position {2}",
+                            _index - 2,
+                            (int)_curCh,
+                            _index - 1);
+                    }
                     if (_curCh > 0xff)
                         throw PythonOps.ValueError("unsupported format character '{0}' (0x{1:X}) at index {2}", '?', (int)_curCh, _index - 1);
-                    else
-                        throw PythonOps.ValueError("unsupported format character '{0}' (0x{1:X}) at index {2}", _curCh, (int)_curCh, _index - 1);
+                    throw PythonOps.ValueError(
+                        "unsupported format %{0} at position {1}",
+                        _curCh,
+                        _index - 2);
             }
         }
 

@@ -52,41 +52,31 @@ namespace IronPython.Modules {
             return PythonTuple.MakeTuple(res);
         }
 
-        [PythonType]
-        public class batched : IterBase {
-            public batched(CodeContext context, object iterable, int n, bool strict = false) {
-                if (n < 1) {
-                    throw PythonOps.ValueError("n must be at least one");
-                }
-                InnerEnumerator = PythonOps.GetEnumerator(
-                    Batch(context, PythonOps.GetEnumerator(iterable), n, strict));
-            }
+        public static object batched(
+            CodeContext context,
+            object iterable,
+            int n) {
+            return batched(context, iterable, n, new PythonDictionary());
+        }
 
-            private static IEnumerable<object> Batch(
-                CodeContext context,
-                IEnumerator source,
-                int size,
-                bool strict) {
-                while (source.MoveNext()) {
-                    var batch = PythonTuple.MakeTuple(new object[size]);
-                    int count = 0;
-                    do {
-                        batch._data[count++] = source.Current;
-                    } while (count < size && source.MoveNext());
-
-                    if (count != size) {
-                        if (strict) {
-                            throw PythonOps.ValueError(
-                                "batched(): incomplete batch");
-                        }
-                        var partial = new object[count];
-                        Array.Copy(batch._data, partial, count);
-                        yield return PythonTuple.MakeTuple(partial);
-                        yield break;
-                    }
-                    yield return batch;
-                }
+        public static object batched(
+            CodeContext context,
+            object iterable,
+            int n,
+            [ParamDictionary] IDictionary<object, object> kwargs) {
+            if (n < 1) {
+                throw PythonOps.ValueError("n must be at least one");
             }
+            bool strict = false;
+            foreach (KeyValuePair<object, object> item in kwargs) {
+                if (!(item.Key is string name) || name != "strict") {
+                    throw PythonOps.TypeError(
+                        "'{0}' is an invalid keyword argument for batched()",
+                        PythonOps.Repr(context, item.Key));
+                }
+                strict = PythonOps.IsTrue(item.Value);
+            }
+            return new Batched(context, iterable, n, strict);
         }
 
         /// <summary>
@@ -94,6 +84,7 @@ namespace IronPython.Modules {
         /// </summary>
         [PythonType, PythonHidden]
         public class IterBase : IEnumerator {
+            private readonly object _lock = new object();
             private IEnumerator _inner;
 
             internal IEnumerator InnerEnumerator {
@@ -103,15 +94,23 @@ namespace IronPython.Modules {
             #region IEnumerator Members
 
             object IEnumerator.Current {
-                get { return _inner.Current; }
+                get {
+                    lock (_lock) {
+                        return _inner.Current;
+                    }
+                }
             }
 
             bool IEnumerator.MoveNext() {
-                return _inner.MoveNext();
+                lock (_lock) {
+                    return _inner.MoveNext();
+                }
             }
 
             void IEnumerator.Reset() {
-                _inner.Reset();
+                lock (_lock) {
+                    _inner.Reset();
+                }
             }
 
             public object __iter__() {
@@ -127,19 +126,37 @@ namespace IronPython.Modules {
 
             private readonly IEnumerator iterable;
             private readonly object func;
+            private readonly object initial;
+            private readonly bool hasInitial;
             private object total;
 
-            public accumulate(CodeContext/*!*/ context, object iterable, object func = null) {
+            public accumulate(
+                CodeContext/*!*/ context,
+                object iterable,
+                object func = null,
+                object initial = null) {
                 this.iterable = PythonOps.GetEnumerator(iterable);
                 this.func = func;
-                total = Undefined;
+                if (func is not null && !PythonOps.IsCallable(context, func)) {
+                    throw PythonOps.TypeError(
+                        "'{0}' object is not callable",
+                        PythonOps.GetPythonTypeName(func));
+                }
+                this.initial = initial;
+                hasInitial = initial is not null;
+                total = hasInitial ? initial : Undefined;
                 InnerEnumerator = Accumulator(context, this.iterable, func);
             }
 
             public PythonTuple __reduce__() {
+                PythonTuple args = hasInitial
+                    ? PythonTuple.MakeTuple(iterable, func, initial)
+                    : func is null
+                        ? PythonTuple.MakeTuple(iterable)
+                        : PythonTuple.MakeTuple(iterable, func);
                 return PythonTuple.MakeTuple(
                     DynamicHelpers.GetPythonType(this),
-                    PythonTuple.MakeTuple(iterable, func),
+                    args,
                     total == Undefined ? null : total
                 );
             }
@@ -149,6 +166,10 @@ namespace IronPython.Modules {
             }
 
             private IEnumerator<object> Accumulator(CodeContext/*!*/ context, IEnumerator iterable, object function) {
+                if (hasInitial) {
+                    yield return total;
+                }
+
                 if (!MoveNextHelper(iterable)) {
                     yield break;
                 }
@@ -168,6 +189,59 @@ namespace IronPython.Modules {
                         total = PythonCalls.Call(function, total, iterable.Current);
                         yield return total;
                     }
+                }
+            }
+        }
+
+        [PythonType("batched")]
+        public class Batched : IterBase {
+            private readonly IEnumerator _iterable;
+            private readonly int _size;
+            private readonly bool _strict;
+
+            internal Batched(
+                CodeContext context,
+                object iterable,
+                int size,
+                bool strict) {
+                _iterable = PythonOps.GetEnumerator(iterable);
+                _size = size;
+                _strict = strict;
+                InnerEnumerator = Batch();
+            }
+
+            public PythonTuple __reduce__() {
+                return PythonTuple.MakeTuple(
+                    DynamicHelpers.GetPythonType(this),
+                    PythonTuple.MakeTuple(_iterable, _size, _strict));
+            }
+
+            private IEnumerator<object> Batch() {
+                while (_iterable.MoveNext()) {
+                    PythonTuple batch;
+                    object first = _iterable.Current;
+                    if (_size == 1) {
+                        batch = PythonTuple.MakeTuple(first);
+                    } else {
+                        object[] items = new object[_size];
+                        items[0] = first;
+                        int count = 1;
+                        while (count < _size && _iterable.MoveNext()) {
+                            items[count++] = _iterable.Current;
+                        }
+                        if (count < _size) {
+                            if (_strict) {
+                                throw PythonOps.ValueError(
+                                    "batched(): incomplete batch");
+                            }
+                            object[] tail = new object[count];
+                            Array.Copy(items, tail, count);
+                            batch = PythonTuple.MakeTuple(tail);
+                        } else {
+                            batch = PythonTuple.MakeTuple(items);
+                        }
+                    }
+                    yield return batch;
                 }
             }
         }
@@ -249,9 +323,9 @@ namespace IronPython.Modules {
             private compress() { }
 
             public compress(CodeContext/*!*/ context, [NotNone] object data, [NotNone] object selectors) {
-                EnsureIterator(context, data);
-                EnsureIterator(context, selectors);
-                InnerEnumerator = LazyYielder(data, selectors);
+                InnerEnumerator = LazyYielder(
+                    PythonOps.GetEnumerator(data),
+                    PythonOps.GetEnumerator(selectors));
             }
 
             public PythonTuple __reduce__() {
@@ -262,23 +336,10 @@ namespace IronPython.Modules {
                 );
             }
 
-            private static void EnsureIterator(CodeContext/*!*/ context, object iter) {
-                if (iter is IEnumerable || iter is IEnumerator ||
-                    iter is IEnumerable<object> || iter is IEnumerator<object>) {
-                    return;
-                }
-                if (iter == null ||
-                    !PythonOps.HasAttr(context, iter, "__iter__") &&
-                    !PythonOps.HasAttr(context, iter, "__getitem__")) {
-                    throw PythonOps.TypeError("'{0}' object is not iterable", PythonOps.GetPythonTypeName(iter));
-                }
-            }
-
             // (d for d, s in zip(data, selectors) if s)
-            private static IEnumerator<object> LazyYielder(object data, object selectors) {
-                IEnumerator de = PythonOps.GetEnumerator(data);
-                IEnumerator se = PythonOps.GetEnumerator(selectors);
-
+            private static IEnumerator<object> LazyYielder(
+                IEnumerator de,
+                IEnumerator se) {
                 while (de.MoveNext()) {
                     if (!se.MoveNext()) {
                         break;
@@ -455,6 +516,78 @@ namespace IronPython.Modules {
             }
 
             #endregion
+        }
+
+        [PythonType]
+        public sealed class pairwise : IEnumerator {
+            private readonly object _lock = new object();
+            private IEnumerator _iterator;
+            private object _old;
+
+            public pairwise([NotNone] params object[] args) {
+                if (args.Length != 1) {
+                    throw PythonOps.TypeError(
+                        "pairwise expected 1 argument, got {0}",
+                        args.Length);
+                }
+                _iterator = PythonOps.GetEnumerator(args[0]);
+            }
+
+            public object __iter__() => this;
+
+            public object __next__() {
+                if (MoveNext()) {
+                    return Current;
+                }
+                throw PythonOps.StopIteration();
+            }
+
+            public object Current { get; private set; }
+
+            public bool MoveNext() {
+                lock (_lock) {
+                    IEnumerator iterator = _iterator;
+                    if (iterator is null) {
+                        return false;
+                    }
+
+                    object old = _old;
+                    if (old is null) {
+                        if (!iterator.MoveNext()) {
+                            _iterator = null;
+                            _old = null;
+                            return false;
+                        }
+
+                        old = iterator.Current;
+                        _old = old;
+                        iterator = _iterator;
+                        if (iterator is null) {
+                            _old = null;
+                            return false;
+                        }
+                    }
+
+                    if (!iterator.MoveNext()) {
+                        _iterator = null;
+                        _old = null;
+                        return false;
+                    }
+
+                    object next = iterator.Current;
+                    Current = PythonTuple.MakeTuple(old, next);
+                    _old = next;
+                    return true;
+                }
+            }
+
+            public void Reset() => throw new NotSupportedException();
+
+            public void Dispose() {
+                (_iterator as IDisposable)?.Dispose();
+                _iterator = null;
+                _old = null;
+            }
         }
 
         [PythonType]

@@ -112,14 +112,14 @@ class MethodSignatureTest(IronPythonTestCase):
             def m_b(self): return 16    # omit "out" arg
         x = C()
         self.assertRaisesMessage(TypeError, 
-            "m_b() takes exactly 1 argument (2 given)", 
+            "MethodSignatureTest.test_one_out.<locals>.C.m_b() takes 1 positional argument but 2 were given",
             f, x)                       # bug 370002
         self.assertRaisesMessage(TypeError, 
             "expected StrongBox[Int32], got Int32", 
             f, x, 1)
         a = self.box_int(10)
         self.assertRaisesMessage(TypeError, 
-            "m_b() takes exactly 1 argument (2 given)", 
+            "MethodSignatureTest.test_one_out.<locals>.C.m_b() takes 1 positional argument but 2 were given",
             f, x, a)
 
     def test_one_array(self):

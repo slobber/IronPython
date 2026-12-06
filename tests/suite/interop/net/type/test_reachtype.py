@@ -104,8 +104,8 @@ class ReachTypeTest(IronPythonTestCase):
             self.assertRaisesMessage(ValueError, "GenericArguments[0], 'System.Exception', on 'NSwGeneric.G3`1[T]' violates the constraint of type 'T'.", lambda: G3[System.Exception])
         self.assertEqual(G3[int].A, 50)
 
-        self.assertRaisesMessage(SystemError, "MakeGenericType on non-generic type", lambda: G4[()])
-        self.assertRaisesMessage(SystemError, "MakeGenericType on non-generic type", lambda: G4[int])
+        self.assertRaisesMessage(TypeError, "type 'G4' is not subscriptable", lambda: G4[()])
+        self.assertRaisesMessage(TypeError, "type 'G4' is not subscriptable", lambda: G4[int])
 
     def test_type_without_namespace(self):
         self.assertRaises(ImportError, exec, 'from PublicRefTypeWithoutNS import *')    # non static type, should fail

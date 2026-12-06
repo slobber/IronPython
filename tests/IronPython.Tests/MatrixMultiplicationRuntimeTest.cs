@@ -1,5 +1,6 @@
 using IronPython.Hosting;
 using IronPython.Runtime;
+using IronPythonTest.Cases;
 using Microsoft.Scripting.Hosting;
 using NUnit.Framework;
 using System;
@@ -101,9 +102,13 @@ except Exception as exc:
                 return Path.Combine(configured, "lib");
             }
 
-            string assemblyDirectory = Path.GetDirectoryName(typeof(PythonContext).Assembly.Location);
             string candidate = Path.GetFullPath(
-                Path.Combine(assemblyDirectory, "..", "..", "..", "..", "IronPython.StdLib", "lib"));
+                Path.Combine(
+                    CaseExecuter.FindRoot(),
+                    "src",
+                    "core",
+                    "IronPython.StdLib",
+                    "lib"));
             Assert.That(Directory.Exists(candidate), Is.True, $"Standard library not found at {candidate}.");
             return candidate;
         }

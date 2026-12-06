@@ -141,8 +141,7 @@ namespace IronPython.Modules {
 
         public static bool has_arg(int opcode) => opcode >= HAVE_ARGUMENT;
 
-        public static bool has_const(int opcode)
-            => opcode == LOAD_CONST;
+        public static bool has_const(int opcode) => opcode == LOAD_CONST;
 
         public static bool has_name(int opcode) {
             return opcode is STORE_NAME or DELETE_NAME or LOAD_NAME
@@ -180,7 +179,9 @@ namespace IronPython.Modules {
 
         public static PythonList get_nb_ops() => new PythonList();
 
-        public static object? get_executor([NotNone] object code, int offset) => null;
+        public static object? get_executor(
+            [NotNone] object code,
+            int offset) => null;
 
 
         /* Masks and values used by FORMAT_VALUE opcode. */
@@ -192,7 +193,8 @@ namespace IronPython.Modules {
         private const int FVS_MASK = 0x4;
         private const int FVS_HAVE_SPEC = 0x4;
 
-        public static int stack_effect(CodeContext context, int opcode, object? oparg = null) {
+        public static int stack_effect(CodeContext context, [NotNone] object opcodeObject, object? oparg = null) {
+            int opcode = checked((int)PythonOps.ToIndex(opcodeObject));
             int ioparg = 0;
 
             if (opcode >= HAVE_ARGUMENT) {
@@ -200,7 +202,7 @@ namespace IronPython.Modules {
                     throw PythonOps.ValueError("stack_effect: opcode requires oparg but oparg was not specified");
                 }
 
-                if (!PythonOps.TryToInt(oparg, out BigInteger bioparg)) {
+                if (!PythonOps.TryToIndex(oparg, out BigInteger bioparg)) {
                     throw PythonOps.TypeError($"an integer is required (got type {PythonOps.GetPythonTypeName(oparg)})");
                 }
                 ioparg = (int)bioparg;

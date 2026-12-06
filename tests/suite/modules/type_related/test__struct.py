@@ -186,9 +186,12 @@ class _StructTest(IronPythonTestCase):
         for x in (_struct.Struct.__new__(_struct.Struct), _struct.Struct.__new__(_struct.Struct, a = 2)):
             # state of uninitialized object...
             self.assertEqual(x.size, -1)
-            self.assertEqual(x.format, None if is_cli or is_cpython and sys.version_info < (3,7) else '\x00\x00\x00\x00\x00\x00\x00\x00')
-            self.assertRaisesMessage(_struct.error, "pack requires exactly -1 arguments" if is_cli else "pack expected -1 items for packing (got 0)", x.pack)
-            self.assertRaisesMessage(_struct.error, "unpack requires a bytes object of length -1" if is_cli or is_cpython and sys.version_info < (3,6) else "unpack requires a buffer of -1 bytes", x.unpack, b'')
+            if is_cli or sys.version_info >= (3, 15):
+                self.assertRaises(AttributeError, getattr, x, 'format')
+            else:
+                self.assertEqual(x.format, None if sys.version_info < (3,7) else '\x00\x00\x00\x00\x00\x00\x00\x00')
+            self.assertRaisesMessage(RuntimeError, "Struct object is not initialized", x.pack)
+            self.assertRaisesMessage(RuntimeError, "Struct object is not initialized", x.unpack, b'')
 
         # invalid format passed to __init__ - format string is updated but old format info is stored...
         a = _struct.Struct('c')
@@ -198,7 +201,7 @@ class _StructTest(IronPythonTestCase):
         except _struct.error as e:
             pass
 
-        self.assertEqual(a.format, 'bad' if is_cli or is_cpython and sys.version_info >= (3,7) else b"bad")
+        self.assertEqual(a.format, 'c' if is_cli or sys.version_info >= (3, 15) else ('bad' if sys.version_info >= (3,7) else b"bad"))
         self.assertEqual(a.pack(b'1'), b'1')
         self.assertEqual(a.unpack(b'1'), (b'1', ))
 

@@ -39,9 +39,11 @@ namespace IronPython.Modules {
         public const int SEM_NOALIGNMENTFAULTEXCEPT = 4;
         public const int SEM_NOOPENFILEERRORBOX = 32768;
 
-        public static void SetErrorMode(int mode) {
-            // TODO: fill this up
-        }
+        public static int SetErrorMode(int mode)
+            => checked((int)SetErrorModeNative((uint)mode));
+
+        public static int GetErrorMode()
+            => checked((int)GetErrorModeNative());
 
         [Documentation(@"heapmin() -> None
 
@@ -227,6 +229,12 @@ Wide char variant of ungetch(), accepting a Unicode value.")]
 
         [DllImport("msvcr100", SetLastError=true, CallingConvention=CallingConvention.Cdecl)]
         private static extern ushort _ungetwch(ushort c);
+
+        [DllImport("kernel32", EntryPoint = "SetErrorMode", CallingConvention=CallingConvention.Winapi)]
+        private static extern uint SetErrorModeNative(uint mode);
+
+        [DllImport("kernel32", EntryPoint = "GetErrorMode", CallingConvention=CallingConvention.Winapi)]
+        private static extern uint GetErrorModeNative();
 
         #endregion
     }

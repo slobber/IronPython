@@ -123,11 +123,13 @@ class StdConsoleTest(IronPythonTestCase):
     def TestInteractive(self, args, expected_exitcode = 0):
         from iptest.console_util import IronPythonInstance
         ipi = IronPythonInstance(sys.executable, sys.exec_prefix, args, '-X:BasicConsole')
-        self.assertEqual(ipi.Start(), True)
-
-        #Verify basic behavior
-        self.assertEqual("4", ipi.ExecuteLine("2+2"))
-        ipi.End()
+        try:
+            result, output, error, exit_code = ipi.StartAndRunToCompletion("2+2\nexit()\n")
+            self.assertTrue(result, error)
+            self.assertEqual(exit_code, expected_exitcode, error)
+            self.assertEqual(output.strip().splitlines()[-1], "4")
+        finally:
+            ipi.End()
 
 
     def TestScript(self, commandLineArgs, script, expected_output, expected_exitcode = 0):
@@ -368,11 +370,14 @@ AssertionError
     def test_logo(self):
         from iptest.console_util import IronPythonInstance
         i = IronPythonInstance(sys.executable, sys.exec_prefix, "")
-        self.assertEqual(i.proc.Start(), True)
-        i.reader = i.proc.StandardOutput
-        x = i.EatToPrompt()
-        self.assertTrue(x.find('\r\r\n') == -1)
-        i.End()
+        try:
+            result, output, error, exit_code = i.StartAndRunToCompletion("exit()\n")
+            self.assertTrue(result, error)
+            self.assertEqual(exit_code, 0, error)
+            self.assertTrue(output.startswith("IronPython 3.15.2"))
+            self.assertNotIn("\r\r\n", output)
+        finally:
+            i.End()
 
     @unittest.skip("When run in a batch mode, the stdout/stderr/stdin are redirected")
     def test_isatty(self):

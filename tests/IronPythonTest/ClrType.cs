@@ -112,11 +112,13 @@ namespace IronPythonTest.interop.net.type.clrtype {
         public SanityConstructorOverloads(PythonType param) {
             _pythonType = param;
             param.Name = "first";
+            param.QualName = "first";
         }
 
         public SanityConstructorOverloads(PythonType param, Int32 param2) {
             _pythonType = param;
             param.Name = "second";
+            param.QualName = "second";
         }
 
         #region IPythonObject Members

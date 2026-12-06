@@ -2,8 +2,9 @@
 // The .NET Foundation licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
-using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Serialization;
 
@@ -30,15 +31,11 @@ namespace IronPython.Runtime {
             _code = funcCode;
         }
 
-        private static MethodBase GetMethod(CodeContext context, FunctionCode funcCode) {
-            MethodBase method;
-            Debug.Assert(funcCode._normalDelegate != null || funcCode._tracingDelegate != null);
-            if (!context.LanguageContext.EnableTracing || funcCode._tracingDelegate == null) {
-                method = funcCode._normalDelegate.GetMethodInfo();
-            } else {
-                method = funcCode._tracingDelegate.GetMethodInfo();
-            }
-            return method;
+        private static MethodBase? GetMethod(CodeContext context, FunctionCode funcCode) {
+            Delegate? target = context.LanguageContext.EnableTracing && funcCode._tracingDelegate != null
+                ? funcCode._tracingDelegate
+                : funcCode._normalDelegate;
+            return target?.GetMethodInfo();
         }
 
 

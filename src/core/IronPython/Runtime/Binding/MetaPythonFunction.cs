@@ -492,20 +492,37 @@ namespace IronPython.Runtime.Binding {
             private bool FinishArguments(Expression[] exprArgs, List<Expression> paramsArgs, Dictionary<string, Expression> namedArgs) {
                 var normalArgumentCount = _func.Value.NormalArgumentCount;
                 var normalNoDefaults = normalArgumentCount - _func.Value.Defaults.Length;
+                var positionalOnlyArgumentCount = _func.Value.PositionalOnlyArgumentCount;
 
+                if (_func.Value.ExpandDictPosition == -1 && namedArgs != null) {
+                    var positionalOnlyKeywords = new List<string>();
+                    for (int i = 0; i < positionalOnlyArgumentCount; i++) {
+                        if (namedArgs.ContainsKey(_func.Value.ArgNames[i])) {
+                            positionalOnlyKeywords.Add(_func.Value.ArgNames[i]);
+                        }
+                    }
+                    if (positionalOnlyKeywords.Count != 0) {
+                        throw PythonOps.PositionalOnlyArgumentError(
+                            _func.Value,
+                            positionalOnlyKeywords.ToArray());
+                    }
+                }
+
+                List<string> missingPositional = null;
                 for (int i = 0; i < normalArgumentCount; i++) {
                     var argName = _func.Value.ArgNames[i];
 
                     if (exprArgs[i] != null) {
-                        exprArgs[i] = ValidateNotDuplicate(exprArgs[i], argName, i);
+                        if (i >= positionalOnlyArgumentCount) {
+                            exprArgs[i] = ValidateNotDuplicate(exprArgs[i], argName, i);
+                        }
                         continue;
                     }
 
                     if (i < normalNoDefaults) {
-                        exprArgs[i] = ExtractNonDefaultValue(argName);
+                            exprArgs[i] = ExtractNonDefaultValue(argName, i);
                         if (exprArgs[i] == null) {
-                            // can't get a value, this is an invalid call.
-                            return false;
+                            (missingPositional ??= new List<string>()).Add(argName);
                         }
                     } else {
                         exprArgs[i] = ExtractDefaultValue(argName, i - normalNoDefaults);
@@ -516,6 +533,7 @@ namespace IronPython.Runtime.Binding {
 
                 if (_func.Value.NeedsCodeTest) _needCodeTest = true;
 
+                List<string> missingKeywordOnly = null;
                 for (int i = normalArgumentCount; i < normalArgumentCount + keywordOnlyArgumentCount; i++) {
                     var argName = _func.Value.ArgNames[i];
 
@@ -526,14 +544,28 @@ namespace IronPython.Runtime.Binding {
                             exprArgs[i] = ExtractDictionaryArgument(argName);
                         }
                         if (exprArgs[i] == null) {
-                            // can't get a value, this is an invalid call.
-                            return false;
+                            (missingKeywordOnly ??= new List<string>()).Add(argName);
                         }
                     }
                 }
 
-                if (!TryFinishList(exprArgs, paramsArgs) ||
-                    !TryFinishDictionary(exprArgs, namedArgs))
+                if (!TryFinishDictionary(exprArgs, namedArgs))
+                    return false;
+
+                if (missingPositional != null) {
+                    throw PythonOps.MissingArgumentsError(
+                        _func.Value,
+                        positional: true,
+                        missingPositional.ToArray());
+                }
+                if (missingKeywordOnly != null) {
+                    throw PythonOps.MissingArgumentsError(
+                        _func.Value,
+                        positional: false,
+                        missingKeywordOnly.ToArray());
+                }
+
+                if (!TryFinishList(exprArgs, paramsArgs))
                     return false;
 
                 // add check for extra parameters.
@@ -576,7 +608,16 @@ namespace IronPython.Runtime.Binding {
                     }
                 } else if (paramsArgs != null) {
                     // extra position args which are unused and no where to put them.
-                    return false;
+                    int providedKeywordOnly = 0;
+                    for (int i = 0; i < _args.Length; i++) {
+                        if (Signature.GetArgumentKind(i) == ArgumentType.Named) {
+                            providedKeywordOnly++;
+                        }
+                    }
+                    throw PythonOps.TooManyPositionalArgumentsError(
+                        _func.Value,
+                        _func.Value.NormalArgumentCount + paramsArgs.Count,
+                        providedKeywordOnly);
                 }
                 return true;
             }
@@ -751,18 +792,18 @@ namespace IronPython.Runtime.Binding {
             /// Helper function to get a value (which has no default) from either the 
             /// params list or the dictionary (or both).
             /// </summary>
-            private Expression ExtractNonDefaultValue(string name) {
+            private Expression ExtractNonDefaultValue(string name, int position) {
                 if (_userProvidedParams != null) {
                     // expanded params
                     if (_dict != null) {
                         // expanded params & dict
-                        return ExtractFromListOrDictionary(name);
+                        return ExtractFromListOrDictionary(name, position);
                     } else {
-                        return ExtractNextParamsArg();
+                        return ExtractNextParamsArg(position);
                     }
                 } else if (_dict != null) {
                     // expanded dict
-                    return ExtractDictionaryArgument(name);
+                    return ExtractDictionaryArgument(name, position);
                 }
 
                 // missing argument, no default, no expanded params or dict.
@@ -772,13 +813,14 @@ namespace IronPython.Runtime.Binding {
             /// <summary>
             /// Helper function to get the specified variable from the dictionary.
             /// </summary>
-            private Expression ExtractDictionaryArgument(string name) {
+            private Expression ExtractDictionaryArgument(string name, int position = -1) {
                 _needCodeTest = true;
 
                 return Ast.Call(
                     typeof(PythonOps).GetMethod(nameof(PythonOps.ExtractDictionaryArgument)),
                         AstUtils.Convert(GetFunctionParam(), typeof(PythonFunction)),   // function
                         AstUtils.Constant(name, typeof(string)),                        // name
+                        AstUtils.Constant(position),                                    // position
                         AstUtils.Constant(Signature.ArgumentCount),                     // arg count
                         AstUtils.Convert(_dict, typeof(PythonDictionary))               // dictionary
                     );
@@ -836,7 +878,7 @@ namespace IronPython.Runtime.Binding {
             /// Helper function to extract from the params list or dictionary depending upon
             /// which one has an available value.
             /// </summary>
-            private Expression ExtractFromListOrDictionary(string name) {
+            private Expression ExtractFromListOrDictionary(string name, int position) {
                 EnsureParams();
 
                 _needCodeTest = true;
@@ -845,6 +887,7 @@ namespace IronPython.Runtime.Binding {
                     typeof(PythonOps).GetMethod(nameof(PythonOps.ExtractAnyArgument)),
                     AstUtils.Convert(GetFunctionParam(), typeof(PythonFunction)),  // function
                     AstUtils.Constant(name, typeof(string)),                             // name
+                    AstUtils.Constant(position),                                   // position
                     _paramsLen,                                    // arg count
                     _params,                                       // Queue<object>
                     AstUtils.Convert(_dict, typeof(IDictionary))  // dictionary
@@ -862,12 +905,13 @@ namespace IronPython.Runtime.Binding {
             /// <summary>
             /// Helper function to extract the next argument from the params list.
             /// </summary>
-            private Expression ExtractNextParamsArg() {
+            private Expression ExtractNextParamsArg(int position) {
                 EnsureParams();
 
                 return Ast.Call(
                     typeof(PythonOps).GetMethod(nameof(PythonOps.ExtractParamsArgument)),
                     AstUtils.Convert(GetFunctionParam(), typeof(PythonFunction)),  // function
+                    AstUtils.Constant(position),                  // position
                     AstUtils.Constant(Signature.ArgumentCount),                   // arg count
                     _params                                        // Queue<object>
                 );
@@ -1030,6 +1074,13 @@ namespace IronPython.Runtime.Binding {
             /// Creates the code to invoke the target delegate function w/ the specified arguments.
             /// </summary>
             private Expression/*!*/ MakeFunctionInvoke(Expression[] invokeArgs) {
+                if (_func.Value.__code__.IsModule) {
+                    return Ast.Call(
+                        typeof(PythonOps).GetMethod(
+                            nameof(PythonOps.CallModuleFunction)),
+                        GetFunctionParam());
+                }
+
                 Type targetType = _func.Value.__code__.Target.GetType();
                 MethodInfo method = targetType.GetMethod("Invoke");
 

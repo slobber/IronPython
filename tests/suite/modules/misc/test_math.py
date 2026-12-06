@@ -633,7 +633,7 @@ def %s(self, other):
 
     def test_log_neg(self):
         for x in [[2,0], [0,2.0], [0], [big(0)], [big(0), 3.14]]:
-            self.assertRaisesMessage(ValueError, "math domain error",
+            self.assertRaisesMessage(ValueError, "expected a positive input",
                                 math.log, *x)
 
     def test_math_subclass(self):
@@ -645,7 +645,7 @@ def %s(self, other):
         mf = myfloat(1)
         mi = myint(1)
 
-        for x in math.log, math.log10, math.log1p, math.asinh, math.acosh, math.atanh, math.factorial, math.trunc, math.isinf:
+        for x in math.log, math.log10, math.log1p, math.asinh, math.acosh, math.atanh, math.trunc, math.isinf:
             try:
                 resf = x(mf)
             except ValueError:
@@ -655,6 +655,9 @@ def %s(self, other):
             except ValueError:
                 resl = None
             self.assertEqual(resf, resl)
+
+        self.assertRaises(TypeError, math.factorial, mf)
+        self.assertEqual(math.factorial(mi), 1)
 
     def test_float_26(self):
         from_hex_tests = [('1.fffffffffffff7', 1.9999999999999998),

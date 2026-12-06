@@ -39,66 +39,75 @@ namespace IronPython.Runtime {
             _size = 0;
         }
 
-        public void __init__([NotNone] IEnumerable enumerable) {
+        public void __init__(
+            CodeContext context,
+            [ParamDictionary] IDictionary<object, object> keywordArguments) {
+            if (keywordArguments.Count != 0) {
+                throw PythonOps.TypeError("list() takes no keyword arguments");
+            }
+            __init__();
+        }
+
+        public void __init__([NotNone] IEnumerable enumerable\u00f8) {
             __init__();
 
-            foreach (object? o in enumerable) {
+            foreach (object? o in enumerable\u00f8) {
                 AddNoLock(o);
             }
         }
 
-        public void __init__([NotNone] ICollection sequence) {
-            _data = new object[sequence.Count];
+        public void __init__([NotNone] ICollection sequence\u00f8) {
+            _data = new object[sequence\u00f8.Count];
             int i = 0;
-            foreach (object? item in sequence) {
+            foreach (object? item in sequence\u00f8) {
                 _data[i++] = item;
             }
             _size = i;
         }
 
-        public void __init__([NotNone] SetCollection sequence) {
-            PythonList list = sequence._items.GetItems();
+        public void __init__([NotNone] SetCollection sequence\u00f8) {
+            PythonList list = sequence\u00f8._items.GetItems();
             _size = list._size;
             _data = list._data;
         }
 
-        public void __init__([NotNone] FrozenSetCollection sequence) {
-            PythonList list = sequence._items.GetItems();
+        public void __init__([NotNone] FrozenSetCollection sequence\u00f8) {
+            PythonList list = sequence\u00f8._items.GetItems();
             _size = list._size;
             _data = list._data;
         }
 
-        public void __init__([NotNone] PythonList sequence) {
-            if (this == sequence) {
+        public void __init__([NotNone] PythonList sequence\u00f8) {
+            if (this == sequence\u00f8) {
                 // list.__init__(l, l) resets l
                 _size = 0;
                 return;
             }
 
             // Only initialize from using _data if we have an exact list
-            if (sequence.GetType() != typeof(PythonList)) {
-                __init__((IEnumerable)sequence);
+            if (sequence\u00f8.GetType() != typeof(PythonList)) {
+                __init__((IEnumerable)sequence\u00f8);
                 return;
             }
 
-            _data = new object[sequence._size];
-            Array.Copy(sequence._data, 0, _data, 0, _data.Length);
+            _data = new object[sequence\u00f8._size];
+            Array.Copy(sequence\u00f8._data, 0, _data, 0, _data.Length);
             _size = _data.Length;
         }
 
-        public void __init__([NotNone] string sequence) {
-            _data = new object[sequence.Length];
-            _size = sequence.Length;
+        public void __init__([NotNone] string sequence\u00f8) {
+            _data = new object[sequence\u00f8.Length];
+            _size = sequence\u00f8.Length;
 
-            for (int i = 0; i < sequence.Length; i++) {
-                _data[i] = ScriptingRuntimeHelpers.CharToString(sequence[i]);
+            for (int i = 0; i < sequence\u00f8.Length; i++) {
+                _data[i] = ScriptingRuntimeHelpers.CharToString(sequence\u00f8[i]);
             }
         }
 
-        public void __init__(CodeContext context, object? sequence) {
+        public void __init__(CodeContext context, object? sequence\u00f8) {
             int len;
             try {
-                if (!PythonOps.TryInvokeLengthHint(context, sequence, out len)) {
+                if (!PythonOps.TryInvokeLengthHint(context, sequence\u00f8, out len)) {
                     len = INITIAL_SIZE;
                 }
             } catch (MissingMemberException) {
@@ -107,7 +116,7 @@ namespace IronPython.Runtime {
 
             _data = new object[len];
             _size = 0;
-            ExtendNoLengthCheck(context, sequence);
+            ExtendNoLengthCheck(context, sequence\u00f8);
         }
 
         public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls) {
@@ -125,7 +134,9 @@ namespace IronPython.Runtime {
             => __new__(context, cls);
 
         public static object __new__(CodeContext/*!*/ context, [NotNone] PythonType cls, [ParamDictionary] IDictionary<object, object> kwArgs, [NotNone] params object[] args)
-            => __new__(context, cls);
+        {
+            return __new__(context, cls);
+        }
 
         #endregion
 
@@ -473,6 +484,15 @@ namespace IronPython.Runtime {
                 if (slice.step != null && (!(slice.step is int) || !slice.step.Equals(_boxedOne))) {
                     // try to assign back to self: make a copy first
                     if (this == value) value = new PythonList((ICollection)value);
+
+                    int originalSize = _size;
+                    if (value is not IList) {
+                        value = new PythonList(PythonOps.GetEnumerator(value));
+                        if (_size != originalSize) {
+                            throw PythonOps.ValueError(
+                                "list changed size during slice assignment");
+                        }
+                    }
 
                     if (ValueRequiresNoLocks(value)) {
                         // we don't need to worry about lock ordering of accesses to the 
@@ -1354,11 +1374,36 @@ namespace IronPython.Runtime {
             CompareUtil.Push(this, other);
             try {
                 using (new OrderedLocker(this, other)) {
-                    if (comparer is null) {
-                        return PythonOps.ArraysEqual(DefaultContext.Default, AsSpan(), other.AsSpan());
-                    } else {
-                        return PythonOps.ArraysEqual(DefaultContext.Default, AsSpan(), other.AsSpan(), comparer);
+                    int originalCount = _size;
+                    int otherOriginalCount = other._size;
+                    if (originalCount != otherOriginalCount) {
+                        return false;
                     }
+
+                    for (int i = 0; i < originalCount; i++) {
+                        if (i >= _size || i >= other._size) {
+                            return _size == other._size;
+                        }
+
+                        object? left = _data[i];
+                        object? right = other._data[i];
+                        bool equal = comparer is null
+                            ? PythonOps.IsOrEqualsRetBool(
+                                DefaultContext.Default,
+                                left,
+                                right)
+                            : ReferenceEquals(left, right)
+                                || comparer.Equals(left, right);
+                        if (!equal) {
+                            if (_size != originalCount
+                                || other._size != otherOriginalCount) {
+                                return _size == other._size;
+                            }
+                            return false;
+                        }
+                    }
+
+                    return _size == other._size;
                 }
             } finally {
                 CompareUtil.Pop(this, other);
@@ -1447,8 +1492,10 @@ namespace IronPython.Runtime {
         #region Pickling
 
         public PythonTuple __reduce__(CodeContext context) {
-            object? iter;
-            context.TryLookupBuiltin("iter", out iter);
+            if (!context.TryLookupBuiltin("iter", out object? iter)
+                || iter is null) {
+                throw PythonOps.AttributeError("iter");
+            }
             if (_list is null) {
                 return PythonTuple.MakeTuple(iter, PythonTuple.MakeTuple(new PythonList()));
             }
@@ -1510,9 +1557,9 @@ namespace IronPython.Runtime {
 
         public PythonTuple __reduce__(CodeContext context) {
             if (_list is null) {
-                object? iter;
-                context.TryLookupBuiltin("iter", out iter);
-                return PythonTuple.MakeTuple(iter, PythonTuple.MakeTuple(new PythonList()));
+                return PythonTuple.MakeTuple(
+                    Modules.Builtin.reversed,
+                    PythonTuple.MakeTuple(new PythonList()));
             }
 
             return PythonTuple.MakeTuple(Modules.Builtin.reversed, PythonTuple.MakeTuple(_list), _index - 1);

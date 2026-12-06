@@ -446,7 +446,7 @@ class Python26Test(unittest.TestCase):
         def IsInt(x):
             self.assertEqual(type(x), int)
         def IsFlagInt(x):
-            self.assertIn(x, [0,1,2])
+            self.assertIn(x, [-1,0,1,2])
 
         # Check repr
         self.assertEqual(repr(type(sys.flags)), "<class 'sys.flags'>")
@@ -461,19 +461,27 @@ class Python26Test(unittest.TestCase):
             flag_attrs.update({'utf8_mode'})
         if sys.version_info >= (3,7):
             flag_attrs.update({'dev_mode', 'utf8_mode'})
+        if sys.version_info >= (3,15):
+            flag_attrs.update({
+                'safe_path', 'int_max_str_digits', 'warn_default_encoding',
+                'gil', 'lazy_imports', 'context_aware_warnings',
+                'thread_inherit_context'})
         expected_attrs = structseq_attrs.union(flag_attrs, dir(object), dir(tuple))
+        if sys.version_info >= (3, 15):
+            expected_attrs.add("__match_args__")
 
         self.assertEqual(attrs, set(dir(type(sys.flags))))
         self.assertEqual(expected_attrs - attrs, set()) # check for missing attrs
         self.assertEqual(attrs - expected_attrs, set()) # check for too many attrs
 
         for attr in structseq_attrs.union(flag_attrs):
-            if attr == "dev_mode":
+            if attr in {"dev_mode", "safe_path"}:
                 self.assertEqual(type(getattr(sys.flags, attr)), bool)
             else:
                 IsInt(getattr(sys.flags, attr))
-        for attr in flag_attrs:
+        for attr in flag_attrs - {"int_max_str_digits"}:
             IsFlagInt(getattr(sys.flags, attr))
+        self.assertEqual(sys.flags.int_max_str_digits, sys.get_int_max_str_digits())
         self.assertEqual(sys.flags.n_sequence_fields, len(flag_attrs))
         self.assertEqual(sys.flags.n_fields, sys.flags.n_sequence_fields)
         self.assertEqual(sys.flags.n_unnamed_fields, 0)
@@ -552,9 +560,10 @@ class Python26Test(unittest.TestCase):
         self.assertEqual(set(sys.flags), set(x))
         self.assertEqual(list(sys.flags), list(x))
         count = 0
-        for f in sys.flags:
+        for attr, f in zip(sys.flags.__match_args__, sys.flags):
             count += 1
-            IsFlagInt(f)
+            if attr != 'int_max_str_digits':
+                IsFlagInt(f)
         self.assertEqual(count, len(sys.flags))
 
         # sanity check

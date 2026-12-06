@@ -7,6 +7,8 @@ import _thread as thread
 import time
 import unittest
 
+from test.support import requires_subprocess
+
 from iptest import is_netcoreapp, run_test, skipUnlessIronPython
 
 if is_netcoreapp:
@@ -106,6 +108,7 @@ class ThreadTest(unittest.TestCase):
         self.assertTrue(done)
 
 
+    @requires_subprocess()
     def test_threading_waits_for_thread_exit(self):
         import os
         fname = 'temp_%d.py' % os.getpid()

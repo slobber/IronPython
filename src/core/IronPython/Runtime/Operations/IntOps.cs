@@ -21,6 +21,14 @@ namespace IronPython.Runtime.Operations {
 
     public static partial class Int32Ops {
 
+        public static int __sizeof__(int self)
+            => BigIntegerOps.__sizeof__((BigInteger)self);
+
+        public static bool is_integer(int self) => true;
+
+        public static PythonTuple as_integer_ratio(int self)
+            => PythonTuple.MakeTuple(self, 1);
+
         public static int bit_count(int self)
             => System.Numerics.BitOperations.PopCount(
                 (ulong)Math.Abs((long)self));
@@ -67,6 +75,7 @@ namespace IronPython.Runtime.Operations {
 
         [SpecialName]
         public static object FloorDivide(int x, int y) {
+            if (y == 0) throw PythonOps.ZeroDivisionError();
             if (y == -1 && x == Int32.MinValue) {
                 return -(BigInteger)Int32.MinValue;
             }
@@ -75,10 +84,12 @@ namespace IronPython.Runtime.Operations {
 
         [SpecialName]
         public static int Mod(int x, int y) {
+            if (y == 0) throw PythonOps.ZeroDivisionError();
             return MathUtils.FloorRemainder(x, y);
         }
 
         public static PythonTuple __divmod__(int x, int y) {
+            if (y == 0) throw PythonOps.ZeroDivisionError();
             return PythonTuple.MakeTuple(FloorDivide(x, y), Mod(x, y));
         }
 
@@ -210,7 +221,9 @@ namespace IronPython.Runtime.Operations {
         public static string __format__(CodeContext/*!*/ context, int self, [NotNone] string/*!*/ formatSpec) {
             if (self == int.MinValue) return BigIntegerOps.__format__(context, self, formatSpec);
 
-            StringFormatSpec spec = StringFormatSpec.FromString(formatSpec);
+            StringFormatSpec spec = StringFormatSpec.FromString(
+                formatSpec,
+                "int");
 
             int val = Math.Abs(self);
 
@@ -545,6 +558,7 @@ namespace IronPython.Runtime.Operations {
             if (value == 0) return Bytes.Make(new byte[length]);
 
             var bytes = new byte[length];
+            bool nonNegative = value >= 0;
             int cur, end, step;
             if (isLittle) {
                 cur = 0; end = length; step = 1;
@@ -573,6 +587,11 @@ namespace IronPython.Runtime.Operations {
                     bytes[cur] = 0xFF;
                     cur += step;
                 }
+            }
+
+            if (signed && nonNegative
+                && (bytes[isLittle ? length - 1 : 0] & 0x80) != 0) {
+                ThrowOverflow();
             }
 
             return Bytes.Make(bytes);

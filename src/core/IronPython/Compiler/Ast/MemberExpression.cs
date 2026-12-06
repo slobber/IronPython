@@ -26,10 +26,18 @@ namespace IronPython.Compiler.Ast {
         public override string ToString() => base.ToString() + ":" + Name;
 
         public override MSAst.Expression Reduce() {
-            return GlobalParent.Get(
+            MSAst.Expression value = GlobalParent.Get(
                 Name,
                 Target
             );
+
+            if (Name == "f_lineno") {
+                return Ast.Block(
+                    GlobalParent.UpdateCurrentLine(Span.Start.Line),
+                    value);
+            }
+
+            return value;
         }
 
         internal override MSAst.Expression TransformSet(SourceSpan span, MSAst.Expression right, PythonOperationKind op) {
@@ -57,7 +65,11 @@ namespace IronPython.Compiler.Ast {
             }
         }
 
-        internal override string CheckAssign() => null;
+        internal override string CheckAssign() {
+            return Name == "__debug__"
+                ? "cannot assign to __debug__"
+                : null;
+        }
 
         internal override string CheckDelete() => null;
 

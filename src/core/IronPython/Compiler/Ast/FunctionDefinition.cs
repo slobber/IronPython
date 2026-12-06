@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using IronPython.Runtime;
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 
 using Microsoft.Scripting;
@@ -28,6 +29,7 @@ namespace IronPython.Compiler.Ast {
     public class FunctionDefinition : ScopeStatement, IInstructionProvider {
         private readonly string _name;
         private readonly Parameter[] _parameters;
+        private readonly TypeParameterExpression[] _typeParameters;
         internal PythonVariable _nameVariable;        // the variable that refers to the global __name__
         private LightLambdaExpression _dlrBody;       // the transformed body including all of our initialization, etc...
         internal bool _hasReturn;
@@ -37,11 +39,20 @@ namespace IronPython.Compiler.Ast {
         private static readonly MSAst.Expression _parentContext = new GetParentContextFromFunctionExpression();
         internal static readonly MSAst.LabelTarget _returnLabel = MSAst.Expression.Label(typeof(object), "return");
 
-        public FunctionDefinition(string name, Parameter[] parameters, bool isAsync = false)
-            : this(name, parameters, (Statement)null, isAsync) {
+        public FunctionDefinition(
+            string name,
+            Parameter[] parameters,
+            bool isAsync = false,
+            IReadOnlyList<TypeParameterExpression> typeParameters = null)
+            : this(name, parameters, (Statement)null, isAsync, typeParameters) {
         }
 
-        public FunctionDefinition(string name, Parameter[] parameters, Statement body, bool isAsync = false) {
+        public FunctionDefinition(
+            string name,
+            Parameter[] parameters,
+            Statement body,
+            bool isAsync = false,
+            IReadOnlyList<TypeParameterExpression> typeParameters = null) {
             ContractUtils.RequiresNotNullItems(parameters, nameof(parameters));
 
             if (name == null) {
@@ -52,6 +63,8 @@ namespace IronPython.Compiler.Ast {
             }
 
             _parameters = parameters;
+            _typeParameters = typeParameters?.ToArray()
+                ?? Array.Empty<TypeParameterExpression>();
             Body = body;
             IsAsync = isAsync;
         }
@@ -81,6 +94,9 @@ namespace IronPython.Compiler.Ast {
 
         public IList<Parameter> Parameters => _parameters;
 
+        public IReadOnlyList<TypeParameterExpression> TypeParameters
+            => _typeParameters;
+
         private string[] _parameterNames = null;
 
         internal override string[] ParameterNames => _parameterNames ??= ArrayUtils.ConvertAll(_parameters, val => val.Name);
@@ -98,11 +114,12 @@ namespace IronPython.Compiler.Ast {
 
         internal override int PositionalOnlyArgCount {
             get {
-                int count = 0;
-                while (count < _parameters.Length && _parameters[count].IsPositionalOnly) {
-                    count++;
+                int argCount = 0;
+                while (argCount < _parameters.Length
+                    && _parameters[argCount].IsPositionalOnly) {
+                    argCount++;
                 }
-                return count;
+                return argCount;
             }
         }
 
@@ -119,7 +136,7 @@ namespace IronPython.Compiler.Ast {
 
         public Statement Body { get; set; }
 
-        public SourceLocation Header => GlobalParent.IndexToLocation(Math.Max(StartIndex, HeaderIndex));
+        public SourceLocation Header => GlobalParent.IndexToLocation(HeaderIndex);
 
         public int HeaderIndex { get; set; }
 
@@ -130,40 +147,7 @@ namespace IronPython.Compiler.Ast {
         public IList<Expression> Decorators { get; internal set; }
 
         public Expression ReturnAnnotation { get; internal set; }
-        internal string ReturnAnnotationSource { get; set; }
         internal HashSet<PythonVariable> AnnotationCaptureVariables { get; } = new();
-
-        public Expression TypeParameters { get; internal set; }
-
-        public Expression EnclosingTypeParameters { get; internal set; }
-
-        internal IReadOnlyList<string> TypeParameterNames { get; set; } = Array.Empty<string>();
-
-        internal PythonVariable[] TypeParameterVariables { get; private set; } = Array.Empty<PythonVariable>();
-
-        internal void DefineTypeParameterVariables() {
-            var globalNames = new GlobalNameFinder();
-            Body?.Walk(globalNames);
-            TypeParameterVariables = TypeParameterNames
-                .Select(name => globalNames.Names.Contains(name)
-                    || TryGetVariable(name, out PythonVariable variable)
-                    ? null
-                    : EnsureVariable(name))
-                .ToArray();
-        }
-
-        private sealed class GlobalNameFinder : PythonWalker {
-            public HashSet<string> Names { get; } = new(StringComparer.Ordinal);
-
-            public override bool Walk(GlobalStatement node) {
-                Names.UnionWith(node.Names);
-                return false;
-            }
-
-            public override bool Walk(FunctionDefinition node) => false;
-
-            public override bool Walk(ClassDefinition node) => false;
-        }
 
 #if FEATURE_NET_ASYNC
         // Under .NET-async, async functions are compiled directly to a Task<object?> via the DLR's AsyncExpression
@@ -267,6 +251,9 @@ namespace IronPython.Compiler.Ast {
 
                 if (IsAsync) {
                     fa |= FunctionAttributes.Coroutine;
+                    if (IsGenerator) {
+                        fa |= FunctionAttributes.AsyncGenerator;
+                    }
                 }
 
                 if (GeneratorStop) {
@@ -320,14 +307,6 @@ namespace IronPython.Compiler.Ast {
                 }
             }
 
-            if (Parent is ClassDefinition classScope
-                && binder.IsAnnotationReference(this, reference)
-                && classScope.TryGetVariable(reference.Name, out PythonVariable classVariable)
-                && classVariable.Scope == classScope
-                && classVariable.Kind is VariableKind.Local) {
-                return null;
-            }
-
             // Try to bind in outer scopes
             bool stopAtGlobal = variable?.Kind == VariableKind.Nonlocal;
             if (TryBindOuterScopes(this, reference, out variable, stopAtGlobal)) {
@@ -342,8 +321,8 @@ namespace IronPython.Compiler.Ast {
             base.Bind(binder);
             Verify(binder);
 
-            if (((PythonContext)binder.Context.SourceUnit.LanguageContext).PythonOptions.Frames) {
-                // Python frame locals must be materialized whenever frame APIs are enabled.
+            if (((PythonContext)binder.Context.SourceUnit.LanguageContext).PythonOptions.FullFrames) {
+                // force a dictionary if we have enabled full frames for sys._getframe support
                 NeedsLocalsDictionary = true;
             }
         }
@@ -374,7 +353,7 @@ namespace IronPython.Compiler.Ast {
             MSAst.Expression function = MakeFunctionExpression();
             return GlobalParent.AddDebugInfoAndVoid(
                 AssignValue(Parent.GetVariableExpression(PythonVariable), function),
-                new SourceSpan(GlobalParent.IndexToLocation(StartIndex), GlobalParent.IndexToLocation(Math.Max(StartIndex, HeaderIndex)))
+                new SourceSpan(GlobalParent.IndexToLocation(StartIndex), GlobalParent.IndexToLocation(HeaderIndex))
             );
         }
 
@@ -389,8 +368,7 @@ namespace IronPython.Compiler.Ast {
             var annotationEvaluators = new List<MSAst.Expression>();
 
             foreach (var param in _parameters) {
-                if ((param.Kind == ParameterKind.Normal || param.Kind == ParameterKind.PositionalOnly)
-                    && param.DefaultValue != null) {
+                if (param.IsPositional && param.DefaultValue != null) {
                     defaults.Add(AstUtils.Convert(param.DefaultValue, typeof(object)));
                 }
 
@@ -398,42 +376,23 @@ namespace IronPython.Compiler.Ast {
                     kwdefaults.Add(Ast.Constant(param.Name, typeof(string)));
                     kwdefaults.Add(AstUtils.Convert(param.DefaultValue, typeof(object)));
                 }
-
             }
-            foreach (var param in _parameters
-                .OrderBy(param => param.Kind switch {
-                    ParameterKind.PositionalOnly or ParameterKind.Normal => 0,
-                    ParameterKind.List => 1,
-                    ParameterKind.KeywordOnly => 2,
-                    ParameterKind.Dictionary => 3,
-                    _ => 4
-                })) {
+
+            // Runtime argument slots group varargs after keyword-only parameters,
+            // but CPython exposes annotations in source order.
+            foreach (var param in _parameters.OrderBy(param => param.StartIndex)) {
                 if (param.Annotation != null) {
                     AddAnnotation(
                         param.Name,
                         param.Annotation,
-                        param.AnnotationSource,
-                        TypeParameters is null);
+                        _typeParameters.Length == 0);
                 }
             }
             if (ReturnAnnotation != null) {
                 AddAnnotation(
                     "return",
                     ReturnAnnotation,
-                    ReturnAnnotationSource,
-                    TypeParameters is null);
-            }
-
-            var annotationCaptureNames = new List<string>();
-            var annotationCaptureCells = new List<MSAst.Expression>();
-            foreach (PythonVariable variable in AnnotationCaptureVariables) {
-                if (Parent.TryGetVariableExpression(
-                        variable,
-                        out MSAst.Expression expression)
-                    && expression is ClosureExpression closure) {
-                    annotationCaptureNames.Add(variable.Name);
-                    annotationCaptureCells.Add(closure.ClosureCell);
-                }
+                    _typeParameters.Length == 0);
             }
 
             MSAst.Expression annotationFunction = annotationNames.Count == 0
@@ -446,11 +405,20 @@ namespace IronPython.Compiler.Ast {
                         Parent.LocalContext,
                         Ast.NewArrayInit(
                             typeof(string),
-                            annotationCaptureNames.Select(name =>
-                                Ast.Constant(name, typeof(string)))),
+                            AnnotationCaptureVariables.Select(
+                                variable => Ast.Constant(
+                                    variable.Name,
+                                    typeof(string)))),
                         Ast.NewArrayInit(
                             typeof(ClosureCell),
-                            annotationCaptureCells)),
+                            AnnotationCaptureVariables.Select(variable => {
+                                if (Parent.GetVariableExpression(variable)
+                                    is not ClosureExpression closure) {
+                                    throw new InvalidOperationException(
+                                        $"Annotation capture variable '{variable.Name}' is not stored in a closure cell.");
+                                }
+                                return (MSAst.Expression)closure.ClosureCell;
+                            }))),
                     Ast.NewArrayInit(typeof(string), annotationNames),
                     Ast.NewArrayInit(typeof(string), annotationSources),
                     Ast.NewArrayInit(typeof(Func<object>), annotationEvaluators),
@@ -482,8 +450,7 @@ namespace IronPython.Compiler.Ast {
                                 kwdefaults
                             )
                         ),
-                    AstUtils.Constant(null, typeof(PythonDictionary)),
-                    annotationFunction,
+                    AstUtils.Constant(null, typeof(PythonDictionary)),                           // 6. annotations
 #if FEATURE_NET_ASYNC
                     // Async generators are lowered via AsyncEnumerableExpression in the body,
                     // so they must not be wrapped as a PythonGenerator here — only plain (non-async) generators are.
@@ -492,7 +459,8 @@ namespace IronPython.Compiler.Ast {
                     (IsGenerator || IsAsync) ?
 #endif
                         (MSAst.Expression)new PythonGeneratorExpression(code, GlobalParent.PyContext.Options.CompilationThreshold, IsAsync) :
-                        (MSAst.Expression)code
+                        (MSAst.Expression)code,                                             // 7. debug target
+                    annotationFunction                                                          // 8. __annotate__
                 );
             } else {
                 ret = Ast.Call(
@@ -511,46 +479,19 @@ namespace IronPython.Compiler.Ast {
                                 kwdefaults
                             )
                         ),
-                    AstUtils.Constant(null, typeof(PythonDictionary)),
-                    annotationFunction
+                    AstUtils.Constant(null, typeof(PythonDictionary)),                           // 6. annotations
+                    annotationFunction                                                          // 7. __annotate__
                 );
             }
 
-            if (TypeParameters is not null) {
-                ret = Ast.Call(
-                    typeof(PythonOps).GetMethod(
-                        nameof(PythonOps.SetFunctionTypeParameters))!,
-                    AstUtils.Convert(ret, typeof(PythonFunction)),
-                    AstUtils.Convert(TypeParameters, typeof(PythonTuple)));
-                ret = Ast.Call(
-                    typeof(PythonOps).GetMethod(
-                        nameof(PythonOps.ConfigureFunctionTypeParameters))!,
-                    AstUtils.Convert(ret, typeof(PythonFunction)));
-                ret = Ast.Call(
-                    typeof(PythonOps).GetMethod(
-                        nameof(PythonOps.SetFunctionAnnotationTypeParameters))!,
-                    AstUtils.Convert(ret, typeof(PythonFunction)),
-                    Ast.NewArrayInit(
-                        typeof(string),
-                        TypeParameterNames.Select(name =>
-                            Ast.Constant(name, typeof(string)))));
-            }
-            if (EnclosingTypeParameters is not null) {
-                ret = Ast.Call(
-                    typeof(PythonOps).GetMethod(
-                        nameof(PythonOps.SetFunctionAnnotationEnclosingTypeParameters))!,
-                    AstUtils.Convert(ret, typeof(PythonFunction)),
-                    AstUtils.Convert(EnclosingTypeParameters, typeof(PythonTuple)));
-            }
-            string functionQualName = PythonVariable?.Kind is VariableKind.Global
-                ? Name
-                : string.IsNullOrEmpty(QualName) ? Name : QualName;
+            string functionQualName = string.IsNullOrEmpty(QualName)
+                ? _name
+                : QualName;
             ret = Ast.Call(
-                typeof(PythonOps).GetMethod(nameof(PythonOps.SetFunctionQualName))!,
+                typeof(PythonOps).GetMethod(
+                    nameof(PythonOps.SetFunctionQualName))!,
                 AstUtils.Convert(ret, typeof(PythonFunction)),
-                Ast.Constant(
-                    functionQualName,
-                    typeof(string)));
+                Ast.Constant(functionQualName, typeof(string)));
             ret = Ast.Call(
                 typeof(PythonOps).GetMethod(
                     nameof(PythonOps.SetFunctionAnnotationQualName))!,
@@ -559,34 +500,124 @@ namespace IronPython.Compiler.Ast {
                     functionQualName + ".__annotate__",
                     typeof(string)));
 
-            return AddDecorators(ret, Decorators);
+            if (_typeParameters.Length == 0) {
+                return AddDecorators(ret, Decorators);
+            }
+
+            List<MSAst.Expression> expressions = new(_typeParameters.Length + 3);
+            List<MSAst.ParameterExpression> blockVariables = new(
+                _typeParameters.Length + 1);
+            MSAst.ParameterExpression[] savedNames =
+                new MSAst.ParameterExpression[_typeParameters.Length];
+            bool saveDynamicNames = Parent.IsGlobal || Parent is ClassDefinition;
+            for (int i = 0; i < _typeParameters.Length; i++) {
+                TypeParameterExpression typeParameter = _typeParameters[i];
+                MSAst.ParameterExpression savedName =
+                    Ast.Variable(typeof(PythonTuple), $"$savedTypeParam{i}");
+                savedNames[i] = savedName;
+                blockVariables.Add(savedName);
+                if (saveDynamicNames) {
+                    expressions.Add(
+                        Ast.Assign(
+                            savedName,
+                            Ast.Call(
+                                AstMethods.SaveName,
+                                Parent.LocalContext,
+                                Ast.Constant(typeParameter.Name))));
+                }
+                expressions.Add(
+                    AssignValue(
+                        Parent.GetVariableExpression(typeParameter.PythonVariable!),
+                        AstUtils.Convert(
+                            typeParameter.Reduce(),
+                            typeof(object))));
+            }
+
+            MSAst.ParameterExpression functionVariable =
+                Ast.Variable(typeof(object), "$genericFunction");
+            blockVariables.Add(functionVariable);
+            expressions.Add(Ast.Assign(functionVariable, ret));
+
+            MSAst.Expression[] typeParameterValues =
+                new MSAst.Expression[_typeParameters.Length];
+            for (int i = 0; i < _typeParameters.Length; i++) {
+                typeParameterValues[i] = Parent.GetVariableExpression(
+                    _typeParameters[i].PythonVariable!);
+            }
+
+            expressions.Add(
+                Ast.Call(
+                    AstMethods.SetFunctionTypeParameters,
+                    Parent.LocalContext,
+                    functionVariable,
+                    Ast.Call(
+                        AstMethods.MakeTuple,
+                        Ast.NewArrayInit(
+                            typeof(object),
+                            typeParameterValues))));
+
+            expressions.Add(
+                Ast.Call(
+                    typeof(PythonOps).GetMethod(
+                        nameof(PythonOps.ConfigureFunctionTypeParameters))!,
+                    AstUtils.Convert(
+                        functionVariable,
+                        typeof(PythonFunction))));
+            expressions.Add(
+                Ast.Call(
+                    typeof(PythonOps).GetMethod(
+                        nameof(PythonOps.SetFunctionAnnotationTypeParameters))!,
+                    AstUtils.Convert(
+                        functionVariable,
+                        typeof(PythonFunction)),
+                    Ast.NewArrayInit(
+                        typeof(string),
+                        _typeParameters.Select(
+                            parameter => Ast.Constant(
+                                parameter.Name,
+                                typeof(string))))));
+
+            for (int i = _typeParameters.Length - 1; i >= 0; i--) {
+                if (saveDynamicNames) {
+                    expressions.Add(
+                        Ast.Call(
+                            AstMethods.RestoreName,
+                            Parent.LocalContext,
+                            Ast.Constant(_typeParameters[i].Name),
+                            savedNames[i]));
+                }
+            }
+            expressions.Add(AddDecorators(functionVariable, Decorators));
+
+            return Ast.Block(
+                typeof(object),
+                blockVariables,
+                expressions);
 
             void AddAnnotation(
                 string name,
                 Expression annotation,
-                string source,
                 bool usesEvaluator) {
                 annotationNames.Add(Ast.Constant(name, typeof(string)));
                 annotationSources.Add(Ast.Constant(
-                    source ?? GlobalParent.GetSourceText(annotation.IndexSpan),
+                    GlobalParent.GetSourceText(annotation.IndexSpan),
                     typeof(string)));
                 annotationEvaluators.Add(
                     usesEvaluator
                         ? Ast.Lambda<Func<object>>(
-                            AstUtils.Convert(
-                                annotation,
-                                typeof(object)))
-                        : AstUtils.Constant(
-                            null,
-                            typeof(Func<object>)));
+                            AstUtils.Convert(annotation, typeof(object)))
+                        : AstUtils.Constant(null, typeof(Func<object>)));
             }
         }
 
         #region IInstructionProvider Members
 
         void IInstructionProvider.AddInstructions(LightCompiler compiler) {
-            if (Decorators != null || ReturnAnnotation != null || _parameters.Any(param => param.Annotation != null)) {
-                // decorators aren't supported, skip using the optimized instruction.
+            if (Decorators != null
+                || _typeParameters.Length != 0
+                || ReturnAnnotation != null
+                || _parameters.Any(param => param.Annotation != null)) {
+                // Decorators and annotation functions need the full reduction path.
                 compiler.Compile(Reduce());
                 return;
             }
@@ -618,8 +649,7 @@ namespace IronPython.Compiler.Ast {
             int defaultCount = 0;
             for (int i = _parameters.Length - 1; i >= 0; i--) {
                 var param = _parameters[i];
-                if ((param.Kind == ParameterKind.Normal || param.Kind == ParameterKind.PositionalOnly)
-                    && param.DefaultValue != null) {
+                if (param.IsPositional && param.DefaultValue != null) {
                     compiler.Compile(AstUtils.Convert(param.DefaultValue, typeof(object)));
                     defaultCount++;
                 }
@@ -749,7 +779,21 @@ namespace IronPython.Compiler.Ast {
 
                 CodeContext context = (CodeContext)frame.Pop();
 
-                frame.Push(PythonOps.MakeFunction(context, _def.FunctionCode, modName, defaults, kwdefaults, annotations));
+                var function = (PythonFunction)PythonOps.MakeFunction(
+                    context,
+                    _def.FunctionCode,
+                    modName,
+                    defaults,
+                    kwdefaults,
+                    annotations);
+                string qualName = string.IsNullOrEmpty(_def.QualName)
+                    ? _def.Name
+                    : _def.QualName;
+                PythonOps.SetFunctionQualName(function, qualName);
+                PythonOps.SetFunctionAnnotationQualName(
+                    function,
+                    qualName + ".__annotate__");
+                frame.Push(function);
 
                 return +1;
             }
@@ -835,30 +879,18 @@ namespace IronPython.Compiler.Ast {
 
             CreateFunctionVariables(locals, init);
 
-            for (int i = 0; i < TypeParameterVariables.Length; i++) {
-                if (TypeParameterVariables[i] is null) continue;
-                init.Add(AssignValue(
-                    GetVariableExpression(TypeParameterVariables[i]),
-                    Ast.Property(
-                        Ast.Property(
-                            _functionParam,
-                            typeof(PythonFunction).GetProperty(
-                                nameof(PythonFunction.__type_params__))!),
-                        typeof(PythonTuple).GetProperty(
-                            "Item",
-                            new[] { typeof(int) })!,
-                        Ast.Constant(i))));
-            }
-
             // Initialize parameters - unpack tuples.
             // Since tuples unpack into locals, this must be done after locals have been created.
             InitializeParameters(init, needsWrapperMethod, parameters);
 
             List<MSAst.Expression> statements = new List<MSAst.Expression>();
 
-            // Add beginning sequence point: the location of the 'call' trace event. Async functions included, since this is their body too;
-            // their outer factory, which only creates the coroutine, is not traced (as in CPython).
-            statements.Add(MakeFunctionEntrySequencePoint(StartIndex));
+            // The entry sequence point is only observable while tracing. Adding it to
+            // the normal compilation path makes every function call pay frame/line
+            // bookkeeping even when settrace is inactive.
+            if (GlobalParent.PyContext.EnableTracing) {
+                statements.Add(MakeFunctionEntrySequencePoint(StartIndex));
+            }
 
 
             // Whether the body runs in a PythonGenerator, which drives it through the generator rewriter's state machine.
@@ -887,6 +919,9 @@ namespace IronPython.Compiler.Ast {
 
 #if FEATURE_NET_ASYNC
             MSAst.ParameterExpression asyncFrame = null;
+            if (Body.CanThrow && IsAsync) {
+                asyncFrame = _asyncFrame;
+            }
 #endif
             if (Body.CanThrow && GlobalParent.PyContext.PythonOptions.Frames) {
                 MSAst.Expression codeObject = Ast.Property(_functionParam, typeof(PythonFunction).GetProperty(nameof(PythonFunction.__code__)));
@@ -894,7 +929,6 @@ namespace IronPython.Compiler.Ast {
                     body = AddGeneratorFrame(LocalContext, codeObject, body);
 #if FEATURE_NET_ASYNC
                 } else if (IsAsync) {
-                    asyncFrame = _asyncFrame;
                     body = AddAsyncFrame(LocalContext, asyncFrame, codeObject, body);
 #endif
                 } else {
@@ -1106,6 +1140,9 @@ namespace IronPython.Compiler.Ast {
 
         public override void Walk(PythonWalker walker) {
             if (walker.Walk(this)) {
+                foreach (TypeParameterExpression typeParameter in _typeParameters) {
+                    typeParameter.Walk(walker);
+                }
                 if (_parameters != null) {
                     foreach (Parameter p in _parameters) {
                         p.Walk(walker);
@@ -1117,7 +1154,6 @@ namespace IronPython.Compiler.Ast {
                     }
                 }
                 ReturnAnnotation?.Walk(walker);
-                TypeParameters?.Walk(walker);
                 Body?.Walk(walker);
             }
             walker.PostWalk(this);
@@ -1129,7 +1165,22 @@ namespace IronPython.Compiler.Ast {
         private static Type GetDelegateType(Parameter[] parameters, bool wrapper, out Delegate originalTarget)
             => PythonCallTargets.GetPythonTargetType(wrapper, parameters.Length, out originalTarget);
 
-        internal override bool CanThrow => false;
+        internal override bool CanThrow {
+            get {
+                // the name is bound in a namespace that can be a user mapping: outside a function (exec locals, __prepare__),
+                // and for a global name, since IronPython binds it through a dict subclass's __setitem__, unlike CPython
+                if (Parent is not FunctionDefinition || PythonVariable?.Kind == VariableKind.Global
+                        || Decorators is { Count: > 0 } || ReturnAnnotation is { CanThrow: true }) {
+                    return true;
+                }
+                foreach (Parameter p in _parameters) {
+                    if (p.DefaultValue is { CanThrow: true } || p.Annotation is { CanThrow: true }) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
 
         internal override void RewriteBody(MSAst.ExpressionVisitor visitor) {
             _dlrBody = null;    // clear the cached body if we've been reduced

@@ -4,7 +4,6 @@
 
 #nullable enable
 
-using System;
 using System.Threading;
 
 using IronPython.Runtime.Binding;
@@ -49,12 +48,6 @@ namespace IronPython.Compiler.Ast {
         private Statement BuildDesugared() {
             var parent = Parent;
             var span = IndexSpan;
-            int start = Math.Min(span.Start, Math.Min(Left.StartIndex, List.StartIndex));
-            int end = Math.Max(span.End, Math.Max(Left.EndIndex, List.EndIndex));
-            if (end < start) {
-                end = start;
-            }
-            span = new Microsoft.Scripting.IndexSpan(start, end - start);
             var id = Interlocked.Increment(ref _counter);
 
             // async for TARGET in ITER:
@@ -123,8 +116,9 @@ namespace IronPython.Compiler.Ast {
 
         public override void Walk(PythonWalker walker) {
             if (walker.Walk(this)) {
-                // Build the desugared tree on first walk (when Parent and IndexSpan are set)
-                if (_desugared == null && IsParentDefined) {
+                // Pre-binding validation needs the represented nodes. The
+                // desugared lowering is created once Parent is available.
+                if (_desugared == null && HasParent) {
                     _desugared = BuildDesugared();
                 }
                 if (_desugared is not null) {

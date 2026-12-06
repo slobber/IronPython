@@ -1,4 +1,5 @@
 import sys
+import importlib.util
 
 class VendorImporter:
     """
@@ -30,6 +31,17 @@ class VendorImporter:
         if not any(map(target.startswith, self.vendored_names)):
             return
         return self
+
+    def find_spec(self, fullname, path=None, target=None):
+        if self.find_module(fullname, path) is None:
+            return None
+        return importlib.util.spec_from_loader(fullname, self)
+
+    def create_module(self, spec):
+        return self.load_module(spec.name)
+
+    def exec_module(self, module):
+        pass
 
     def load_module(self, fullname):
         """

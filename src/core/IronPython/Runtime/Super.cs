@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 
 using Microsoft.Scripting;
@@ -177,6 +178,34 @@ namespace IronPython.Runtime {
         }
 
         private bool TryLookupInBase(CodeContext context, PythonType pt, string name, object? self, [NotNullWhen(true)] out object? value) {
+            if (pt.IsSystemType && self is not null) {
+                PythonType selfType = DynamicHelpers.GetPythonType(self);
+                Type selfClrType = selfType.UnderlyingSystemType;
+                MethodInfo? baseMethod = null;
+
+                string helperName = NewTypeMaker.BaseMethodPrefix + name;
+                foreach (MethodInfo method in selfClrType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)) {
+                    ParameterInfo[] parameters = method.GetParameters();
+                    if (!method.IsStatic
+                        && method.Name == helperName
+                        && (parameters.Length == 0
+                            || (parameters.Length == 1 && parameters[0].ParameterType == typeof(CodeContext)))) {
+                        baseMethod = method;
+                        break;
+                    }
+                }
+
+                if (baseMethod is not null) {
+                    bool takesContext = baseMethod.GetParameters().Length == 1;
+                    value = new Func<CodeContext, object?>(callContext => {
+                        return baseMethod.Invoke(
+                            self,
+                            takesContext ? new object[] { callContext } : Array.Empty<object>());
+                    });
+                    return true;
+                }
+            }
+
             // new-style class, or reflected type, lookup slot
             if (pt.TryLookupSlot(context, name, out PythonTypeSlot dts) &&
                 dts.TryGetValue(context, self, DescriptorContext, out value)) {

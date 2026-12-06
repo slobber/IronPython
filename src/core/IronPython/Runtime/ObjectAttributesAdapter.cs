@@ -25,6 +25,10 @@ namespace IronPython.Runtime {
         }
 
         public override void Add(ref DictionaryStorage storage, object? key, object? value) {
+            if (_backing is FrozenPythonDictionary) {
+                throw PythonOps.TypeError(
+                    "'frozendict' object does not support item assignment");
+            }
             _context.LanguageContext.SetIndex(_backing, key, value);
         }
 
@@ -33,6 +37,10 @@ namespace IronPython.Runtime {
         }
 
         public override bool Remove(ref DictionaryStorage storage, object? key) {
+            if (_backing is FrozenPythonDictionary) {
+                throw PythonOps.TypeError(
+                    "'frozendict' object does not support item assignment");
+            }
             try {
                 _context.LanguageContext.DelIndex(_backing, key);
                 return true;

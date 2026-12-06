@@ -11,6 +11,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 
 using IronPython.Runtime;
+using IronPython.Runtime.Operations;
 
 using Microsoft.Scripting.Actions;
 using Microsoft.Scripting.Interpreter;
@@ -61,12 +62,19 @@ namespace IronPython.Compiler.Ast {
             Debug.Assert(numList == 0 || firstListPos < args.Length);
 
             // count splatted dictionary args and find the lowest index of a dict argument, if any
-            ScanKwargs(kwargs, out var numDict, out _);
+            ScanKwargs(kwargs, out var numDict, out int firstDictPos);
+            Debug.Assert(numDict == 0 || firstDictPos < kwargs.Length);
 
             // all list arguments and all simple arguments after the first list will be collated into a single list for the actual call
             // all dictionary arguments will be merged into a single dictionary for the actual call
-            int keywordArgumentCount = numDict > 0 ? 1 : kwargs.Length;
-            Argument[] kinds = new Argument[firstListPos + Math.Min(numList, 1) + keywordArgumentCount];
+            int namedArgumentCount = numDict == 0
+                ? Kwargs.Count
+                : 0;
+            Argument[] kinds = new Argument[
+                firstListPos
+                + Math.Min(numList, 1)
+                + namedArgumentCount
+                + Math.Min(numDict, 1)];
             MSAst.Expression[] values = new MSAst.Expression[2 + kinds.Length];
 
             values[0] = Parent.LocalContext;
@@ -92,25 +100,31 @@ namespace IronPython.Compiler.Ast {
                 i++;
             }
 
-            // Merge named and unpacked keyword arguments in source order. This is
-            // observable through **kwargs inside the callee (PEP 468).
-            if (numDict > 0) {
-                kinds[i] = _dictTypeArgument;
-                values[i + 2] = UnpackKeywordsHelper(Parent.LocalContext, kwargs);
-                i++;
-            } else {
-                foreach (var arg in kwargs) {
-                    Debug.Assert(arg.Name is not null);
-                    kinds[i] = new Argument(arg.Name);
+            // add named arguments
+            if (numDict == 0) {
+                foreach (var arg in Kwargs) {
+                    kinds[i] = new Argument(arg.Name!);
                     values[i + 2] = arg.Expression;
                     i++;
                 }
             }
 
-            return Parent.Invoke(
-                new CallSignature(kinds),
-                values
-            );
+            // unpack dict arguments
+            if (numDict > 0) {
+                kinds[i] = _dictTypeArgument;
+                values[i + 2] = UnpackDictHelper(
+                    Parent.LocalContext,
+                    kwargs,
+                    numDict,
+                    Target is NameExpression ? Target : null);
+                i++;
+            }
+
+            return MSAst.Expression.Block(
+                Parent.UpdateCurrentLine(Span.Start.Line),
+                Parent.Invoke(
+                    new CallSignature(kinds),
+                    values));
 
             static void ScanArgs(ReadOnlySpan<Expression> args, out int numArgs, out int firstArgPos) {
                 numArgs = 0;
@@ -152,23 +166,48 @@ namespace IronPython.Compiler.Ast {
                 return UnpackSequenceHelper<PythonList>(args, AstMethods.MakeEmptyList, AstMethods.ListAppend, AstMethods.ListExtend);
             }
 
-            // Compare to: ClassDefinition.Reduce.__UnpackKeywordsHelper
-            static MSAst.Expression UnpackKeywordsHelper(MSAst.Expression context, ReadOnlySpan<Keyword> kwargs) {
+            // Compare to: CallExpression.Reduce.__UnpackKeywordsHelper
+            static MSAst.Expression UnpackDictHelper(
+                MSAst.Expression context,
+                ReadOnlySpan<Keyword> kwargs,
+                int numDict,
+                MSAst.Expression? function) {
                 Debug.Assert(kwargs.Length > 0);
+                Debug.Assert(0 < numDict && numDict <= kwargs.Length);
+
+                if (kwargs.Length == 1
+                    && kwargs[0].Name is null) {
+                    return kwargs[0].Expression;
+                }
 
                 var expressions = new ReadOnlyCollectionBuilder<MSAst.Expression>(kwargs.Length + 2);
                 var varExpr = Expression.Variable(typeof(PythonDictionary), "$dict");
                 expressions.Add(Expression.Assign(varExpr, Expression.Call(AstMethods.MakeEmptyDict)));
                 foreach (var arg in kwargs) {
                     if (arg.Name is null) {
-                        expressions.Add(Expression.Call(AstMethods.DictMerge, context, varExpr, AstUtils.Convert(arg.Expression, typeof(object))));
+                        expressions.Add(function is null
+                            ? Expression.Call(AstMethods.DictMerge, context, varExpr, AstUtils.Convert(arg.Expression, typeof(object)))
+                            : Expression.Call(
+                                AstMethods.DictMergeNamed,
+                                context,
+                                varExpr,
+                                AstUtils.Convert(arg.Expression, typeof(object)),
+                                AstUtils.Convert(function, typeof(object))));
                     } else {
-                        expressions.Add(Expression.Call(
-                            AstMethods.DictMergeOne,
-                            context,
-                            varExpr,
-                            AstUtils.Constant(arg.Name, typeof(object)),
-                            AstUtils.Convert(arg.Expression, typeof(object))));
+                        expressions.Add(function is null
+                            ? Expression.Call(
+                                AstMethods.DictMergeOne,
+                                context,
+                                varExpr,
+                                AstUtils.Constant(arg.Name, typeof(object)),
+                                AstUtils.Convert(arg.Expression, typeof(object)))
+                            : Expression.Call(
+                                AstMethods.DictMergeOneNamed,
+                                context,
+                                varExpr,
+                                AstUtils.Constant(arg.Name, typeof(object)),
+                                AstUtils.Convert(arg.Expression, typeof(object)),
+                                AstUtils.Convert(function, typeof(object))));
                     }
                 }
                 expressions.Add(varExpr);
@@ -180,6 +219,12 @@ namespace IronPython.Compiler.Ast {
 
         void IInstructionProvider.AddInstructions(LightCompiler compiler) {
             ReadOnlySpan<Expression> args = _args;
+            if (Parent.PyContext.PythonOptions.Frames
+                && Span.Start.Line > 0) {
+                compiler.Instructions.Emit(
+                    new UpdateCurrentLineInstruction(
+                        Span.Start.Line));
+            }
 
             if (Kwargs.Count > 0) {
                 compiler.Compile(Reduce());
@@ -269,6 +314,25 @@ namespace IronPython.Compiler.Ast {
             public override int ProducedStack => 1;
 
             public override string InstructionName => "Python Invoke" + (ConsumedStack - 1);
+        }
+
+        private sealed class UpdateCurrentLineInstruction : Instruction {
+            private readonly int _line;
+
+            public UpdateCurrentLineInstruction(int line) {
+                _line = line;
+            }
+
+            public override int ConsumedStack => 0;
+
+            public override int ProducedStack => 0;
+
+            public override string InstructionName => "UpdateCurrentLine";
+
+            public override int Run(InterpretedFrame frame) {
+                PythonOps._funcLine = _line;
+                return +1;
+            }
         }
 
         #region Generated Python Call Expression Instructions

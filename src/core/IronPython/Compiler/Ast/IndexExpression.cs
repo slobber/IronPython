@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
+using System.Linq;
+
 using MSAst = System.Linq.Expressions;
 
 using IronPython.Runtime;
@@ -32,6 +34,17 @@ namespace IronPython.Compiler.Ast {
 
         private MSAst.Expression[] GetActionArgumentsForGetOrDelete() {
             if (Index is TupleExpression te && te.IsExpandable) {
+                if (te.Items.Any(
+                    item => item is StarredExpression)) {
+                    // A starred subscript always binds the flattened values
+                    // as a single tuple argument.
+                    return new[] {
+                        Target,
+                        new TupleExpression(
+                            false,
+                            te.Items.ToArray()).Reduce()
+                    };
+                }
                 return ArrayUtils.Insert(Target, te.UnsafeItems);
             }
 

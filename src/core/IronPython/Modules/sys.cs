@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -18,6 +19,7 @@ using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
+using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
@@ -46,6 +48,71 @@ namespace IronPython.Modules {
             return prefix;
         }
 
+        private static FrozenSetCollection BuildStdlibModuleNames(IEnumerable<string> searchPaths) {
+            HashSet<string> names = new(
+                BuiltinModuleNames(),
+                StringComparer.Ordinal);
+
+            foreach (string library in searchPaths) {
+                AddLibrary(library, names);
+            }
+
+            if (!names.Contains("types")) {
+                AddLibrary(Path.Combine(GetPrefix(), "lib"), names);
+            }
+
+            if (!names.Contains("types")) {
+                DirectoryInfo directory = new FileInfo(typeof(SysModule).Assembly.Location).Directory;
+                while (directory is not null && !names.Contains("types")) {
+                    AddLibrary(
+                        Path.Combine(directory.FullName, "src", "core", "IronPython.StdLib", "lib"),
+                        names);
+                    directory = directory.Parent;
+                }
+            }
+
+            object[] orderedNames = names
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .Cast<object>()
+                .ToArray();
+            return new FrozenSetCollection(
+                PythonList.FromArrayNoCopy(orderedNames));
+
+            static IEnumerable<string> BuiltinModuleNames() {
+                yield return "builtins";
+                yield return "sys";
+                yield return "unittest";
+                yield return "typing";
+                yield return "asyncio";
+                yield return "collections";
+                yield return "dataclasses";
+                yield return "test";
+            }
+
+            static void AddLibrary(string library, HashSet<string> names) {
+                try {
+                    if (!File.Exists(Path.Combine(library, "os.py"))
+                        || !File.Exists(Path.Combine(library, "types.py"))) {
+                        return;
+                    }
+                    foreach (string file in Directory.EnumerateFiles(
+                        library,
+                        "*.py",
+                        SearchOption.TopDirectoryOnly)) {
+                        names.Add(Path.GetFileNameWithoutExtension(file));
+                    }
+                    foreach (string directory in Directory.EnumerateDirectories(
+                        library)) {
+                        if (File.Exists(Path.Combine(directory, "__init__.py"))) {
+                            names.Add(Path.GetFileName(directory));
+                        }
+                    }
+                } catch (IOException) {
+                } catch (UnauthorizedAccessException) {
+                }
+            }
+        }
+
         /// <summary>
         /// Returns detailed call statistics.  Not implemented in IronPython and always returns None.
         /// </summary>
@@ -53,11 +120,11 @@ namespace IronPython.Modules {
             return null;
         }
 
-        public static bool is_finalizing() => false;
-
         private static int _intMaxStrDigits = 4300;
 
         public static int get_int_max_str_digits() => _intMaxStrDigits;
+
+        public static bool is_remote_debug_enabled() => false;
 
         public static void set_int_max_str_digits(int value) {
             if (value != 0 && value < 640) {
@@ -99,47 +166,224 @@ namespace IronPython.Modules {
 
         public static readonly BuiltinFunction __displayhook__ = displayhook;
 
+        [PythonHidden]
+        public static object breakpointhookImpl(
+            CodeContext context,
+            [ParamDictionary] IDictionary<object, object> keywordArguments,
+            [NotNone] params object[] args) {
+            string breakpoint = Environment.GetEnvironmentVariable(
+                "PYTHONBREAKPOINT");
+            object hook = null;
+
+            if (string.IsNullOrEmpty(breakpoint)) {
+                object pdb = Importer.ImportModule(
+                    context,
+                    null,
+                    "pdb",
+                    false,
+                    0);
+                hook = PythonOps.GetBoundAttr(
+                    context,
+                    pdb,
+                    "set_trace");
+            } else if (breakpoint != "0") {
+                if (!TryResolveBreakpointHook(
+                        context,
+                        breakpoint,
+                        out hook)) {
+                    PythonOps.Warn(
+                        context,
+                        PythonExceptions.RuntimeWarning,
+                        "Ignoring unimportable $PYTHONBREAKPOINT: \"{0}\"",
+                        breakpoint);
+                    return null;
+                }
+            }
+
+            if (hook is null) {
+                return null;
+            }
+            return PythonCalls.CallWithKeywordArgs(
+                context,
+                hook,
+                args,
+                keywordArguments);
+        }
+
+        private static bool TryResolveBreakpointHook(
+            CodeContext context,
+            string specifier,
+            out object hook) {
+            hook = null;
+            int separator = specifier.LastIndexOf('.');
+            string moduleName;
+            string attributeName;
+            if (separator < 0) {
+                moduleName = "builtins";
+                attributeName = specifier;
+            } else {
+                if (separator == 0
+                    || separator == specifier.Length - 1) {
+                    return false;
+                }
+                moduleName = specifier.Substring(0, separator);
+                attributeName = specifier.Substring(separator + 1);
+            }
+
+            try {
+                object module = Importer.ImportModule(
+                    context,
+                    null,
+                    moduleName,
+                    false,
+                    0);
+                return PythonOps.TryGetBoundAttr(
+                    context,
+                    module,
+                    attributeName,
+                    out hook);
+            } catch (Exception) {
+                return false;
+            }
+        }
+
+        public static BuiltinFunction breakpointhook =
+            BuiltinFunction.MakeFunction(
+                nameof(breakpointhook),
+                ArrayUtils.ConvertAll(
+                    typeof(SysModule).GetMember(
+                        nameof(breakpointhookImpl)),
+                    x => (MethodBase)x),
+                typeof(SysModule));
+
+        public static readonly BuiltinFunction __breakpointhook__ =
+            breakpointhook;
+
         public const int dllhandle = 0;
         public static string pycache_prefix;
         public const string platlibdir = "lib";
         public const string _vpath = "";
-        public static readonly string _framework = null;
-        public static readonly JitInfo _jit = new JitInfo();
-        public static readonly Monitoring monitoring = new Monitoring();
-        public static FrozenSetCollection stdlib_module_names = CreateStdlibModuleNames();
+        public static readonly JitInfo _jit = new();
+        public static readonly Monitoring monitoring = new();
 
-        private static FrozenSetCollection CreateStdlibModuleNames() {
-            var names = new HashSet<string>(StringComparer.Ordinal) {
-                "builtins", "sys", "array", "asyncio", "collections", "concurrent",
-                "contextvars", "datetime", "importlib", "io", "logging", "math",
-                "ntpath", "os", "pathlib", "profile", "profiling", "re", "typing"
-            };
+        [PythonType("_JitInfo"), PythonHidden]
+        public sealed class JitInfo {
+            public bool is_available() => false;
 
-            string stdlib = Environment.GetEnvironmentVariable("CYBERSTONE_IRONPYTHON_STDLIB");
-            string libDirectory = !string.IsNullOrEmpty(stdlib)
-                ? Path.Combine(stdlib, "lib")
-                : Path.Combine(GetPrefix(), "lib");
-            if (Directory.Exists(libDirectory)) {
-                foreach (string entry in Directory.EnumerateFileSystemEntries(libDirectory)) {
-                    string name = Path.GetFileNameWithoutExtension(entry);
-                    if (name == "__pycache__" || name.Length == 0) continue;
-                    names.Add(name);
+            public bool is_enabled() => false;
+
+            public bool is_active() => false;
+        }
+
+        [PythonType("monitoring"), PythonHidden]
+        public sealed class Monitoring {
+            public const int DEBUGGER_ID = 0;
+            public const int COVERAGE_ID = 1;
+            public const int PROFILER_ID = 2;
+            public const int OPTIMIZER_ID = 5;
+            public const int DISABLE = -1;
+
+            public static readonly MonitoringEvents events = new();
+
+            private readonly Dictionary<int, string> _tools = new();
+            private readonly Dictionary<int, int> _events = new();
+
+            public string get_tool(int toolId) {
+                lock (_tools) {
+                    return _tools.TryGetValue(toolId, out string name)
+                        ? name
+                        : null;
                 }
             }
-            var list = new PythonList();
-            foreach (string name in names) list.AddNoLock(name);
-            return FrozenSetCollection.Make((object)list);
+
+            public void use_tool_id(int toolId, string name) {
+                lock (_tools) {
+                    if (_tools.ContainsKey(toolId)) {
+                        throw PythonOps.ValueError(
+                            "tool {0} is already in use",
+                            toolId);
+                    }
+                    _tools.Add(toolId, name);
+                }
+            }
+
+            public void clear_tool_id(int toolId) {
+                lock (_tools) {
+                    _tools.Remove(toolId);
+                    _events.Remove(toolId);
+                }
+            }
+
+            public void free_tool_id(int toolId)
+                => clear_tool_id(toolId);
+
+            public void register_callback(
+                int toolId,
+                int @event,
+                object callback) {
+            }
+
+            public int get_events(int toolId) {
+                lock (_tools) {
+                    return _events.TryGetValue(toolId, out int value)
+                        ? value
+                        : 0;
+                }
+            }
+
+            public void set_events(int toolId, int eventSet) {
+                lock (_tools) {
+                    _events[toolId] = eventSet;
+                }
+            }
+
+            public void set_local_events(
+                int toolId,
+                object code,
+                int eventSet) {
+            }
+
+            public void restart_events() {
+            }
+        }
+
+        [PythonType("monitoring.events"), PythonHidden]
+        public sealed class MonitoringEvents {
+            public const int PY_START = 1 << 0;
+            public const int PY_RESUME = 1 << 1;
+            public const int PY_RETURN = 1 << 2;
+            public const int PY_YIELD = 1 << 3;
+            public const int CALL = 1 << 4;
+            public const int LINE = 1 << 5;
+            public const int INSTRUCTION = 1 << 6;
+            public const int JUMP = 1 << 7;
+            public const int BRANCH = 1 << 8;
+            public const int STOP_ITERATION = 1 << 9;
+            public const int RAISE = 1 << 10;
+            public const int RERAISE = 1 << 11;
+            public const int EXCEPTION_HANDLED = 1 << 12;
+            public const int PY_UNWIND = 1 << 13;
+            public const int PY_THROW = 1 << 14;
+            public const int C_RETURN = 1 << 15;
+            public const int C_RAISE = 1 << 16;
         }
 
         private sealed class CoroutineOriginTrackingState {
             public int Depth;
         }
 
-        private static readonly ConditionalWeakTable<PythonContext, CoroutineOriginTrackingState> _coroutineOriginTracking = new();
+        private static readonly ConditionalWeakTable<
+            PythonContext,
+            CoroutineOriginTrackingState> _coroutineOriginTracking = new();
+
         private sealed class AsyncGeneratorHookState {
             public object FirstIter;
             public object Finalizer;
         }
+
+        private static readonly ConditionalWeakTable<
+            PythonContext,
+            AsyncGeneratorHookState> _asyncGeneratorHooks = new();
 
         private sealed class LazyImportState {
             public string Mode = "normal";
@@ -176,31 +420,41 @@ namespace IronPython.Modules {
                     "invalid lazy imports mode: {0}",
                     value);
             }
-            LazyImportState state = _lazyImportStates.GetOrCreateValue(context.LanguageContext);
+
+            LazyImportState state =
+                _lazyImportStates.GetOrCreateValue(context.LanguageContext);
             lock (state) {
                 state.Mode = value;
             }
         }
 
         public static string get_lazy_imports(CodeContext context) {
-            LazyImportState state = _lazyImportStates.GetOrCreateValue(context.LanguageContext);
+            LazyImportState state =
+                _lazyImportStates.GetOrCreateValue(context.LanguageContext);
             lock (state) {
                 return state.Mode;
             }
         }
 
-        public static void set_lazy_imports_filter(CodeContext context, object filter) {
-            if (filter is not null && !PythonOps.IsCallable(context, filter)) {
-                throw PythonOps.TypeError("lazy imports filter must be callable or None");
+        public static void set_lazy_imports_filter(
+            CodeContext context,
+            object filter) {
+            if (filter is not null
+                && !PythonOps.IsCallable(context, filter)) {
+                throw PythonOps.TypeError(
+                    "lazy imports filter must be callable or None");
             }
-            LazyImportState state = _lazyImportStates.GetOrCreateValue(context.LanguageContext);
+
+            LazyImportState state =
+                _lazyImportStates.GetOrCreateValue(context.LanguageContext);
             lock (state) {
                 state.Filter = filter;
             }
         }
 
         public static object get_lazy_imports_filter(CodeContext context) {
-            LazyImportState state = _lazyImportStates.GetOrCreateValue(context.LanguageContext);
+            LazyImportState state =
+                _lazyImportStates.GetOrCreateValue(context.LanguageContext);
             lock (state) {
                 return state.Filter;
             }
@@ -210,7 +464,8 @@ namespace IronPython.Modules {
             CodeContext context,
             string name,
             object fromlist) {
-            LazyImportState state = _lazyImportStates.GetOrCreateValue(context.LanguageContext);
+            LazyImportState state =
+                _lazyImportStates.GetOrCreateValue(context.LanguageContext);
             object filter;
             lock (state) {
                 filter = state.Filter;
@@ -222,8 +477,8 @@ namespace IronPython.Modules {
                     context.GlobalDict.TryGetValue(
                         "__name__",
                         out object moduleName)
-                        ? moduleName
-                        : null!,
+                            ? moduleName
+                            : null,
                     name,
                     fromlist));
         }
@@ -233,7 +488,8 @@ namespace IronPython.Modules {
             string name,
             object fromlist,
             bool moduleLevel) {
-            LazyImportState state = _lazyImportStates.GetOrCreateValue(context.LanguageContext);
+            LazyImportState state = _lazyImportStates
+                .GetOrCreateValue(context.LanguageContext);
             object filter;
             lock (state) {
                 if (!moduleLevel || state.Mode != "all") {
@@ -245,190 +501,15 @@ namespace IronPython.Modules {
                 || PythonOps.IsTrue(PythonCalls.Call(
                     context,
                     filter,
-                    null!,
+                    null,
                     name,
                     fromlist));
         }
 
-        private static readonly ConditionalWeakTable<PythonContext, AsyncGeneratorHookState> _asyncGeneratorHooks = new();
-
-        public static int get_coroutine_origin_tracking_depth(CodeContext context)
-            => _coroutineOriginTracking.GetOrCreateValue(context.LanguageContext).Depth;
-
-        public static void set_coroutine_origin_tracking_depth(CodeContext context, int depth) {
-            if (depth < 0) throw PythonOps.ValueError("depth must be non-negative");
-            _coroutineOriginTracking.GetOrCreateValue(context.LanguageContext).Depth = depth;
-        }
-
-        public static AsyncGenHooks get_asyncgen_hooks(CodeContext context) {
-            AsyncGeneratorHookState state = _asyncGeneratorHooks.GetOrCreateValue(context.LanguageContext);
-            lock (state) return new AsyncGenHooks(state.FirstIter, state.Finalizer);
-        }
-
-        public static void set_asyncgen_hooks(CodeContext context, object firstiter = null, object finalizer = null) {
-            if (firstiter is not null && !PythonOps.IsCallable(context, firstiter)) {
-                throw PythonOps.TypeError("firstiter must be callable");
-            }
-            if (finalizer is not null && !PythonOps.IsCallable(context, finalizer)) {
-                throw PythonOps.TypeError("finalizer must be callable");
-            }
-
-            AsyncGeneratorHookState state = _asyncGeneratorHooks.GetOrCreateValue(context.LanguageContext);
-            lock (state) {
-                state.FirstIter = firstiter;
-                state.Finalizer = finalizer;
-            }
-        }
-
-        [PythonType("asyncgen_hooks")]
-        public sealed class AsyncGenHooks : PythonTuple {
-            public AsyncGenHooks(object firstiter, object finalizer)
-                : base(new[] { firstiter, finalizer }) {
-                this.firstiter = firstiter;
-                this.finalizer = finalizer;
-            }
-
-            public readonly object firstiter;
-            public readonly object finalizer;
-        }
-
-        [PythonType("_JitInfo")]
-        public sealed class JitInfo {
-            public bool is_available() => false;
-
-            public bool is_enabled() => false;
-
-            public bool is_active() => false;
-        }
-
-        [PythonType("monitoring")]
-        public sealed class Monitoring {
-            public const int DEBUGGER_ID = 0;
-            public const int COVERAGE_ID = 1;
-            public const int PROFILER_ID = 2;
-            public const int OPTIMIZER_ID = 5;
-            public static readonly object MISSING = new();
-            public const int DISABLE = 0;
-
-            private readonly string[] _tools = new string[6];
-            private readonly int[] _events = new int[6];
-            private readonly Dictionary<(int Tool, int Event), object> _callbacks = new();
-
-            public readonly SimpleNamespace events = new SimpleNamespace(
-                new Dictionary<string, object> {
-                    ["PY_START"] = 1 << 1,
-                    ["PY_RESUME"] = 1 << 2,
-                    ["PY_RETURN"] = 1 << 3,
-                    ["PY_YIELD"] = 1 << 4,
-                    ["CALL"] = 1 << 5,
-                    ["LINE"] = 1 << 6,
-                    ["INSTRUCTION"] = 1 << 7,
-                    ["JUMP"] = 1 << 8,
-                    ["BRANCH"] = 1 << 9,
-                    ["BRANCH_LEFT"] = 1 << 10,
-                    ["BRANCH_RIGHT"] = 1 << 11,
-                    ["STOP_ITERATION"] = 1 << 12,
-                    ["RAISE"] = 1 << 13,
-                    ["RERAISE"] = 1 << 14,
-                    ["EXCEPTION_HANDLED"] = 1 << 15,
-                    ["PY_UNWIND"] = 1 << 16,
-                    ["PY_THROW"] = 1 << 17,
-                    ["C_RETURN"] = 1 << 18,
-                    ["C_RAISE"] = 1 << 19
-                });
-
-            public void use_tool_id(int toolId, [NotNone] string name) {
-                ValidateTool(toolId);
-                if (_tools[toolId] is not null) {
-                    throw PythonOps.ValueError("tool {0} is already in use", toolId);
-                }
-                _tools[toolId] = name;
-            }
-
-            public void free_tool_id(int toolId) {
-                ValidateTool(toolId);
-                _tools[toolId] = null;
-                _events[toolId] = 0;
-                foreach (var key in _callbacks.Keys.Where(key => key.Tool == toolId).ToArray()) {
-                    _callbacks.Remove(key);
-                }
-            }
-
-            public void clear_tool_id(int toolId) {
-                ValidateTool(toolId);
-                _events[toolId] = 0;
-                foreach (var key in _callbacks.Keys.Where(key => key.Tool == toolId).ToArray()) {
-                    _callbacks.Remove(key);
-                }
-            }
-
-            public string get_tool(int toolId) {
-                ValidateTool(toolId);
-                return _tools[toolId];
-            }
-
-            public int get_events(int toolId) {
-                ValidateTool(toolId);
-                RequireTool(toolId);
-                return _events[toolId];
-            }
-
-            public void set_events(int toolId, int eventSet) {
-                ValidateTool(toolId);
-                RequireTool(toolId);
-                _events[toolId] = eventSet;
-            }
-
-            public void set_local_events(int toolId, object code, int eventSet) {
-                ValidateTool(toolId);
-                RequireTool(toolId);
-            }
-
-            public object register_callback(int toolId, int eventId, object callback) {
-                ValidateTool(toolId);
-                RequireTool(toolId);
-                var key = (toolId, eventId);
-                _callbacks.TryGetValue(key, out object previous);
-                if (callback is null) {
-                    _callbacks.Remove(key);
-                } else {
-                    _callbacks[key] = callback;
-                }
-                return previous ?? MISSING;
-            }
-
-            public void restart_events() { }
-
-            public PythonDictionary _all_events() {
-                var result = new PythonDictionary();
-                foreach (KeyValuePair<object, object> pair in events.__dict__) {
-                    if (pair.Key is not string eventName || pair.Value is not int eventId) continue;
-                    int tools = 0;
-                    for (int tool = 0; tool < _events.Length; tool++) {
-                        if ((_events[tool] & eventId) != 0) {
-                            tools |= 1 << tool;
-                        }
-                    }
-                    if (tools != 0) result[eventName] = tools;
-                }
-                return result;
-            }
-
-            private static void ValidateTool(int toolId) {
-                if (toolId < 0 || toolId >= 6) {
-                    throw PythonOps.ValueError("invalid tool id");
-                }
-            }
-
-            private void RequireTool(int toolId) {
-                if (_tools[toolId] is null) {
-                    throw PythonOps.ValueError("tool {0} is not in use", toolId);
-                }
-            }
-        }
-
         public static void audit(CodeContext context, [NotNone] string eventName, [NotNone] params object[] args) {
-            if (eventName is null) throw PythonOps.TypeError("audit() argument 1 must be str, not None");
+            if (eventName is null) {
+                throw PythonOps.TypeError("audit() argument 1 must be str, not None");
+            }
 
             PythonContext pythonContext = context.LanguageContext;
             object[] hooks;
@@ -443,7 +524,9 @@ namespace IronPython.Modules {
         }
 
         public static void addaudithook(CodeContext context, object hook) {
-            if (hook is null) throw PythonOps.TypeError("addaudithook() argument must be callable, not None");
+            if (hook is null) {
+                throw PythonOps.TypeError("addaudithook() argument must be callable, not None");
+            }
 
             PythonContext pythonContext = context.LanguageContext;
             lock (pythonContext.AuditHooksLock) {
@@ -476,99 +559,90 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
         public static readonly BuiltinFunction __excepthook__ = excepthook;
 
         [PythonType]
-        public sealed class UnraisableHookArgs
-        {
-            public object exc_type { get; }
-            public object exc_value { get; }
-            public object exc_traceback { get; }
-            public object err_msg { get; }
-            public object @object { get; }
-
+        public sealed class UnraisableHookArgs {
             internal UnraisableHookArgs(
                 object excType,
                 object excValue,
                 object excTraceback,
-                object errMsg,
-                object obj)
-            {
-                exc_type = excType;
-                exc_value = excValue;
-                exc_traceback = excTraceback;
-                err_msg = errMsg;
-                @object = obj;
+                string errMsg,
+                object obj) {
+                this.exc_type = excType;
+                this.exc_value = excValue;
+                this.exc_traceback = excTraceback;
+                this.err_msg = errMsg;
+                this.@object = obj;
             }
 
+            public object exc_type { get; }
+            public object exc_value { get; }
+            public object exc_traceback { get; }
+            public string err_msg { get; }
+            public object @object { get; }
         }
 
-        [PythonHidden]
         public static void unraisablehookImpl(
-            CodeContext context,
-            object hookArgs) {
-            object excValue = PythonOps.GetBoundAttr(
-                context,
-                hookArgs,
-                "exc_value");
-            object obj = PythonOps.GetBoundAttr(
-                context,
-                hookArgs,
-                "object");
-            if (obj is not null) {
-                PythonOps.PrintWithDest(
-                    context,
-                    context.LanguageContext.SystemStandardError,
-                    "Exception ignored in: "
-                        + PythonOps.Repr(context, obj));
-                PythonOps.PrintNewlineWithDest(
-                    context,
-                    context.LanguageContext.SystemStandardError);
-            }
+            CodeContext/*!*/ context,
+            [NotNone] UnraisableHookArgs unraisable) {
+            PythonContext pc = context.LanguageContext;
+            Exception exception = PythonExceptions.ToClr(unraisable.exc_value);
+            string message = string.IsNullOrEmpty(unraisable.err_msg)
+                ? "Exception ignored"
+                : unraisable.err_msg;
             PythonOps.PrintWithDest(
                 context,
-                context.LanguageContext.SystemStandardError,
-                context.LanguageContext.FormatException(
-                    PythonExceptions.ToClr(excValue)));
+                pc.SystemStandardError,
+                message + ":\n" + pc.FormatException(exception));
         }
 
-        public static readonly BuiltinFunction __unraisablehook__ =
+        public static readonly BuiltinFunction unraisablehook =
             BuiltinFunction.MakeFunction(
                 "unraisablehook",
                 ArrayUtils.ConvertAll(
-                    typeof(SysModule).GetMember(
-                        nameof(SysModule.unraisablehookImpl)),
+                    typeof(SysModule).GetMember(nameof(SysModule.unraisablehookImpl)),
                     (x) => (MethodBase)x),
                 typeof(SysModule));
 
-        public static object unraisablehook = __unraisablehook__;
+        public static readonly BuiltinFunction __unraisablehook__ =
+            unraisablehook;
 
+        [PythonHidden]
         public static void ReportUnraisable(
             CodeContext context,
             Exception exception,
-            object obj = null,
+            object obj,
             string errMsg = null) {
-            PythonExceptions.BaseException pythonException =
+            object hook = context.LanguageContext.GetSystemStateValue(
+                "unraisablehook");
+            if (ReferenceEquals(hook, unraisablehook)) {
+                return;
+            }
+            PythonExceptions.BaseException value =
                 PythonExceptions.ToPython(exception);
-            object traceback = PythonOps.TryGetBoundAttr(
-                context,
-                pythonException,
-                "__traceback__",
-                out object value)
-                ? value
-                : null;
-            object hook = context.LanguageContext.SystemState.__dict__
-                .TryGetValue("unraisablehook", out object configuredHook)
-                ? configuredHook
-                : __unraisablehook__;
-            object hookArgs = new UnraisableHookArgs(
-                DynamicHelpers.GetPythonType(pythonException),
-                pythonException,
-                traceback,
-                errMsg,
+            var args = new UnraisableHookArgs(
+                DynamicHelpers.GetPythonType(value),
+                value,
+                value.Traceback,
+                errMsg ?? "Exception ignored in",
                 obj);
-            PythonCalls.Call(context, hook, hookArgs);
+            PythonCalls.Call(context, hook, args);
         }
 
         public static int getcheckinterval() {
             throw PythonOps.NotImplementedError("IronPython does not support sys.getcheckinterval");
+        }
+
+        private static double _switchInterval = 0.005;
+
+        public static double getswitchinterval() {
+            return _switchInterval;
+        }
+
+        public static void setswitchinterval(double interval) {
+            if (double.IsNaN(interval) || interval <= 0) {
+                throw PythonOps.ValueError(
+                    "interval must be positive");
+            }
+            _switchInterval = interval;
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Usage", "CA1801:ReviewUnusedParameters", MessageId = "value")]
@@ -582,8 +656,8 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             return PythonOps.GetExceptionInfo(context);
         }
 
-        public static object exception(CodeContext/*!*/ context) {
-            return PythonOps.GetExceptionInfo(context)[1];
+        public static object exception() {
+            return PythonOps.GetCurrentExceptionObject();
         }
 
         // exec_prefix and executable are set by PythonContext and updated on each reload
@@ -620,7 +694,10 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             return "mbcs";
         }
 
-        public static string getfilesystemencodeerrors() {
+        public static string getfilesystemencodeerrors(CodeContext context) {
+            if (context.LanguageContext.PythonOptions.LegacyWindowsFsEncoding) {
+                return "replace";
+            }
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
                 return "surrogatepass";
             } else {
@@ -639,33 +716,46 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
         }
 
         internal static TraceBackFrame/*!*/ _getframeImpl(CodeContext/*!*/ context, int depth, List<FunctionStack> stack) {
-            if (depth < stack.Count) {
-                TraceBackFrame cur = null;
+            lock (stack) {
+                if (depth < stack.Count) {
+                    TraceBackFrame cur = null;
 
-                for (int i = 0; i < stack.Count - depth; i++) {
-                    var elem = stack[i];
-                    CodeContext frameContext =
-                        elem.Context;
+                    for (int i = 0; i < stack.Count - depth; i++) {
+                        var elem = stack[i];
+                        if (elem.Frame != null) {
+                            // we previously handed out a frame here, hand out the same one now
+                            cur = elem.Frame;
+                        } else {
+                            // create a new frame and save it for future calls
+                            cur = new TraceBackFrame(
+                                elem.Context,
+                                Builtin.globals(elem.Context),
+                                Builtin.locals(elem.Context),
+                                elem.Code,
+                                cur
+                            );
 
-                    if (elem.Frame != null) {
-                        // we previously handed out a frame here, hand out the same one now
-                        cur = elem.Frame;
-                        cur._lineNo = elem.Line;
-                    } else {
-                        // create a new frame and save it for future calls
-                        cur = new TraceBackFrame(
-                            frameContext,
-                            Builtin.globals(frameContext),
-                            Builtin.locals(frameContext),
-                            elem.Code,
-                            cur
-                        );
+                            try {
+                                PythonOps.SetFunctionStackEntry(
+                                    stack,
+                                    i,
+                                    new FunctionStack(
+                                        elem.Context,
+                                        elem.Code,
+                                        cur,
+                                        PythonOps.GetFunctionStackLine(i)));
+                            } catch (ArgumentOutOfRangeException) {
+                                throw PythonOps.ValueError("call stack is not deep enough");
+                            }
+                        }
 
-                        cur._lineNo = elem.Line;
-                        stack[i] = new FunctionStack(elem.Context, elem.Code, cur);
+                        int line = PythonOps.GetFunctionStackLine(i);
+                        if (line > 0) {
+                            cur._lineNo = line;
+                        }
                     }
+                    return cur;
                 }
-                return cur;
             }
 
             throw PythonOps.ValueError("call stack is not deep enough");
@@ -675,8 +765,10 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             return ObjectOps.__sizeof__(o);
         }
 
-        public static PythonType _ironpython_cancelled_error
-            => PythonExceptions.CancelledError;
+        public static int getrefcount(object value) => 1;
+
+        public static bool is_finalizing()
+            => PythonContext.IsFinalizing;
 
         [SupportedOSPlatform("windows"), PythonHidden(PlatformsAttribute.PlatformFamily.Unix)]
         public static PythonTuple getwindowsversion()
@@ -747,7 +839,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
 
         // hex_version is set by PythonContext
 
-        public const int maxsize = int.MaxValue;
+        public static readonly BigInteger maxsize = new BigInteger(long.MaxValue);
         public const int maxunicode = char.MaxValue;
 
         // modules is set by PythonContext and only on the initial load
@@ -764,6 +856,12 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             context.LanguageContext.SetProfile(o);
         }
 
+        public static void _setprofileallthreads(
+            CodeContext context,
+            object o) {
+            context.LanguageContext.SetProfileAllThreads(o);
+        }
+
         public static object getprofile(CodeContext/*!*/ context) {
             return context.LanguageContext.GetProfile();
         }
@@ -772,12 +870,69 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             context.LanguageContext.SetTrace(o);
         }
 
+        public static void _settraceallthreads(
+            CodeContext context,
+            object o) {
+            context.LanguageContext.SetTraceAllThreads(o);
+        }
+
         public static object call_tracing(CodeContext/*!*/ context, object func, PythonTuple args) {
             return context.LanguageContext.CallTracing(func, args);
         }
 
         public static object gettrace(CodeContext/*!*/ context) {
             return context.LanguageContext.GetTrace();
+        }
+
+        public static int get_coroutine_origin_tracking_depth(
+            CodeContext context) {
+            return _coroutineOriginTracking
+                .GetOrCreateValue(context.LanguageContext)
+                .Depth;
+        }
+
+        public static void set_coroutine_origin_tracking_depth(
+            CodeContext context,
+            int depth) {
+            if (depth < 0) {
+                throw PythonOps.ValueError("depth must be non-negative");
+            }
+            _coroutineOriginTracking
+                .GetOrCreateValue(context.LanguageContext)
+                .Depth = depth;
+        }
+
+        public static PythonTuple get_asyncgen_hooks(CodeContext context) {
+            AsyncGeneratorHookState state = _asyncGeneratorHooks
+                .GetOrCreateValue(context.LanguageContext);
+            return PythonTuple.MakeTuple(
+                state.FirstIter,
+                state.Finalizer);
+        }
+
+        public static void set_asyncgen_hooks(
+            CodeContext context,
+            [Optional] object firstiter,
+            [Optional] object finalizer) {
+            if (firstiter is not null
+                && !PythonOps.IsCallable(context, firstiter)) {
+                throw PythonOps.TypeError(
+                    "firstiter must be callable or None, not {0}",
+                    PythonOps.GetPythonTypeName(firstiter));
+            }
+            if (finalizer is not null
+                && !PythonOps.IsCallable(context, finalizer)) {
+                throw PythonOps.TypeError(
+                    "finalizer must be callable or None, not {0}",
+                    PythonOps.GetPythonTypeName(finalizer));
+            }
+
+            AsyncGeneratorHookState state = _asyncGeneratorHooks
+                .GetOrCreateValue(context.LanguageContext);
+            lock (state) {
+                state.FirstIter = firstiter;
+                state.Finalizer = finalizer;
+            }
         }
 
         public static void setrecursionlimit(CodeContext/*!*/ context, int limit) {
@@ -844,7 +999,7 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             private const int INDEX_THREAD_INHERIT_CONTEXT = 21;
 
             public const int n_fields = 22;
-            public const int n_sequence_fields = 18;
+            public const int n_sequence_fields = 22;
             public const int n_unnamed_fields = 0;
 
             public override string __repr__(CodeContext context) {
@@ -867,6 +1022,10 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
                     $"{nameof(warn_default_encoding)}={warn_default_encoding}",
                     $"{nameof(safe_path)}={safe_path}",
                     $"{nameof(int_max_str_digits)}={int_max_str_digits}",
+                    $"{nameof(gil)}={gil}",
+                    $"{nameof(lazy_imports)}={lazy_imports}",
+                    $"{nameof(context_aware_warnings)}={context_aware_warnings}",
+                    $"{nameof(thread_inherit_context)}={thread_inherit_context}",
                 };
                 return $"sys.flags({string.Join(", ", fields)})";
             }
@@ -1127,11 +1286,12 @@ Handle an exception by displaying it with a traceback on sys.stderr._")]
             dict["warnoptions"] = new PythonList(0);
 
             PublishBuiltinModuleNames(context, dict);
+            dict["stdlib_module_names"] = BuildStdlibModuleNames(context.GetSearchPaths());
             context.SetHostVariables(dict);
 
             dict["meta_path"] = new PythonList(0);
             dict["path_hooks"] = new PythonList(0);
-            dict["unraisablehook"] = dict["__unraisablehook__"];
+            dict["_ironpython_cancelled_error"] = PythonExceptions.CancelledError;
 
             // add zipimport to the path hooks for importing from zip files.
             try {

@@ -14,6 +14,25 @@ import sys
 from iptest import IronPythonTestCase, is_cli, big, path_modifier, run_test, skipUnlessIronPython, source_root
 
 class DictTest(IronPythonTestCase):
+    def test_items_symmetric_difference_rehashes_saturated_storage(self):
+        left = {
+            0: 2, 1: 1, 3: 0, 4: 0, 5: 1, 7: 2,
+            11: 0, 12: 2, 15: 1, 17: 1, 19: 2,
+        }
+        right = {
+            1: 1, 2: 1, 3: 2, 5: 1, 7: 2, 10: 2,
+            12: 1, 13: 2, 15: 1, 17: 1, 19: 1,
+        }
+
+        self.assertEqual(
+            left.items() ^ right.items(),
+            {
+                (0, 2), (2, 1), (3, 0), (3, 2),
+                (4, 0), (10, 2), (11, 0), (12, 1),
+                (12, 2), (13, 2), (19, 1), (19, 2),
+            },
+        )
+
     def test_sanity(self):
         items = 0
 
@@ -239,7 +258,7 @@ class DictTest(IronPythonTestCase):
         # can't subclass mappingproxy
         dictType = type(d)
 
-        with self.assertRaisesMessage(TypeError, 'cannot derive from IronPython.Runtime.Types.MappingProxy because it is sealed' if is_cli else "type 'mappingproxy' is not an acceptable base type"):
+        with self.assertRaisesMessage(TypeError, "type 'mappingproxy' is not an acceptable base type"):
             class newDict(dictType):
                 pass
 
@@ -346,9 +365,9 @@ class DictTest(IronPythonTestCase):
                         {object:object},
                         {1:100, 2:200},
                         {1:100, 2:200, 3:300, 4:400},
-                        MyDict.__dict__,
-                        K.__dict__,
-                        KDerived.__dict__,
+                        dict(MyDict.__dict__),
+                        dict(K.__dict__),
+                        dict(KDerived.__dict__),
                         ]
 
         for temp_dict in test_dicts:

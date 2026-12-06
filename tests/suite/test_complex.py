@@ -78,26 +78,23 @@ class ComplexTest(IronPythonTestCase):
         self.assertRaisesPartialMessage(TypeError, "__float__ returned non-float (type int)", complex, my_float_number(1))
         self.assertRaisesPartialMessage(TypeError, "__float__ returned non-float (type complex)", complex, my_float_number(1j))
 
-        self.assertRaisesMessage(TypeError, "complex() can't take second arg if first is a string", complex, 'abc', 'abc')
-        self.assertRaisesMessage(TypeError, "complex() can't take second arg if first is a string", complex, 'abc', None)
-        self.assertRaisesMessage(TypeError, "complex() second arg can't be a string", complex, my_complex_number(1), 'abc')
-        self.assertRaisesMessage(TypeError, "complex() second arg can't be a string", complex, my_float_number(1), 'abc')
-        self.assertRaisesMessage(TypeError, "complex() second arg can't be a string", complex, None, 'abc')
+        self.assertRaisesMessage(TypeError, "complex() argument 'real' must be a real number, not str", complex, 'abc', 'abc')
+        self.assertRaisesMessage(TypeError, "complex() argument 'real' must be a real number, not str", complex, 'abc', None)
+        self.assertRaisesMessage(TypeError, "complex() argument 'imag' must be a real number, not str", complex, my_complex_number(1), 'abc')
+        self.assertRaisesMessage(TypeError, "complex() argument 'imag' must be a real number, not str", complex, my_float_number(1), 'abc')
+        self.assertRaisesMessage(TypeError, "complex() argument 'imag' must be a real number, not str", complex, None, 'abc')
 
-        if sys.version_info >= (3,5) or sys.implementation.name == 'ironpython':
-            msg = "complex() first argument must be a string or a number, not "
-        else:
-            msg = "complex() argument must be a string or a number, not "
-        self.assertRaisesMessage(TypeError, msg + "'NoneType'", complex, None)
-        self.assertRaisesMessage(TypeError, msg + "'NoneType'", complex, None, 2)
-        self.assertRaisesMessage(TypeError, msg + "'NoneType'", complex, None, None)
-        self.assertRaisesMessage(TypeError, msg + "'bytes'", complex, b"1", None)
+        msg = "complex() argument must be a string or a number, not "
+        self.assertRaisesMessage(TypeError, msg + "NoneType", complex, None)
+        self.assertRaisesMessage(TypeError, "complex() argument 'real' must be a real number, not NoneType", complex, None, 2)
+        self.assertRaisesMessage(TypeError, "complex() argument 'real' must be a real number, not NoneType", complex, None, None)
+        self.assertRaisesMessage(TypeError, "complex() argument 'real' must be a real number, not bytes", complex, b"1", None)
 
         # the following results are surprising, bug in CPython?
         if sys.version_info >= (3,5) or sys.implementation.name == 'ironpython':
-            self.assertRaisesMessage(TypeError, "complex() second argument must be a number, not 'my_complex_number'", complex, my_complex_number(1j), my_complex_number(2))
-            self.assertRaisesMessage(TypeError, "complex() second argument must be a number, not 'my_complex_number'", complex, my_complex_number(1j), my_complex_number(2.0))
-            self.assertRaisesMessage(TypeError, "complex() second argument must be a number, not 'my_complex_number'", complex, my_complex_number(1j), my_complex_number(2j))
+            self.assertRaisesMessage(TypeError, "complex() argument 'imag' must be a real number, not my_complex_number", complex, my_complex_number(1j), my_complex_number(2))
+            self.assertRaisesMessage(TypeError, "complex() argument 'imag' must be a real number, not my_complex_number", complex, my_complex_number(1j), my_complex_number(2.0))
+            self.assertRaisesMessage(TypeError, "complex() argument 'imag' must be a real number, not my_complex_number", complex, my_complex_number(1j), my_complex_number(2j))
         else:
             # bug: wrong message
             self.assertRaisesMessage(TypeError, "complex() argument must be a string or a number, not 'complex'", complex, my_complex_number(1j), my_complex_number(2))

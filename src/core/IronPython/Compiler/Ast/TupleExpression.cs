@@ -19,7 +19,7 @@ namespace IronPython.Compiler.Ast {
         internal override string? CheckAssign() {
 #if !PYTHON_36_OR_GREATER
             if (Items.Count == 0) {
-                return "can't assign to ()";
+                return "cannot assign to ()";
             }
 #endif
 
@@ -29,7 +29,7 @@ namespace IronPython.Compiler.Ast {
         internal override string? CheckDelete() {
 #if !PYTHON_36_OR_GREATER
             if (Items.Count == 0)
-                return "can't delete ()";
+                return "cannot delete ()";
 #endif
             return base.CheckDelete();
         }

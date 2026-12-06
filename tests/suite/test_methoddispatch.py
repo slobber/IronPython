@@ -302,18 +302,8 @@ class MethodDispatchTest(IronPythonTestCase):
             for i in range(l):
                 a[i] = "ip" * i
                 r.append("IP" * i)
-            # https://github.com/IronLanguages/ironpython3/issues/892
-            # ------
-            if l == 0:
-                with self.assertRaises(TypeError):
-                    list(map(str.upper, a))
-            else:
-                m = list(map(str.upper, a))
-                self.assertEqual(m, [])
-            # -- should be --
-            # m = list(map(str.upper, a))
-            # self.assertEqual(m, r)
-            # ---------------
+            m = list(map(str.upper, a))
+            self.assertEqual(m, r)
 
         methods = [
             MyEnumTest.TestEnumInt,

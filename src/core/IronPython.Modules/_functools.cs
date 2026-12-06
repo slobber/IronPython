@@ -42,13 +42,13 @@ namespace IronPython.Modules {
             return ret;
         }
 
-        public static object? reduce(CodeContext/*!*/ context, SiteLocalStorage<CallSite<Func<CallSite, CodeContext, object?, object?, object?, object?>>> siteData, object? func, object? seq, object? initializer) {
+        public static object? reduce(CodeContext/*!*/ context, SiteLocalStorage<CallSite<Func<CallSite, CodeContext, object?, object?, object?, object?>>> siteData, object? func, object? seq, object? initial) {
             IEnumerator i = PythonOps.GetEnumerator(context, seq);
             EnsureReduceData(context, siteData);
 
             CallSite<Func<CallSite, CodeContext, object?, object?, object?, object?>> site = siteData.Data;
 
-            object? ret = initializer;
+            object? ret = initial;
             while (i.MoveNext()) {
                 ret = site.Target(site, context, func, ret, i.Current);
             }
@@ -75,6 +75,7 @@ namespace IronPython.Modules {
             private const string _defaultDoc = "partial(func, *args, **keywords) - new function with partial application\n    of the given arguments and keywords.\n";
 
             private readonly CodeContext/*!*/ _context;                                             // code context from the caller who created us
+            private object _func;
             private object?[]/*!*/ _args;                                                           // the initially provided arguments
             private IDictionary<object, object?> _keywordArgs;                                      // the initially provided keyword arguments
 
@@ -101,7 +102,7 @@ namespace IronPython.Modules {
                     throw PythonOps.TypeError("the first argument must be callable");
                 }
 
-                this.func = func;
+                _func = func;
                 _keywordArgs = new PythonDictionary(keywords);
                 _args = args;
                 _context = context;
@@ -124,7 +125,7 @@ namespace IronPython.Modules {
             /// <summary>
             /// Gets the function which will be called.
             /// </summary>
-            public object func { get; private set; }
+            public object func => _func;
 
             /// <summary>
             /// Gets the initially provided positional arguments.
@@ -176,7 +177,7 @@ namespace IronPython.Modules {
                         && PythonOps.IsCallable(context, state[0])
                         && state[1] is PythonTuple args
                         && state[2] is PythonDictionary keywords) {
-                    func = state[0]!;
+                    _func = state[0]!;
                     _args = args._data;
                     _keywordArgs = keywords;
                     if (state[3] is PythonDictionary dict)
@@ -210,6 +211,10 @@ namespace IronPython.Modules {
                 int infiniteIndex = infinite.Count;
                 infinite.Add(this);
                 try {
+                    object funcSnapshot = _func;
+                    object?[] argsSnapshot = (object?[])_args.Clone();
+                    var keywordsSnapshot =
+                        new List<KeyValuePair<object, object?>>(_keywordArgs);
                     var builder = new StringBuilder();
                     if (GetType() == typeof(partial)) {
                         builder.Append("functools.partial(");
@@ -217,12 +222,12 @@ namespace IronPython.Modules {
                         builder.Append(PythonOps.GetPythonTypeName(this));
                         builder.Append('(');
                     }
-                    builder.Append(PythonOps.Repr(context, func));
-                    foreach (var x in _args) {
+                    builder.Append(PythonOps.Repr(context, funcSnapshot));
+                    foreach (var x in argsSnapshot) {
                         builder.Append(", ");
                         builder.Append(PythonOps.Repr(context, x));
                     }
-                    foreach (var p in _keywordArgs) {
+                    foreach (var p in keywordsSnapshot) {
                         builder.Append(", ");
                         builder.Append(p.Key);
                         builder.Append('=');
@@ -279,7 +284,21 @@ namespace IronPython.Modules {
             /// Operator method to set arbitrary members on the partial object.
             /// </summary>
             [SpecialName]
+            public void SetMember(
+                CodeContext/*!*/ context,
+                [NotNone] string name,
+                object? value) {
+                if (name is "func" or "args" or "keywords") {
+                    throw PythonOps.AttributeError(name);
+                }
+                EnsureDict()[name] = value;
+            }
+
+            [SpecialName]
             public void SetMemberAfter(CodeContext/*!*/ context, [NotNone] string name, object? value) {
+                if (name is "func" or "args" or "keywords") {
+                    throw PythonOps.AttributeError(name);
+                }
                 EnsureDict();
 
                 _dict![name] = value;
@@ -301,6 +320,9 @@ namespace IronPython.Modules {
             /// </summary>
             [SpecialName]
             public bool DeleteMember(CodeContext/*!*/ context, [NotNone] string name) {
+                if (name is "func" or "args" or "keywords") {
+                    throw PythonOps.AttributeError(name);
+                }
                 switch (name) {
                     case "__dict__":
                         Delete__dict__();
@@ -366,6 +388,7 @@ namespace IronPython.Modules {
             #endregion
         }
 
+        [Documentation("cmp_to_key(mycmp) -> key wrapper")]
         public static KeyWrapper cmp_to_key(CodeContext/*!*/ context, object? mycmp) {
             return new KeyWrapper(mycmp, null);
         }
@@ -380,7 +403,41 @@ namespace IronPython.Modules {
                 this.obj = obj;
             }
 
+            [Documentation("__call__(obj) -> key wrapper")]
             public KeyWrapper __call__(object? obj) => new KeyWrapper(cmp, obj);
+
+            public object __signature__ {
+                get {
+                    CodeContext context = DefaultContext.Default;
+                    object inspect = Importer.ImportModule(
+                        context,
+                        null,
+                        "inspect",
+                        false,
+                        0);
+                    object parameterType = PythonOps.GetBoundAttr(
+                        context,
+                        inspect,
+                        "Parameter");
+                    object parameterKind = PythonOps.GetBoundAttr(
+                        context,
+                        parameterType,
+                        "POSITIONAL_OR_KEYWORD");
+                    object parameter = PythonCalls.Call(
+                        context,
+                        parameterType,
+                        "obj",
+                        parameterKind)!;
+                    object signatureType = PythonOps.GetBoundAttr(
+                        context,
+                        inspect,
+                        "Signature");
+                    return PythonCalls.Call(
+                        context,
+                        signatureType,
+                        PythonTuple.MakeTuple(parameter))!;
+                }
+            }
 
             private object? CompareTo(CodeContext/*!*/ context, object? other) {
                 if (other is not KeyWrapper kw) throw PythonOps.TypeError("other argument must be K instance");

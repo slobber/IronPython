@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Dynamic;
@@ -18,7 +19,6 @@ using System.Text;
 
 using IronPython.Compiler;
 using IronPython.Compiler.Ast;
-using IronPython.Compiler.PublicAst;
 using IronPython.Runtime;
 using IronPython.Runtime.Binding;
 using IronPython.Runtime.Exceptions;
@@ -29,182 +29,83 @@ using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
+using SpecialName = System.Runtime.CompilerServices.SpecialNameAttribute;
 using AstExpression = IronPython.Compiler.Ast.Expression;
+using DynamicExpression = System.Linq.Expressions.Expression;
 using Generic = System.Collections.Generic;
-using LinqExpression = System.Linq.Expressions.Expression;
-using PublicAstNode = IronPython.Compiler.Syntax.Ast.PythonAstNode;
 
 [assembly: PythonModule("_ast", typeof(IronPython.Modules._ast))]
 namespace IronPython.Modules {
-    public static class _ast {
+    public static partial class _ast {
         public const string __version__ = "62047";
-        public const int PyCF_IGNORE_COOKIE = 0x800;
+        public const int PyCF_SOURCE_IS_UTF8 = 0x0100;
+        public const int PyCF_DONT_IMPLY_DEDENT = 0x0200;
+        public const int PyCF_ONLY_AST = 0x400;
+        public const int PyCF_IGNORE_COOKIE = 0x0800;
         public const int PyCF_TYPE_COMMENTS = 0x1000;
         public const int PyCF_ALLOW_TOP_LEVEL_AWAIT = 0x2000;
         public const int PyCF_ALLOW_INCOMPLETE_INPUT = 0x4000;
-        public const int PyCF_OPTIMIZED_AST = 0x8400;
-        public const int PyCF_ONLY_AST = 0x400;
+        public const int PyCF_OPTIMIZED_AST =
+            PyCF_ONLY_AST | 0x8000;
 
-        static _ast() {
-            InstallSystemAnnotations();
+        [ThreadStatic]
+        private static PythonAst _conversionGlobalParent;
+
+        [ThreadStatic]
+        private static string _conversionSource;
+
+        [ThreadStatic]
+        private static bool _conversionSourceIsAscii;
+
+        [ThreadStatic]
+        private static Dictionary<string, string> _identifierNormalizationCache;
+
+        internal static Dictionary<string, string> IdentifierNormalizationCache {
+            get => _identifierNormalizationCache;
+            set => _identifierNormalizationCache = value;
         }
 
-        private static void InstallSystemAnnotations() {
-            foreach (Type type in typeof(_ast).GetNestedTypes()) {
-                if (!typeof(AST).IsAssignableFrom(type)) {
-                    continue;
-                }
-
-                PythonDictionary annotations;
-                if (type.IsAbstract) {
-                    annotations = new PythonDictionary();
-                } else if (type == typeof(arguments)) {
-                    annotations = CreateArgumentsAnnotations();
-                } else {
-                    object instance = Activator.CreateInstance(
-                        type,
-                        nonPublic: true);
-                    annotations = CreateNodeAnnotations(
-                        type,
-                        (AST)instance);
-                }
-
-                DynamicHelpers.GetPythonTypeFromType(type)
-                    .SetSystemAnnotations(annotations);
-            }
+        [SpecialName]
+        public static void PerformModuleReload(
+            PythonContext context,
+            PythonDictionary moduleDict) {
+            _install_match_args(DefaultContext.Default);
+            moduleDict[nameof(Builtin.Ellipsis)] = Builtin.Ellipsis;
         }
 
-        private static PythonDictionary CreateNodeAnnotations(
-            Type type,
-            AST instance) {
-            var annotations = new PythonDictionary();
-            foreach (object field in instance._fields) {
-                if (field is not string name) {
-                    continue;
-                }
-                annotations[name] = AST.SequenceFieldNames.Contains(name)
-                    ? new GenericAlias(
-                        TypeCache.PythonList,
-                        PythonTuple.MakeTuple(TypeCache.Object).ToArray())
-                    : GetAnnotationType(
-                        type.GetProperty(name)?.PropertyType);
-            }
-            return annotations;
-        }
-
-        private static PythonDictionary CreateArgumentsAnnotations() {
-            PythonType argType = DynamicHelpers.GetPythonTypeFromType(
-                typeof(ArgType));
-            PythonType exprType = DynamicHelpers.GetPythonTypeFromType(
-                typeof(expr));
-            object optionalArgType = UnionType.MakeUnion(argType, null);
-            var annotations = new PythonDictionary {
-                ["posonlyargs"] = new GenericAlias(
-                    TypeCache.PythonList,
-                    PythonTuple.MakeTuple(argType).ToArray()),
-                ["args"] = new GenericAlias(
-                    TypeCache.PythonList,
-                    PythonTuple.MakeTuple(argType).ToArray()),
-                ["vararg"] = optionalArgType,
-                ["kwonlyargs"] = new GenericAlias(
-                    TypeCache.PythonList,
-                    PythonTuple.MakeTuple(argType).ToArray()),
-                ["kw_defaults"] = new GenericAlias(
-                    TypeCache.PythonList,
-                    PythonTuple.MakeTuple(exprType).ToArray()),
-                ["kwarg"] = optionalArgType,
-                ["defaults"] = new GenericAlias(
-                    TypeCache.PythonList,
-                    PythonTuple.MakeTuple(exprType).ToArray())
-            };
-            return annotations;
-        }
-
-        private static object GetAnnotationType(Type type) {
-            if (type is null || type == typeof(object)) {
-                return TypeCache.Object;
-            }
-            if (type == typeof(string)) {
-                return TypeCache.String;
-            }
-            if (type == typeof(int)) {
-                return DynamicHelpers.GetPythonType(BigInteger.Zero);
-            }
-            if (typeof(AST).IsAssignableFrom(type)) {
-                return DynamicHelpers.GetPythonTypeFromType(type);
-            }
-            if (type == typeof(PythonList)) {
-                return new GenericAlias(
-                    TypeCache.PythonList,
-                    PythonTuple.MakeTuple(TypeCache.Object).ToArray());
-            }
-            return TypeCache.Object;
-        }
-
-        public static bool _is_abstract(object cls) {
-            if (cls is not PythonType type) {
-                return false;
-            }
-            return type.Name is "AST"
-                or "mod"
-                or "stmt"
-                or "expr"
-                or "expr_context"
-                or "boolop"
-                or "operator"
-                or "unaryop"
-                or "cmpop"
-                or "excepthandler"
-                or "pattern"
-                or "type_ignore"
-                or "type_param"
-                or "slice";
-        }
-
-        public static bool _is_deleted(object value) =>
-            AST.IsDeletedField(value);
+        public static bool _is_deleted(object value) => false;
 
         internal static bool IsAstType(
             PythonType pythonType,
-            Type astType) =>
-            pythonType.Name == astType.Name
-            && astType.IsAssignableFrom(
-                pythonType.UnderlyingSystemType);
+            Type astType) {
+            return pythonType.Name == astType.Name
+                && astType.IsAssignableFrom(
+                    pythonType.UnderlyingSystemType);
+        }
 
-        public static void _install_match_args(CodeContext context) {
-            foreach (Type type in typeof(_ast).GetNestedTypes()) {
-                if (!typeof(AST).IsAssignableFrom(type)
-                    || type.IsAbstract) {
-                    continue;
-                }
-                object instance = Activator.CreateInstance(
-                    type,
-                    nonPublic: true);
-                DynamicHelpers.GetPythonTypeFromType(type)
-                    .SetSystemMember(
-                        "__match_args__",
-                        ((AST)instance)._fields);
-                DynamicHelpers.GetPythonTypeFromType(type)
-                    .SetSystemMember(
-                        "__annotations__",
-                        DynamicHelpers.GetPythonTypeFromType(type)
-                            .Annotations);
-                if (typeof(expr).IsAssignableFrom(type)) {
-                    PythonType pythonType =
-                        DynamicHelpers.GetPythonTypeFromType(type);
-                    pythonType.SetSystemMember(
-                        "__doc__",
-                        NormalizeAstDocumentation(
-                            PythonOps.GetBoundAttr(
-                                context,
-                                pythonType,
-                                "__doc__") as string));
-                }
+        internal static PythonTuple GetMatchArgs(
+            PythonType pythonType) {
+            if (!typeof(AST).IsAssignableFrom(
+                    pythonType.UnderlyingSystemType)) {
+                return null;
             }
-            DynamicHelpers.GetPythonTypeFromType(typeof(expr))
-                .SetSystemMember(
-                    "__doc__",
-                    GetExprDoc(context));
+            Type type = pythonType.UnderlyingSystemType;
+            if (type.IsAbstract) {
+                return PythonTuple.EMPTY;
+            }
+            if (type.GetConstructor(
+                    System.Reflection.BindingFlags.Instance
+                        | System.Reflection.BindingFlags.Public
+                        | System.Reflection.BindingFlags.NonPublic,
+                    binder: null,
+                    Type.EmptyTypes,
+                    modifiers: null) is null) {
+                return PythonTuple.EMPTY;
+            }
+            var instance = (AST)Activator.CreateInstance(
+                type,
+                nonPublic: true);
+            return instance._fields;
         }
 
         internal static string GetExprDoc(CodeContext context) {
@@ -217,15 +118,11 @@ namespace IronPython.Modules {
 
             var lines = new List<string>();
             for (int i = 0; i < subclasses.Count; i++) {
-                object doc = PythonOps.GetBoundAttr(
+                string text = PythonOps.GetBoundAttr(
                     context,
                     subclasses[i],
-                    "__doc__");
-                string text = doc as string ?? string.Empty;
-                lines.Add(
-                    i == 0
-                        ? "expr = " + text
-                        : "     | " + text);
+                    "__doc__") as string ?? string.Empty;
+                lines.Add(i == 0 ? "expr = " + text : "     | " + text);
             }
             return string.Join("\n", lines);
         }
@@ -243,13 +140,6 @@ namespace IronPython.Modules {
                 ? string.Empty
                 : lines[lines.Length - 1];
         }
-
-        [ThreadStatic]
-        internal static bool _skipBuildAstBinding;
-        private static readonly HashSet<string> IdentifierFieldNames =
-            new HashSet<string>(StringComparer.Ordinal) {
-                "arg", "asname", "attr", "id", "name", "names", "rest"
-            };
 
         private class ThrowingErrorSink : ErrorSink {
             public static new readonly ThrowingErrorSink/*!*/ Default = new ThrowingErrorSink();
@@ -270,2249 +160,130 @@ namespace IronPython.Modules {
             CodeContext codeContext,
             AST source,
             string filename,
-            string moduleName = null) {
+            bool validate = true) {
+            if (validate) {
+                AstNodeInitializer.Validate(source);
+            }
+            Statement stmt;
             PythonCompilerOptions options = new PythonCompilerOptions(ModuleOptions.ExecOrEvalCode);
-            options.ModuleName = moduleName;
             SourceUnit unit = new SourceUnit(codeContext.LanguageContext, NullTextContentProvider.Null, filename, SourceCodeKind.AutoDetect);
             CompilerContext compilerContext = new CompilerContext(unit, options, ErrorSink.Default);
-            CheckForCycles(source);
-            ValidateAstTree(source);
-            if (source.GetType() == typeof(AST)) {
-                throw PythonOps.TypeError(
-                    "expected expression, but got {0}()",
-                    DynamicHelpers.GetPythonType(source).Name);
-            }
-            PublicAstNode publicAst = ConvertToPublicAst(source);
-            return publicAst switch {
-                IronPython.Compiler.Syntax.Ast.Expression expression
-                    => new PythonAst(
-                        new ReturnStatement(
-                            PublicAstLowerer.LowerExpression(expression.Body)),
-                        false,
-                        ModuleOptions.ExecOrEvalCode,
-                        false,
-                        compilerContext,
-                        Array.Empty<int>()),
-                IronPython.Compiler.Syntax.Ast.Module module
-                    => PublicAstLowerer.LowerModule(
-                        module,
-                        compilerContext,
-                        true,
-                        false),
-                IronPython.Compiler.Syntax.Ast.Interactive interactive
-                    => PublicAstLowerer.LowerStatements(
-                        interactive.Body,
-                        compilerContext,
-                        true),
-                _ => throw PythonOps.TypeError(
-                    "unsupported type of AST: {0}",
-                    source.GetType())
-            };
+            bool printExpression = false;
+
+            if (source is Expression) {
+                Expression exp = (Expression)source;
+                stmt = new ReturnStatement(expr.Revert(exp.body));
+            } else if (source is Module) {
+                Module module = (Module)source;
+                stmt = _ast.stmt.RevertStmts(module.body);
+            } else if (source is Interactive) {
+                Interactive interactive = (Interactive)source;
+                stmt = _ast.stmt.RevertStmts(interactive.body);
+                printExpression = true;
+            } else
+                throw PythonOps.TypeError("unsupported type of AST: {0}", source.GetType());
+
+            return new PythonAst(stmt, false, ModuleOptions.ExecOrEvalCode, printExpression, compilerContext, Array.Empty<int>());
         }
-
-        private static PublicAstNode ConvertToPublicAst(AST source) {
-            if (source.GetType() == typeof(AST)) {
-                throw PythonOps.TypeError(
-                    "expected expression, but got {0}()",
-                    DynamicHelpers.GetPythonType(source).Name);
-            }
-            Type astType = GetAstSystemType(source);
-            string syntaxTypeName = astType == typeof(ArgType)
-                ? "Arg"
-                : astType.Name switch {
-                    "arguments" => "Arguments",
-                    "alias" => "Alias",
-                    "keyword" => "Keyword",
-                    "withitem" => "Withitem",
-                    "match_case" => "MatchCase",
-                    "comprehension" => "Comprehension",
-                    _ => astType.Name
-                };
-            Type syntaxType = typeof(PublicAstLowerer).Assembly.GetType(
-                "IronPython.Compiler.Syntax.Ast." + syntaxTypeName);
-            if (syntaxType is null) {
-                throw PythonOps.TypeError(
-                    "unsupported type of AST: {0}",
-                    source.GetType());
-            }
-
-            System.Reflection.ConstructorInfo constructor =
-                syntaxType.GetConstructors().Single();
-            System.Reflection.ParameterInfo[] parameters =
-                constructor.GetParameters();
-            int locationCount = HasLocationParameters(parameters) ? 4 : 0;
-            int fieldCount = parameters.Length - locationCount;
-            object[] arguments = new object[parameters.Length];
-            for (int i = 0; i < fieldCount; i++) {
-                string fieldName = i < source._fields.Count
-                    ? source._fields[i] as string
-                    : null;
-                if (fieldName is null
-                    || !source.TryGetFieldValue(
-                        fieldName,
-                        out object fieldValue)) {
-                    fieldValue = AST.SequenceFieldNames.Contains(
-                        fieldName ?? string.Empty)
-                        ? new PythonList()
-                        : null;
-                }
-                if (astType == typeof(Constant)
-                    && fieldName == "value") {
-                    fieldValue = NormalizeParsedConstant(fieldValue);
-                }
-                if (fieldValue is string identifier
-                    && IdentifierFieldNames.Contains(
-                        fieldName ?? string.Empty)) {
-                    fieldValue = string.Intern(
-                        identifier.Normalize(
-                            NormalizationForm.FormKC));
-                } else if (fieldValue is Extensible<string> extensibleIdentifier
-                    && IdentifierFieldNames.Contains(
-                        fieldName ?? string.Empty)) {
-                    fieldValue = string.Intern(
-                        extensibleIdentifier.Value.Normalize(
-                            NormalizationForm.FormKC));
-                }
-                if (fieldValue is null
-                    && !source.IsOptionalField(fieldName)
-                    && !IsNullValueAllowed(astType, fieldName)) {
-                    throw PythonOps.ValueError(
-                        "field '{0}' is required for {1}",
-                        fieldName,
-                        DynamicHelpers.GetPythonType(source).Name);
-                }
-                if (astType == typeof(Constant)
-                    && !source._isParsedAst
-                    && fieldName == "value"
-                    && FindInvalidConstantValue(
-                        fieldValue,
-                        out object invalidConstant)) {
-                    throw PythonOps.TypeError(
-                        "got an invalid type in Constant: {0}",
-                        PythonOps.GetPythonTypeName(invalidConstant));
-                }
-                ValidateIdentifierField(
-                    astType,
-                    fieldName,
-                    fieldValue);
-                arguments[i] = ConvertToPublicValue(
-                    fieldValue,
-                    parameters[i].ParameterType);
-            }
-
-            if (locationCount != 0) {
-                source.GetLocation(
-                    out int? line,
-                    out int? column,
-                    out int? endLine,
-                    out int? endColumn);
-                bool validatePosition =
-                    source is Assign;
-                if (validatePosition
-                    && (line < 0
-                        || column < 0
-                        || endLine is < 0
-                        || endColumn is < 0
-                        || line != null
-                            && endLine != null
-                            && endLine < line
-                        || line == endLine
-                            && column != null
-                            && endColumn != null
-                            && endColumn < column)) {
-                    throw PythonOps.ValueError(
-                        "invalid position information");
-                }
-                arguments[fieldCount] = line ?? 0;
-                arguments[fieldCount + 1] = column ?? 0;
-                arguments[fieldCount + 2] = endLine;
-                arguments[fieldCount + 3] = endColumn;
-            }
-
-            return (PublicAstNode)constructor.Invoke(arguments);
-        }
-
-        private static object NormalizeParsedConstant(object value) {
-            if (value is byte[] bytes) {
-                return new IronPython.Runtime.Bytes(bytes);
-            }
-            if (value is IEnumerable values
-                && value is not string
-                && value is not byte[]
-                && value is not IronPython.Runtime.Bytes
-                && value is not PythonTuple
-                && value is not FrozenSetCollection) {
-                object[] items = values.Cast<object>().ToArray();
-                if (items.All(item =>
-                    item is byte
-                    || item is int integer
-                        && integer >= 0
-                        && integer <= 255)) {
-                    return new IronPython.Runtime.Bytes(
-                        items.Select(item => item is byte b
-                            ? b
-                            : checked((byte)(int)item)));
-                }
-            }
-            return value;
-        }
-
-        private static void ValidateIdentifierField(
-            Type astType,
-            string fieldName,
-            object fieldValue) {
-            if (!IdentifierFieldNames.Contains(fieldName ?? string.Empty)) {
-                return;
-            }
-            bool isIdentifier = fieldName switch {
-                "name" => astType != typeof(TypeAlias),
-                _ => true
-            };
-            if (!isIdentifier) {
-                return;
-            }
-            if (fieldName == "names"
-                && fieldValue is AST) {
-                return;
-            }
-            if (fieldValue is Extensible<string> extensibleName) {
-                ValidateIdentifierField(
-                    astType,
-                    fieldName,
-                    extensibleName.Value);
-                return;
-            }
-            if (fieldValue is not null
-                && fieldValue is not string
-                && fieldValue is not IEnumerable) {
-                throw PythonOps.TypeError(
-                    "identifier must be of type str ({0}.{1}: {2})",
-                    astType.Name,
-                    fieldName,
-                    fieldValue.GetType().FullName);
-            }
-            if (fieldValue is string name
-                && name is "True" or "False" or "None") {
-                throw PythonOps.ValueError(
-                    "identifier field can't represent '{0}' constant",
-                    name);
-            }
-            if (fieldValue is IEnumerable values
-                && fieldValue is not string) {
-                foreach (object value in values) {
-                    ValidateIdentifierField(
-                        astType,
-                        fieldName,
-                        value);
-                }
-            }
-        }
-
-        private static bool IsNullValueAllowed(
-            Type astType,
-            string fieldName) {
-            return astType == typeof(Constant)
-                    && fieldName == "value"
-                || astType == typeof(MatchSingleton)
-                    && fieldName == "value";
-        }
-
-        private static bool FindInvalidConstantValue(
-            object value,
-            out object invalid) {
-            if (value is null
-                or string
-                or IronPython.Runtime.Bytes
-                or bool
-                or int
-                or BigInteger
-                or double
-                or Complex
-                or IronPython.Runtime.Types.Ellipsis) {
-                invalid = null;
-                return false;
-            }
-            if (value is PythonTuple tuple) {
-                foreach (object item in tuple) {
-                    if (FindInvalidConstantValue(item, out invalid)) {
-                        return true;
-                    }
-                }
-                invalid = null;
-                return false;
-            }
-            if (value is FrozenSetCollection frozenSet) {
-                foreach (object item in frozenSet) {
-                    if (FindInvalidConstantValue(item, out invalid)) {
-                        return true;
-                    }
-                }
-                invalid = null;
-                return false;
-            }
-            invalid = value;
-            return true;
-        }
-
-        private static bool HasLocationParameters(
-            System.Reflection.ParameterInfo[] parameters) {
-            if (parameters.Length < 4) {
-                return false;
-            }
-            Type[] types = parameters
-                .Skip(parameters.Length - 4)
-                .Select(parameter => parameter.ParameterType)
-                .ToArray();
-            return types[0] == typeof(int)
-                && types[1] == typeof(int)
-                && (types[2] == typeof(int?)
-                    && types[3] == typeof(int?)
-                    || types[2] == typeof(int)
-                    && types[3] == typeof(int));
-        }
-
-        private static object ConvertToPublicValue(
-            object value,
-            Type targetType) {
-            if (value is null) {
-                return null;
-            }
-            if (value is AST node) {
-                return ConvertToPublicAst(node);
-            }
-            if (targetType.IsArray) {
-                var values = ((IEnumerable)value).Cast<object>().ToArray();
-                Array result = Array.CreateInstance(
-                    targetType.GetElementType(),
-                    values.Length);
-                for (int i = 0; i < values.Length; i++) {
-                    result.SetValue(
-                        ConvertToPublicValue(
-                            values[i],
-                            targetType.GetElementType()),
-                        i);
-                }
-                return result;
-            }
-            if (targetType.IsGenericType
-                && targetType.GetGenericTypeDefinition()
-                    == typeof(IReadOnlyList<>)) {
-                Type itemType = targetType.GetGenericArguments()[0];
-                object[] values = ((IEnumerable)value)
-                    .Cast<object>()
-                    .Select(item => ConvertToPublicValue(item, itemType))
-                    .ToArray();
-                Array result = Array.CreateInstance(itemType, values.Length);
-                for (int i = 0; i < values.Length; i++) {
-                    result.SetValue(values[i], i);
-                }
-                return result;
-            }
-            return value;
-        }
-
-        private static Type GetAstSystemType(AST source) {
-            Type type = source.GetType();
-            while (type is not null
-                && type.DeclaringType != typeof(_ast)) {
-                type = type.BaseType;
-            }
-            return type ?? source.GetType();
-        }
-
-        private static void CheckForCycles(AST source) {
-            var active = new HashSet<AST>(
-                ReferenceEqualityComparer<AST>.Instance);
-
-            void Visit(AST node) {
-                if (!active.Add(node)) {
-                    throw PythonOps.RecursionError(
-                        "maximum recursion depth exceeded");
-                }
-                foreach (object field in node._fields) {
-                    if (field is not string name) {
-                        continue;
-                    }
-                    object value = node.GetType().GetProperty(name)
-                        ?.GetValue(node, null);
-                    if (value is AST child) {
-                        Visit(child);
-                    } else if (value is IEnumerable values
-                        && value is not string
-                        && value is not byte[]) {
-                        foreach (object item in values) {
-                            if (item is AST itemNode) {
-                                Visit(itemNode);
-                            }
-                        }
-                    }
-                }
-                active.Remove(node);
-            }
-
-            Visit(source);
-        }
-
-        private static void ValidateAstTree(AST source) {
-            switch (source) {
-                case Module module:
-                    ValidateStatements(module.body);
-                    break;
-                case Interactive interactive:
-                    ValidateStatements(interactive.body);
-                    break;
-                case Expression expression:
-                    ValidateExpr(expression.body, expectedContext: Load.Instance);
-                    break;
-            }
-        }
-
-        private static void ValidateStatements(PythonList statements) {
-            for (int i = 0; i < statements.Count; i++) {
-                if (statements[i] is not stmt statement) {
-                    throw InvalidAst("None disallowed");
-                }
-                ValidateStatement(statement);
-            }
-        }
-
-        private static void ValidateStatement(stmt statement) {
-            switch (statement) {
-                case FunctionDef function:
-                    ValidateBody(function.body, "FunctionDef");
-                    ValidateArguments(function.args);
-                    ValidateExprList(function.decorator_list);
-                    ValidateExpr(function.returns, Load.Instance);
-                    break;
-                case AsyncFunctionDef function:
-                    ValidateBody(function.body, "AsyncFunctionDef");
-                    ValidateArguments(function.args);
-                    ValidateExprList(function.decorator_list);
-                    ValidateExpr(function.returns, Load.Instance);
-                    break;
-                case ClassDef @class:
-                    ValidateBody(@class.body, "ClassDef");
-                    ValidateExprList(@class.bases);
-                    foreach (object item in @class.keywords) {
-                        ValidateKeyword(item);
-                    }
-                    ValidateExprList(@class.decorator_list);
-                    break;
-                case Return @return:
-                    ValidateExpr(@return.value);
-                    break;
-                case Delete delete:
-                    RequireNonEmpty(delete.targets, "empty targets on Delete");
-                    ValidateTargets(delete.targets, Del.Instance, "Del");
-                    break;
-                case Assign assign:
-                    RequireNonEmpty(assign.targets, "empty targets on Assign");
-                    ValidateTargets(assign.targets, Store.Instance, "Store");
-                    ValidateExpr(assign.value, Load.Instance);
-                    break;
-                case AnnAssign annAssign:
-                    ValidateExpr(
-                        annAssign.target,
-                        Store.Instance,
-                        "Store");
-                    ValidateExpr(annAssign.annotation, Load.Instance);
-                    ValidateExpr(annAssign.value, Load.Instance);
-                    break;
-                case AugAssign augAssign:
-                    ValidateExpr(
-                        augAssign.target,
-                        Store.Instance,
-                        "Store");
-                    ValidateExpr(augAssign.value, Load.Instance);
-                    break;
-                case For @for:
-                    ValidateBody(@for.body, "For");
-                    ValidateExpr(
-                        @for.target,
-                        Store.Instance,
-                        "Store");
-                    ValidateExpr(@for.iter, Load.Instance);
-                    ValidateStatements(@for.orelse);
-                    break;
-                case AsyncFor @for:
-                    ValidateBody(@for.body, "AsyncFor");
-                    ValidateExpr(
-                        @for.target,
-                        Store.Instance,
-                        "Store");
-                    ValidateExpr(@for.iter, Load.Instance);
-                    ValidateStatements(@for.orelse);
-                    break;
-                case While @while:
-                    ValidateBody(@while.body, "While");
-                    ValidateExpr(@while.test, Load.Instance);
-                    ValidateStatements(@while.orelse);
-                    break;
-                case If @if:
-                    ValidateBody(@if.body, "If");
-                    ValidateExpr(@if.test, Load.Instance);
-                    ValidateStatements(@if.orelse);
-                    break;
-                case With @with:
-                    RequireNonEmpty(@with.items, "empty items on With");
-                    ValidateBody(@with.body, "With");
-                    ValidateWithItems(@with.items);
-                    break;
-                case AsyncWith @with:
-                    RequireNonEmpty(@with.items, "empty items on AsyncWith");
-                    ValidateBody(@with.body, "AsyncWith");
-                    ValidateWithItems(@with.items);
-                    break;
-                case Raise raise:
-                    if (raise.exc is null && raise.cause is not null) {
-                        throw InvalidAst(
-                            "Raise with cause but no exception");
-                    }
-                    ValidateExpr(raise.exc, Load.Instance);
-                    ValidateExpr(raise.cause, Load.Instance);
-                    break;
-                case Try @try:
-                    ValidateTry(
-                        @try.body,
-                        @try.handlers,
-                        @try.orelse,
-                        @try.finalbody,
-                        "Try");
-                    break;
-                case TryStar @try:
-                    ValidateTry(
-                        @try.body,
-                        @try.handlers,
-                        @try.orelse,
-                        @try.finalbody,
-                        "TryStar");
-                    break;
-                case Assert assert:
-                    ValidateExpr(assert.test, Load.Instance);
-                    ValidateExpr(assert.msg, Load.Instance);
-                    break;
-                case Import import:
-                    RequireNonEmpty(import.names, "empty names on Import");
-                    break;
-                case ImportFrom importFrom:
-                    if (importFrom.level < 0) {
-                        throw InvalidAst("Negative ImportFrom level");
-                    }
-                    RequireNonEmpty(
-                        importFrom.names,
-                        "empty names on ImportFrom");
-                    foreach (object item in importFrom.names) {
-                        if (item is alias importAlias) {
-                            importAlias.GetLocation(
-                                out int? aliasLine,
-                                out int? aliasColumn,
-                                out _,
-                                out _);
-                            if (aliasLine is null
-                                || aliasColumn is null) {
-                                throw InvalidAst(
-                                    "invalid integer value: None");
-                            }
-                        }
-                    }
-                    break;
-                case Global global:
-                    RequireNonEmpty(global.names, "empty names on Global");
-                    break;
-                case Nonlocal nonlocal:
-                    RequireNonEmpty(
-                        nonlocal.names,
-                        "empty names on Nonlocal");
-                    break;
-                case Expr expression:
-                    ValidateExpr(expression.value, Load.Instance);
-                    break;
-                case Match match:
-                    ValidateExpr(match.subject, Load.Instance);
-                    foreach (object item in match.cases) {
-                        if (item is not match_case matchCase) {
-                            throw InvalidAst("None disallowed");
-                        }
-                        if (matchCase.pattern is null) {
-                            throw InvalidAst(
-                                "field 'pattern' is required for match_case");
-                        }
-                        ValidatePattern(matchCase.pattern);
-                        ValidateExpr(matchCase.guard, Load.Instance);
-                        ValidateStatements(matchCase.body);
-                    }
-                    break;
-                case TypeAlias typeAlias:
-                    ValidateExpr(
-                        typeAlias.name,
-                        Store.Instance,
-                        "Store");
-                    ValidateExpr(typeAlias.value, Load.Instance);
-                    break;
-            }
-        }
-
-        private static void ValidateTry(
-            PythonList body,
-            PythonList handlers,
-            PythonList orelse,
-            PythonList finalBody,
-            string name) {
-            ValidateBody(body, name);
-            foreach (object item in handlers) {
-                if (item is not ExceptHandler handler) {
-                    throw InvalidAst("None disallowed");
-                }
-                ValidateBody(handler.body, "ExceptHandler");
-                ValidateExpr(handler.type, Load.Instance);
-            }
-            if (handlers.Count == 0 && finalBody.Count == 0) {
-                throw InvalidAst(
-                    name + " has neither except handlers nor finalbody");
-            }
-            if (handlers.Count == 0 && orelse.Count != 0) {
-                throw InvalidAst(
-                    name + " has orelse but no except handlers");
-            }
-            ValidateStatements(orelse);
-            ValidateStatements(finalBody);
-        }
-
-        private static void ValidateWithItems(PythonList items) {
-            foreach (object item in items) {
-                if (item is not withitem withItem) {
-                    throw InvalidAst("None disallowed");
-                }
-                ValidateExpr(withItem.context_expr, Load.Instance);
-                ValidateExpr(
-                    withItem.optional_vars,
-                    Store.Instance,
-                    "Store");
-            }
-        }
-
-        private static void ValidateArguments(arguments arguments) {
-            if (arguments is null) {
-                throw InvalidAst("None disallowed");
-            }
-            ValidateArgList(arguments.posonlyargs);
-            ValidateArgList(arguments.args);
-            ValidateArgList(arguments.kwonlyargs);
-            ValidateArg(arguments.vararg, allowNull: true);
-            ValidateArg(arguments.kwarg, allowNull: true);
-            int positionalCount =
-                arguments.posonlyargs.Count + arguments.args.Count;
-            if (arguments.defaults.Count > positionalCount) {
-                throw InvalidAst(
-                    "more positional defaults than args");
-            }
-            if (arguments.kw_defaults.Count != arguments.kwonlyargs.Count) {
-                throw InvalidAst(
-                    "length of kwonlyargs is not the same as kw_defaults");
-            }
-            ValidateExprList(arguments.defaults, allowNull: true);
-            foreach (object item in arguments.kw_defaults) {
-                if (item is null) {
-                    continue;
-                }
-                ValidateExpr(item, Load.Instance);
-            }
-        }
-
-        private static void ValidateArgList(PythonList args) {
-            foreach (object item in args) {
-                ValidateArg(item, allowNull: false);
-            }
-        }
-
-        private static void ValidateArg(object item, bool allowNull) {
-            if (item is null) {
-                if (allowNull) {
-                    return;
-                }
-                throw InvalidAst("None disallowed");
-            }
-            if (item is not ArgType arg) {
-                throw InvalidAst("None disallowed");
-            }
-            ValidateExpr(arg.annotation, Load.Instance);
-        }
-
-        private static void ValidateKeyword(object item) {
-            if (item is not keyword keyword) {
-                throw InvalidAst("None disallowed");
-            }
-            ValidateExpr(keyword.value, Load.Instance);
-        }
-
-        private static void ValidateExprList(
-            PythonList values,
-            bool allowNull = false) {
-            foreach (object item in values) {
-                if (item is null && !allowNull) {
-                    throw InvalidAst("None disallowed");
-                }
-                ValidateExpr(item, Load.Instance);
-            }
-        }
-
-        private static void ValidateTargets(
-            PythonList targets,
-            expr_context context,
-            string contextName) {
-            foreach (object item in targets) {
-                if (item is null) {
-                    throw InvalidAst("None disallowed");
-                }
-                ValidateExpr(item, context, contextName);
-            }
-        }
-
-        private static void ValidateExpr(
-            object value,
-            expr_context expectedContext = null,
-            string contextName = "Load") {
-            if (value is null) {
-                return;
-            }
-            if (value is not expr expression) {
-                throw InvalidAst("None disallowed");
-            }
-
-            if (expression is Name or Attribute
-                or Subscript or List or Tuple or Starred) {
-                expr_context actualContext = expression switch {
-                    Name name => name.ctx,
-                    Attribute attribute => attribute.ctx,
-                    Subscript subscript => subscript.ctx,
-                    List list => list.ctx,
-                    Tuple tuple => tuple.ctx,
-                    Starred starred => starred.ctx,
-                    _ => null
-                };
-                if (expectedContext is not null
-                    && actualContext?.GetType() != expectedContext.GetType()) {
-                    throw InvalidAst(
-                        "expression must have " + contextName + " context");
-                }
-                if (actualContext is null) {
-                    throw InvalidAst("expression must have " + contextName + " context");
-                }
-            } else if (expectedContext is Store or Del) {
-                throw InvalidAst(
-                    "expression which can't be assigned to in "
-                    + contextName + " context");
-            }
-
-            switch (expression) {
-                case Constant constant:
-                    if (!constant._isParsedAst
-                        && FindInvalidConstantValue(
-                            constant.value,
-                            out object invalidConstant)) {
-                        throw PythonOps.TypeError(
-                            "got an invalid type in Constant: {0}",
-                            PythonOps.GetPythonTypeName(invalidConstant));
-                    }
-                    break;
-                case BoolOp boolean:
-                    if (boolean.values.Count < 2) {
-                        throw InvalidAst("BoolOp with less than 2 values");
-                    }
-                    ValidateExprList(boolean.values);
-                    break;
-                case BinOp binary:
-                    ValidateExpr(binary.left, Load.Instance);
-                    ValidateExpr(binary.right, Load.Instance);
-                    break;
-                case UnaryOp unary:
-                    ValidateExpr(unary.operand, Load.Instance);
-                    break;
-                case Lambda lambda:
-                    ValidateArguments(lambda.args);
-                    ValidateExpr(lambda.body, Load.Instance);
-                    break;
-                case IfExp ifExp:
-                    ValidateExpr(ifExp.test, Load.Instance);
-                    ValidateExpr(ifExp.body, Load.Instance);
-                    ValidateExpr(ifExp.orelse, Load.Instance);
-                    break;
-                case Dict dict:
-                    if (dict.keys.Count != dict.values.Count) {
-                        throw InvalidAst(
-                            "Dict keys and values must have the same number of keys as values");
-                    }
-                    foreach (object key in dict.keys) {
-                        ValidateExpr(key, Load.Instance);
-                    }
-                    ValidateExprList(dict.values);
-                    break;
-                case Set set:
-                    ValidateExprList(set.elts);
-                    break;
-                case List list:
-                    ValidateTargetsOrExprs(list.elts, list.ctx);
-                    break;
-                case Tuple tuple:
-                    ValidateTargetsOrExprs(tuple.elts, tuple.ctx);
-                    break;
-                case Starred starred:
-                    ValidateExpr(
-                        starred.value,
-                        starred.ctx,
-                        starred.ctx is Store
-                            ? "Store"
-                            : starred.ctx is Del
-                                ? "Del"
-                                : "Load");
-                    break;
-                case Attribute attribute:
-                    ValidateExpr(attribute.value, Load.Instance);
-                    break;
-                case Subscript subscript:
-                    ValidateExpr(subscript.value, Load.Instance);
-                    ValidateExpr(subscript.slice, Load.Instance);
-                    break;
-                case Slice slice:
-                    ValidateExpr(slice.lower, Load.Instance);
-                    ValidateExpr(slice.upper, Load.Instance);
-                    ValidateExpr(slice.step, Load.Instance);
-                    break;
-                case Call call:
-                    ValidateExpr(call.func, Load.Instance);
-                    ValidateExprList(call.args);
-                    foreach (object item in call.keywords) {
-                        ValidateKeyword(item);
-                    }
-                    break;
-                case Compare compare:
-                    if (compare.comparators.Count == 0) {
-                        throw InvalidAst("Compare has no comparators");
-                    }
-                    if (compare.ops.Count != compare.comparators.Count) {
-                        throw InvalidAst(
-                            "Compare has different number of comparators and operands");
-                    }
-                    ValidateExpr(compare.left, Load.Instance);
-                    ValidateExprList(compare.comparators);
-                    break;
-                case ListComp comp:
-                    ValidateComprehensions(comp.generators);
-                    ValidateExpr(comp.elt, Load.Instance);
-                    break;
-                case SetComp comp:
-                    ValidateComprehensions(comp.generators);
-                    ValidateExpr(comp.elt, Load.Instance);
-                    break;
-                case DictComp comp:
-                    ValidateComprehensions(comp.generators);
-                    ValidateExpr(comp.key, Load.Instance);
-                    ValidateExpr(comp.value, Load.Instance);
-                    break;
-                case GeneratorExp comp:
-                    ValidateComprehensions(comp.generators);
-                    ValidateExpr(comp.elt, Load.Instance);
-                    break;
-                case Yield yield:
-                    ValidateExpr(yield.value, Load.Instance);
-                    break;
-                case YieldFrom yieldFrom:
-                    ValidateExpr(yieldFrom.value, Load.Instance);
-                    break;
-                case Await await:
-                    ValidateExpr(await.value, Load.Instance);
-                    break;
-                case JoinedStr joined:
-                    ValidateExprList(joined.values);
-                    break;
-                case FormattedValue formatted:
-                    ValidateExpr(formatted.value, Load.Instance);
-                    ValidateExpr(formatted.format_spec, Load.Instance);
-                    break;
-            }
-        }
-
-        private static void ValidateTargetsOrExprs(
-            PythonList values,
-            expr_context context) {
-            foreach (object item in values) {
-                if (item is null) {
-                    throw InvalidAst("None disallowed");
-                }
-                ValidateExpr(
-                    item,
-                    context is Store
-                        ? Store.Instance
-                        : context is Del
-                            ? Del.Instance
-                            : Load.Instance,
-                    context is Store
-                        ? "Store"
-                        : context is Del
-                            ? "Del"
-                            : "Load");
-            }
-        }
-
-        private static void ValidateComprehensions(PythonList generators) {
-            if (generators.Count == 0) {
-                throw InvalidAst("comprehension with no generators");
-            }
-            foreach (object item in generators) {
-                if (item is not comprehension comprehension) {
-                    throw InvalidAst("None disallowed");
-                }
-                ValidateExpr(
-                    comprehension.target,
-                    Store.Instance,
-                    "Store");
-                ValidateExpr(comprehension.iter, Load.Instance);
-                ValidateExprList(comprehension.ifs);
-            }
-        }
-
-        private static void ValidatePattern(
-            pattern pattern,
-            bool allowStar = false) {
-            if (pattern is null) {
-                throw InvalidAst("None disallowed");
-            }
-            switch (pattern) {
-                case MatchValue value:
-                    if (!IsLiteralPattern(value.value)) {
-                        throw InvalidAst("invalid pattern");
-                    }
-                    break;
-                case MatchSingleton singleton:
-                    if (singleton.value is not null
-                        && singleton.value is not bool) {
-                        throw InvalidAst("invalid MatchSingleton value");
-                    }
-                    break;
-                case MatchSequence sequence:
-                    bool foundStar = false;
-                    foreach (object item in sequence.patterns) {
-                        if (item is not pattern nested) {
-                            throw InvalidAst("None disallowed");
-                        }
-                        if (nested is MatchStar) {
-                            if (foundStar) {
-                                throw InvalidAst(
-                                    "multiple starred patterns");
-                            }
-                            foundStar = true;
-                        }
-                        ValidatePattern(
-                            nested,
-                            allowStar: nested is MatchStar);
-                    }
-                    break;
-                case MatchMapping mapping:
-                    if (mapping.keys.Count != mapping.patterns.Count) {
-                        throw InvalidAst(
-                            "MatchMapping keys and patterns must have the same length");
-                    }
-                    foreach (object key in mapping.keys) {
-                        if (!IsLiteralPattern(key)) {
-                            throw InvalidAst("invalid mapping key");
-                        }
-                    }
-                    foreach (object item in mapping.patterns) {
-                        ValidatePattern(item as pattern);
-                    }
-                    ValidateCaptureName(mapping.rest);
-                    break;
-                case MatchClass @class:
-                    if (!IsClassPatternTarget(@class.cls)) {
-                        throw InvalidAst("invalid class pattern");
-                    }
-                    if (@class.kwd_attrs.Count != @class.kwd_patterns.Count) {
-                        throw InvalidAst(
-                            "MatchClass keyword attributes and patterns must have the same length");
-                    }
-                    foreach (object item in @class.patterns) {
-                        if (item is MatchStar
-                            || item is not pattern classPattern) {
-                            throw InvalidAst("invalid class pattern");
-                        }
-                        ValidatePattern(classPattern);
-                    }
-                    foreach (object item in @class.kwd_attrs) {
-                        ValidateIdentifierValue(item);
-                    }
-                    foreach (object item in @class.kwd_patterns) {
-                        if (item is MatchStar) {
-                            throw InvalidAst("invalid class pattern");
-                        }
-                        ValidatePattern(item as pattern);
-                    }
-                    break;
-                case MatchStar star:
-                    if (!allowStar) {
-                        throw InvalidAst(
-                            "MatchStar is only valid in a sequence pattern");
-                    }
-                    ValidateCaptureName(star.name);
-                    break;
-                case MatchAs @as:
-                    ValidateCaptureName(@as.name);
-                    if (@as.pattern is not null) {
-                        ValidatePattern(@as.pattern);
-                    }
-                    break;
-                case MatchOr or:
-                    if (or.patterns.Count < 2) {
-                        throw InvalidAst(
-                            "MatchOr requires at least 2 patterns");
-                    }
-                    foreach (object item in or.patterns) {
-                        ValidatePattern(item as pattern);
-                    }
-                    for (int i = 0; i < or.patterns.Count - 1; i++) {
-                        if (IsIrrefutablePattern(or.patterns[i] as pattern)) {
-                            throw InvalidAst(
-                                "irrefutable pattern is not allowed here");
-                        }
-                    }
-                    break;
-            }
-        }
-
-        private static bool IsLiteralPattern(object value) {
-            if (value is Constant constant) {
-                return constant.value is not null
-                    && constant.value is not bool
-                    && constant.value is not IronPython.Runtime.Types.Ellipsis
-                    && constant.value is not PythonTuple
-                    && constant.value is not FrozenSetCollection;
-            }
-            if (value is Attribute attribute) {
-                return IsLoadNameOrAttribute(attribute);
-            }
-            if (value is BinOp binary) {
-                return IsLiteralPattern(binary.left)
-                    && IsLiteralPattern(binary.right)
-                    && binary.op is Add or Sub;
-            }
-            if (value is UnaryOp unary) {
-                return IsLiteralPattern(unary.operand)
-                    && unary.op is UAdd or USub;
-            }
-            return false;
-        }
-
-        private static bool IsClassPatternTarget(object value) {
-            return value is Name { ctx: Load }
-                || value is Attribute attribute
-                    && IsLoadNameOrAttribute(attribute);
-        }
-
-        private static bool IsLoadNameOrAttribute(expr value) =>
-            value switch {
-                Name name => name.ctx is Load,
-                Attribute attribute => attribute.ctx is Load
-                    && IsLoadNameOrAttribute(attribute.value),
-                _ => false
-            };
-
-        private static bool IsIrrefutablePattern(pattern pattern) =>
-            pattern is MatchAs { pattern: null };
-
-        private static void ValidateCaptureName(string name) {
-            if (name is not null) {
-                ValidateIdentifierValue(name);
-            }
-        }
-
-        private static void ValidateIdentifierValue(object value) {
-            if (value is not string name
-                || name is "_" or "True" or "False" or "None") {
-                throw InvalidAst("invalid identifier");
-            }
-        }
-
-        private static void ValidateBody(PythonList body, string name) {
-            if (body.Count == 0) {
-                throw InvalidAst("empty body on " + name);
-            }
-            ValidateStatements(body);
-        }
-
-        private static void RequireNonEmpty(
-            PythonList values,
-            string message) {
-            if (values.Count == 0) {
-                throw InvalidAst(message);
-            }
-        }
-
-        internal static Exception InvalidAst(string message) =>
-            PythonOps.ValueError(message);
 
         internal static AST BuildAst(
             CodeContext context,
             SourceUnit sourceUnit,
+            string sourceCode,
             PythonCompilerOptions opts,
             string mode,
-            int optimizeLevel = -1,
-            int featureVersion = -1,
-            bool typeComments = false) {
+            bool typeComments = false,
+            int optimize = 0,
+            string moduleName = null,
+            bool optimizedAst = false,
+            bool? sourceIsAscii = null) {
             using (Parser parser = Parser.CreateParser(
                 new CompilerContext(sourceUnit, opts, ThrowingErrorSink.Default),
-                (PythonOptions)context.LanguageContext.Options)) {
+                (PythonOptions)context.LanguageContext.Options,
+                sourceCode)) {
 
-                string sourceText = sourceUnit.GetCode() ?? string.Empty;
-                if (featureVersion >= 0) {
-                    ValidatePep758Source(
-                        sourceText,
-                        featureVersion);
-                }
-                AST ast = ConvertPublicAst(
-                    parser.ParsePublicAst(mode, featureVersion));
-                ApplyConstantKinds(ast, sourceText);
-                if (featureVersion >= 0) {
-                    ValidateFeatureVersion(ast, featureVersion);
-                }
-                if (typeComments
-                    && ast is Module module) {
-                    AddTypeIgnores(
-                        module,
-                        sourceText);
-                }
-                NormalizeAstSpansRecursive(
-                    ast,
-                    sourceText,
-                    GetLineStarts(sourceText));
-                if (optimizeLevel > 0) {
-                    OptimizeAst(ast, optimizeLevel);
-                }
-                return ast;
-            }
-        }
-
-        internal static AST OptimizeAst(AST node, int optimizeLevel) {
-            foreach (object field in node._fields.ToArray()) {
-                if (field is not string name
-                    || !node.TryGetFieldValue(name, out object value)) {
-                    continue;
-                }
-                if (value is AST child) {
-                    AST optimizedChild = OptimizeAst(
-                        child,
-                        optimizeLevel);
-                    if (!ReferenceEquals(child, optimizedChild)) {
-                        node.SetFieldValue(
-                            DefaultContext.Default,
-                            name,
-                            optimizedChild);
+                parser.AllowTopLevelAwait = true;
+                parser.AllowTopLevelFlowControl = true;
+                PythonAst ast = parser.ParseFile(true);
+                PythonAst previousParent = _conversionGlobalParent;
+                string previousSource = _conversionSource;
+                bool previousSourceIsAscii =
+                    _conversionSourceIsAscii;
+                _conversionGlobalParent = ast;
+                _conversionSource = sourceCode;
+                _conversionSourceIsAscii =
+                    sourceIsAscii
+                    ?? Ascii.IsValid(_conversionSource);
+                IdentifierNormalizationCache ??=
+                    new Dictionary<string, string>(
+                        StringComparer.Ordinal);
+                try {
+                    WarnSyntaxWarnings(
+                        sourceUnit,
+                        _conversionSource,
+                        moduleName);
+                    AST result = ConvertToAST(ast, mode);
+                    NormalizeUtf8StringLocations(
+                        result);
+                    if (typeComments && result is Module module) {
+                        module.type_ignores = ParseTypeIgnores(
+                            sourceCode);
                     }
-                } else if (value is PythonList list) {
-                    for (int i = 0; i < list.Count; i++) {
-                        if (list[i] is AST item) {
-                            list[i] = OptimizeAst(
-                                item,
-                                optimizeLevel);
-                        }
+                    if (optimize > 0 || optimizedAst) {
+                        AstOptimizer.Optimize(
+                            result,
+                            optimize,
+                            optimizedAst);
                     }
-                }
-            }
-
-            if (node is UnaryOp unary
-                && unary.operand is Constant unaryConstant
-                && IsFoldedNumber(unaryConstant.value)) {
-                object value = unary.op is USub
-                    ? PythonOps.Negate(unaryConstant.value)
-                    : unaryConstant.value;
-                return CreateFoldedConstant(node, value);
-            }
-
-            if (node is BinOp binary
-                && TryFoldBinary(binary, out object foldedValue)) {
-                return CreateFoldedConstant(node, foldedValue);
-            }
-
-            if (node is BinOp formatting
-                && formatting.op is Mod
-                && formatting.left is Constant
-                    {
-                        value: "%s"
-                    }
-                && formatting.right is Tuple
-                    {
-                        elts.Count: 1
-                    } tuple) {
-                var formattedValue = new FormattedValue(
-                    (expr)tuple.elts[0],
-                    115,
-                    null);
-                CopyLocation(formattedValue, tuple.elts[0] as AST);
-                var joined = new JoinedStr();
-                joined.values = new PythonList {
-                    formattedValue
-                };
-                CopyLocation(joined, node);
-                return joined;
-            }
-
-            if (node is Name { id: "__debug__" }) {
-                return CreateFoldedConstant(node, false);
-            }
-
-            if (optimizeLevel >= 2) {
-                RemoveDocstring(node);
-            }
-            return node;
-        }
-
-        private static void ApplyConstantKinds(
-            AST node,
-            string source) {
-            if (node is Constant { value: string } constant) {
-                constant.GetLocation(
-                    out int? line,
-                    out int? column,
-                    out _,
-                    out _);
-                if (line is int lineNumber
-                    && column is int columnOffset) {
-                    string[] lines = source.Split(
-                        new[] { "\r\n", "\n", "\r" },
-                        StringSplitOptions.None);
-                    if (lineNumber > 0
-                        && lineNumber <= lines.Length
-                        && columnOffset >= 0
-                        && columnOffset < lines[lineNumber - 1].Length
-                        && lines[lineNumber - 1][columnOffset]
-                            is 'u' or 'U') {
-                        constant.kind = "u";
-                        constant.__dict__["kind"] = "u";
-                    }
-                }
-            }
-            foreach (object field in node._fields) {
-                if (field is not string name
-                    || !node.TryGetFieldValue(name, out object value)) {
-                    continue;
-                }
-                if (value is AST child) {
-                    ApplyConstantKinds(child, source);
-                } else if (value is IEnumerable values
-                    && value is not string
-                    && value is not byte[]) {
-                    foreach (object item in values) {
-                        if (item is AST itemNode) {
-                            ApplyConstantKinds(itemNode, source);
-                        }
-                    }
+                    return result;
+                } finally {
+                    _conversionGlobalParent = previousParent;
+                    _conversionSource = previousSource;
+                    _conversionSourceIsAscii =
+                        previousSourceIsAscii;
                 }
             }
         }
 
-        private static void AddTypeIgnores(
-            Module module,
-            string source) {
-            string[] lines = source.Split(
-                new[] { "\r\n", "\n", "\r" },
-                StringSplitOptions.None);
+        internal static AST OptimizeAst(
+            AST source,
+            int optimizeLevel,
+            bool optimizedAst = false) {
+            if (optimizeLevel > 0 || optimizedAst) {
+                AstOptimizer.Optimize(
+                    source,
+                    optimizeLevel,
+                    optimizedAst);
+            }
+            return source;
+        }
+
+        private static PythonList ParseTypeIgnores(string source) {
+            PythonList typeIgnores = new();
+            string[] lines = source.Split('\n');
             for (int i = 0; i < lines.Length; i++) {
-                const string marker = "# type: ignore";
-                int comment = lines[i].IndexOf(
-                    marker,
-                    StringComparison.Ordinal);
+                string line = lines[i].TrimEnd('\r');
+                int comment = line.IndexOf('#');
                 if (comment < 0) {
                     continue;
                 }
-                string tag = lines[i]
-                    .Substring(comment + marker.Length)
-                    .Trim();
-                module.type_ignores.Add(
-                    new TypeIgnore(i + 1, tag));
-            }
-        }
 
-        private static void ValidateFeatureVersion(
-            AST node,
-            int featureVersion) {
-            switch (node) {
-                case NamedExpr when featureVersion < 8:
-                    throw PythonOps.SyntaxError(
-                        "assignment expressions require Python 3.8");
-                case Match when featureVersion < 10:
-                    throw PythonOps.SyntaxError(
-                        "match statements require Python 3.10");
-                case TryStar when featureVersion < 11:
-                    throw PythonOps.SyntaxError(
-                        "exception groups require Python 3.11");
-                case TypeAlias when featureVersion < 12:
-                    throw PythonOps.SyntaxError(
-                        "type alias statements require Python 3.12");
-                case TemplateStr when featureVersion < 14:
-                case Interpolation when featureVersion < 14:
-                    throw PythonOps.SyntaxError(
-                        "template strings require Python 3.14");
-                case FunctionDef function:
-                    if (function.type_params.Count != 0
-                        && featureVersion < 12) {
-                        throw PythonOps.SyntaxError(
-                            "type parameters require Python 3.12");
-                    }
-                    ValidatePositionalOnlyVersion(
-                        function.args,
-                        featureVersion);
-                    break;
-                case AsyncFunctionDef function:
-                    if (function.type_params.Count != 0
-                        && featureVersion < 12) {
-                        throw PythonOps.SyntaxError(
-                            "type parameters require Python 3.12");
-                    }
-                    ValidatePositionalOnlyVersion(
-                        function.args,
-                        featureVersion);
-                    break;
-                case ClassDef @class:
-                    if (@class.type_params.Count != 0
-                        && featureVersion < 12) {
-                        throw PythonOps.SyntaxError(
-                            "type parameters require Python 3.12");
-                    }
-                    break;
-                case Lambda lambda:
-                    ValidatePositionalOnlyVersion(
-                        lambda.args,
-                        featureVersion);
-                    break;
-                case TypeVar { default_value: not null }
-                    when featureVersion < 13:
-                case ParamSpec { default_value: not null }
-                    when featureVersion < 13:
-                case TypeVarTuple { default_value: not null }
-                    when featureVersion < 13:
-                    throw PythonOps.SyntaxError(
-                        "type parameter defaults require Python 3.13");
-            }
-
-            foreach (object field in node._fields) {
-                if (field is not string name
-                    || !node.TryGetFieldValue(name, out object value)) {
+                string text = line.Substring(comment + 1).TrimStart();
+                const string prefix = "type:";
+                if (!text.StartsWith(prefix, StringComparison.Ordinal)) {
                     continue;
                 }
-                if (value is AST child) {
-                    ValidateFeatureVersion(child, featureVersion);
-                } else if (value is IEnumerable values
-                    && value is not string
-                    && value is not byte[]) {
-                    foreach (object item in values) {
-                        if (item is AST itemNode) {
-                            ValidateFeatureVersion(
-                                itemNode,
-                                featureVersion);
-                        }
-                    }
-                }
-            }
-        }
 
-        private static void ValidatePositionalOnlyVersion(
-            arguments arguments,
-            int featureVersion) {
-            if (featureVersion < 8
-                && arguments.posonlyargs.Count != 0) {
-                throw PythonOps.SyntaxError(
-                    "positional-only parameters require Python 3.8");
-            }
-        }
-
-        private static void ValidatePep758Source(
-            string source,
-            int featureVersion) {
-            if (featureVersion >= 14) {
-                return;
-            }
-            string[] lines = source.Split(
-                new[] { "\r\n", "\n", "\r" },
-                StringSplitOptions.None);
-            foreach (string line in lines) {
-                string trimmed = line.TrimStart();
-                if (!trimmed.StartsWith(
-                    "except",
-                    StringComparison.Ordinal)) {
+                text = text.Substring(prefix.Length).TrimStart();
+                const string ignore = "ignore";
+                if (!text.StartsWith(ignore, StringComparison.Ordinal)) {
                     continue;
                 }
-                int colon = trimmed.IndexOf(':');
-                string header = colon < 0
-                    ? trimmed
-                    : trimmed.Substring(0, colon);
-                int comma = header.IndexOf(',');
-                int openParen = header.IndexOf('(');
-                if (comma >= 0
-                    && (openParen < 0 || comma < openParen)) {
-                    throw PythonOps.SyntaxError(
-                        "multiple unparenthesized exception types require Python 3.14");
-                }
-            }
-        }
 
-        private static void NormalizeAstSpansRecursive(
-            AST node,
-            string source,
-            int[] lineStarts) {
-            foreach (object field in node._fields) {
-                if (field is not string name
-                    || !node.TryGetFieldValue(name, out object value)) {
-                    continue;
-                }
-                if (value is AST child) {
-                    NormalizeAstSpansRecursive(
-                        child,
-                        source,
-                        lineStarts);
-                } else if (value is IEnumerable values
-                    && value is not string
-                    && value is not byte[]) {
-                    foreach (object item in values) {
-                        if (item is AST itemNode) {
-                            NormalizeAstSpansRecursive(
-                                itemNode,
-                                source,
-                                lineStarts);
-                        }
-                    }
-                }
+                string tag = text.Substring(ignore.Length).Trim();
+                typeIgnores.AddNoLock(new TypeIgnore(i + 1, tag));
             }
-            NormalizeAstSpan(node);
-            NormalizeAstSpanFromSource(
-                node,
-                source,
-                lineStarts);
-            if (node is Constant constant
-                && constant._isParsedAst
-                && constant.value is PythonList bytes
-                && bytes.All(item =>
-                    Converter.TryConvertToInt32(
-                        item,
-                        out int intValue)
-                    && intValue >= 0
-                    && intValue <= 255)) {
-                var converted = new IronPython.Runtime.Bytes(
-                    bytes.Select(item => {
-                        Converter.TryConvertToInt32(
-                            item,
-                            out int intValue);
-                        return checked((byte)intValue);
-                    }));
-                constant.value = converted;
-                constant.__dict__["value"] = converted;
-            }
-        }
-
-        private static bool TryFoldBinary(
-            BinOp binary,
-            out object value) {
-            value = null;
-            if (binary.left is not Constant left
-                || binary.right is not Constant right
-                || !IsFoldedNumber(left.value)
-                || !IsFoldedNumber(right.value)) {
-                return false;
-            }
-
-            if (left.value is Complex || right.value is Complex) {
-                Complex leftValue = ToComplex(left.value);
-                Complex rightValue = ToComplex(right.value);
-                value = binary.op switch {
-                    Add => leftValue + rightValue,
-                    Sub => leftValue - rightValue,
-                    _ => null
-                };
-                return value is not null;
-            }
-
-            if (left.value is double || right.value is double) {
-                double leftValue = Convert.ToDouble(left.value);
-                double rightValue = Convert.ToDouble(right.value);
-                value = binary.op switch {
-                    Add => leftValue + rightValue,
-                    Sub => leftValue - rightValue,
-                    _ => null
-                };
-                return value is not null;
-            }
-
-            BigInteger leftInteger = ToBigInteger(left.value);
-            BigInteger rightInteger = ToBigInteger(right.value);
-            value = binary.op switch {
-                Add => leftInteger + rightInteger,
-                Sub => leftInteger - rightInteger,
-                _ => null
-            };
-            return value is not null;
-        }
-
-        private static bool IsFoldedNumber(object value) =>
-            value is int or BigInteger or double or Complex;
-
-        private static BigInteger ToBigInteger(object value) =>
-            value is BigInteger integer
-                ? integer
-                : new BigInteger(Convert.ToInt64(value));
-
-        private static Complex ToComplex(object value) =>
-            value is Complex complex
-                ? complex
-                : new Complex(Convert.ToDouble(value), 0);
-
-        private static Constant CreateFoldedConstant(
-            AST location,
-            object value) {
-            var result = new Constant(value);
-            CopyLocation(result, location);
-            return result;
-        }
-
-        private static void CopyLocation(AST target, AST source) {
-            if (source is null) {
-                return;
-            }
-            source.GetLocation(
-                out int? line,
-                out int? column,
-                out int? endLine,
-                out int? endColumn);
-            if (line is not null) target.lineno = line.Value;
-            if (column is not null) target.col_offset = column.Value;
-            if (endLine is not null) target.end_lineno = endLine.Value;
-            if (endColumn is not null) target.end_col_offset = endColumn.Value;
-            if (line is not null) target.__dict__["lineno"] = line.Value;
-            if (column is not null) target.__dict__["col_offset"] = column.Value;
-            if (endLine is not null) target.__dict__["end_lineno"] = endLine.Value;
-            if (endColumn is not null) target.__dict__["end_col_offset"] = endColumn.Value;
-        }
-
-        private static void RemoveDocstring(AST node) {
-            PythonList body = node switch {
-                Module module => module.body,
-                FunctionDef function => function.body,
-                AsyncFunctionDef function => function.body,
-                ClassDef @class => @class.body,
-                _ => null
-            };
-            if (body is null
-                || body.Count == 0
-                || body[0] is not Expr
-                    {
-                        value: Constant
-                        {
-                            value: string
-                        }
-                    }) {
-                return;
-            }
-
-            AST docstring = body[0] as AST;
-            body.RemoveAt(0);
-            if (body.Count == 0) {
-                var pass = new Pass();
-                docstring.GetLocation(
-                    out int? line,
-                    out int? column,
-                    out _,
-                    out _);
-                if (line is not null) {
-                    pass.lineno = line.Value;
-                    pass.__dict__["lineno"] = line.Value;
-                    pass.end_lineno = line.Value;
-                    pass.__dict__["end_lineno"] = line.Value;
-                }
-                if (column is not null) {
-                    pass.col_offset = column.Value;
-                    pass.__dict__["col_offset"] = column.Value;
-                    pass.end_col_offset = column.Value + 4;
-                    pass.__dict__["end_col_offset"] = column.Value + 4;
-                }
-                body.Add(pass);
-            }
-        }
-
-        private static AST ConvertPublicAst(PublicAstNode node) {
-            string typeName = node.NodeKind == "arg"
-                ? nameof(ArgType)
-                : node.NodeKind;
-            Type targetType = typeof(_ast).GetNestedTypes()
-                .FirstOrDefault(type => type.Name == typeName);
-            if (targetType is null
-                || !typeof(AST).IsAssignableFrom(targetType)) {
-                throw PythonOps.TypeError(
-                    "unsupported AST node type: {0}",
-                    node.NodeKind);
-            }
-
-            var result = (AST)Activator.CreateInstance(
-                targetType,
-                nonPublic: true);
-            result._isParsedAst = true;
-            foreach (IronPython.Compiler.Syntax.Ast.AstFieldValue field
-                in node.GetFields()) {
-                result.SetFieldValue(
-                    DefaultContext.Default,
-                    field.Name,
-                    field.Name == "is_lazy"
-                        && field.Value is null
-                        && node.NodeKind is "Import" or "ImportFrom"
-                        ? 0
-                        : ConvertPublicAstValue(field.Value));
-            }
-            if (node.LineNumber is int lineNumber) {
-                result.lineno = lineNumber;
-                result.__dict__["lineno"] = lineNumber;
-            }
-            if (node.ColumnOffset is int columnOffset) {
-                result.col_offset = columnOffset;
-                result.__dict__["col_offset"] = columnOffset;
-            }
-            if (node.EndLineNumber is int endLineNumber) {
-                result.end_lineno = endLineNumber;
-                result.__dict__["end_lineno"] = endLineNumber;
-            }
-            if (node.EndColumnOffset is int endColumnOffset) {
-                result.end_col_offset = endColumnOffset;
-                result.__dict__["end_col_offset"] = endColumnOffset;
-            }
-            NormalizeAstSpan(result);
-            return result;
-        }
-
-        private static void NormalizeAstSpan(AST node) {
-            int? endLine = null;
-            int? endColumn = null;
-            foreach (object field in node._fields) {
-                if (field is not string name
-                    || !node.TryGetFieldValue(name, out object value)) {
-                    continue;
-                }
-                IncludeSpan(value, ref endLine, ref endColumn);
-            }
-
-            if (node is Attribute attribute) {
-                attribute.value.GetLocation(
-                    out _,
-                    out _,
-                    out int? valueLine,
-                    out int? valueColumn);
-                if (valueLine is not null && valueColumn is not null) {
-                    int attributeColumn = valueColumn.Value
-                        + 1
-                        + attribute.attr.Length;
-                    IncludeSpan(
-                        valueLine.Value,
-                        attributeColumn,
-                        ref endLine,
-                        ref endColumn);
-                }
-            } else if (node is Subscript subscript) {
-                subscript.slice.GetLocation(
-                    out int? sliceLine,
-                    out int? sliceColumn,
-                    out int? sliceEndLine,
-                    out int? sliceEndColumn);
-                subscript.value.GetLocation(
-                    out _,
-                    out _,
-                    out int? valueLine,
-                    out int? valueColumn);
-                node.GetLocation(
-                    out _,
-                    out _,
-                    out int? subscriptEndLine,
-                    out int? subscriptEndColumn);
-                int desiredEndColumn = subscript.slice is Slice
-                    ? Math.Max(
-                        endColumn ?? 0,
-                        subscriptEndColumn ?? 0)
-                    : (endColumn ?? 0) + 1;
-                node.end_lineno =
-                    subscriptEndLine ?? sliceEndLine ?? valueLine ?? 0;
-                node.end_col_offset = desiredEndColumn;
-                if (node.end_lineno is int nodeEndLine) {
-                    node.__dict__["end_lineno"] = nodeEndLine;
-                }
-                node.__dict__["end_col_offset"] = desiredEndColumn;
-                endLine = node.end_lineno;
-                endColumn = desiredEndColumn;
-                int bracketColumn = desiredEndColumn - 1;
-                int declaredSliceEndLine = subscript.slice.lineno;
-                subscript.slice.end_lineno = declaredSliceEndLine;
-                subscript.slice.end_col_offset = bracketColumn;
-                subscript.slice.__dict__["end_lineno"] = declaredSliceEndLine;
-                subscript.slice.__dict__["end_col_offset"] = bracketColumn;
-                if (valueLine is not null
-                    && valueColumn is not null) {
-                    if (subscript.slice is Slice) {
-                        int startColumn = valueColumn.Value + 1;
-                        subscript.slice.lineno = valueLine.Value;
-                        subscript.slice.col_offset = startColumn;
-                        subscript.slice.__dict__["lineno"] = valueLine.Value;
-                        subscript.slice.__dict__["col_offset"] = startColumn;
-                    }
-                }
-            }
-
-            if (node is TypeVarTuple typeVarTuple) {
-                SetNodeEnd(
-                    node,
-                    typeVarTuple.name.Length + 1,
-                    setAbsolute: false);
-            } else if (node is ParamSpec paramSpec) {
-                SetNodeEnd(
-                    node,
-                    paramSpec.name.Length + 2,
-                    setAbsolute: false);
-            }
-
-            if (node is keyword keyword) {
-                keyword.value.GetLocation(
-                    out int? valueLine,
-                    out int? valueColumn,
-                    out _,
-                    out _);
-                if (valueLine is not null && valueColumn is not null) {
-                    int startColumn = Math.Max(
-                        0,
-                        valueColumn.Value
-                            - (keyword.arg is null
-                                ? 2
-                                : keyword.arg.Length + 1));
-                    keyword.col_offset = startColumn;
-                    keyword.__dict__["col_offset"] = startColumn;
-                }
-            } else if (node is Import import) {
-                if (import.names.Count != 0
-                    && import.names[0] is alias firstAlias) {
-                    firstAlias.GetLocation(
-                        out _,
-                        out int? aliasColumn,
-                        out _,
-                        out _);
-                    if (aliasColumn is not null) {
-                        int startColumn = Math.Max(
-                            0,
-                            aliasColumn.Value
-                                - (import.is_lazy == 1 ? 12 : 7));
-                        node.col_offset = startColumn;
-                        node.__dict__["col_offset"] = startColumn;
-                    }
-                }
-            } else if (node is ImportFrom importFrom) {
-                if (importFrom.names.Count != 0
-                    && importFrom.names[0] is alias firstAlias) {
-                    firstAlias.GetLocation(
-                        out int? aliasLine,
-                        out int? aliasColumn,
-                        out _,
-                        out _);
-                    node.GetLocation(
-                        out int? startLine,
-                        out _,
-                        out _,
-                        out _);
-                    if (aliasLine == startLine && aliasColumn is not null) {
-                        int prefixLength =
-                            (importFrom.is_lazy == 1 ? 5 : 0)
-                            + 5
-                            + (importFrom.level ?? 0)
-                            + (importFrom.module?.Length ?? 0)
-                            + 8;
-                        int startColumn = Math.Max(
-                            0,
-                            aliasColumn.Value - prefixLength);
-                        node.col_offset = startColumn;
-                        node.__dict__["col_offset"] = startColumn;
-                        if (firstAlias.name == "*"
-                            && aliasColumn == 0) {
-                            int aliasColumnValue =
-                                startColumn + prefixLength;
-                            firstAlias.lineno = startLine ?? 1;
-                            firstAlias.col_offset = aliasColumnValue;
-                            firstAlias.end_lineno = startLine ?? 1;
-                            firstAlias.end_col_offset =
-                                aliasColumnValue + 1;
-                            firstAlias.__dict__["lineno"] =
-                                firstAlias.lineno;
-                            firstAlias.__dict__["col_offset"] =
-                                firstAlias.col_offset;
-                            firstAlias.__dict__["end_lineno"] =
-                                firstAlias.end_lineno;
-                            firstAlias.__dict__["end_col_offset"] =
-                                firstAlias.end_col_offset;
-                        }
-                    }
-                }
-            } else if (node is TypeAlias typeAlias) {
-                typeAlias.name.GetLocation(
-                    out int? nameLine,
-                    out int? nameColumn,
-                    out _,
-                    out _);
-                if (nameLine is not null && nameColumn is not null) {
-                    int startColumn = Math.Max(0, nameColumn.Value - 5);
-                    node.lineno = nameLine.Value;
-                    node.col_offset = startColumn;
-                    node.__dict__["lineno"] = nameLine.Value;
-                    node.__dict__["col_offset"] = startColumn;
-                }
-            } else if (node is Interpolation interpolation
-                && interpolation.format_spec is TemplateStr templateSpec) {
-                interpolation.format_spec = new JoinedStr(templateSpec.values);
-                CopyLocation(
-                    interpolation.format_spec,
-                    templateSpec);
-            } else if (node is Expr
-                {
-                    value: NamedExpr
-                } namedExprStatement) {
-                namedExprStatement.GetLocation(
-                    out int? line,
-                    out int? column,
-                    out _,
-                    out _);
-                namedExprStatement.value.GetLocation(
-                    out _,
-                    out _,
-                    out int? valueEndLine,
-                    out int? valueEndColumn);
-                if (line is not null
-                    && column is not null
-                    && valueEndLine == line
-                    && valueEndColumn is not null) {
-                    namedExprStatement.col_offset = Math.Max(
-                        0,
-                        column.Value - 1);
-                    namedExprStatement.end_col_offset =
-                        valueEndColumn.Value + 1;
-                    namedExprStatement.__dict__["col_offset"] =
-                        namedExprStatement.col_offset;
-                    namedExprStatement.__dict__["end_col_offset"] =
-                        namedExprStatement.end_col_offset;
-                }
-            }
-
-            if (endLine is not null
-                && endColumn is not null) {
-                node.GetLocation(
-                    out _,
-                    out _,
-                    out int? currentEndLine,
-                    out int? currentEndColumn);
-                if (currentEndLine is null
-                    || currentEndLine < endLine
-                    || currentEndLine == endLine
-                    && currentEndColumn < endColumn) {
-                    node.end_lineno = endLine.Value;
-                    node.end_col_offset = endColumn.Value;
-                    node.__dict__["end_lineno"] = endLine.Value;
-                    node.__dict__["end_col_offset"] = endColumn.Value;
-                }
-            }
-        }
-
-        private static void NormalizeAstSpanFromSource(
-            AST node,
-            string source,
-            int[] lineStarts) {
-            if (string.IsNullOrEmpty(source)) {
-                return;
-            }
-            node.GetLocation(
-                out int? line,
-                out int? column,
-                out int? endLine,
-                out int? endColumn);
-            if (line is null
-                || column is null
-                || endLine is null
-                || endColumn is null) {
-                return;
-            }
-
-            if (line < 1
-                || endLine < 1
-                || line > lineStarts.Length
-                || endLine > lineStarts.Length) {
-                return;
-            }
-
-            int startOffset = OffsetOf(
-                source,
-                lineStarts,
-                line.Value,
-                column.Value);
-            int endOffset = OffsetOf(
-                source,
-                lineStarts,
-                endLine.Value,
-                endColumn.Value);
-
-            if (node is Subscript subscriptNode) {
-                subscriptNode.value.GetLocation(
-                    out _,
-                    out _,
-                    out int? valueEndLine,
-                    out int? valueEndColumn);
-                if (valueEndLine is not null
-                    && valueEndColumn is not null) {
-                    int cursor = OffsetOf(
-                        source,
-                        lineStarts,
-                        valueEndLine.Value,
-                        valueEndColumn.Value);
-                    while (cursor < source.Length
-                        && (char.IsWhiteSpace(source[cursor])
-                            || source[cursor] is ')' or ']')) {
-                        cursor++;
-                    }
-                    if (cursor < source.Length
-                        && source[cursor] == '[') {
-                        int depth = 0;
-                        for (int i = cursor; i < source.Length; i++) {
-                            if (source[i] == '[') {
-                                depth++;
-                            } else if (source[i] == ']') {
-                                depth--;
-                                if (depth == 0) {
-                                    GetLineColumn(
-                                        lineStarts,
-                                        i + 1,
-                                        out int newEndLine,
-                                        out int newEndColumn);
-                                    node.end_lineno = newEndLine;
-                                    node.end_col_offset = newEndColumn;
-                                    node.__dict__["end_lineno"] =
-                                        newEndLine;
-                                    node.__dict__["end_col_offset"] =
-                                        newEndColumn;
-                                    if (subscriptNode.slice
-                                        is Tuple
-                                        or Starred) {
-                                        subscriptNode.slice.end_lineno =
-                                            newEndLine;
-                                        subscriptNode.slice.end_col_offset =
-                                            newEndColumn - 1;
-                                        subscriptNode.slice.__dict__["end_lineno"] =
-                                            newEndLine;
-                                        subscriptNode.slice.__dict__["end_col_offset"] =
-                                            newEndColumn - 1;
-                                    }
-                                    endOffset = i + 1;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (node is Call or Subscript or Attribute) {
-                string nodeText = source.Substring(
-                    startOffset,
-                    Math.Max(0, endOffset - startOffset));
-                if (nodeText.Contains(')')) {
-                    int cursor = startOffset - 1;
-                    int earliestParen = -1;
-                    while (cursor >= 0
-                        && (source[cursor] is '(' or ')'
-                            || char.IsWhiteSpace(source[cursor]))) {
-                        if (source[cursor] == '(') {
-                            earliestParen = cursor;
-                        }
-                        cursor--;
-                    }
-                    if (earliestParen >= 0) {
-                        GetLineColumn(
-                            lineStarts,
-                            earliestParen,
-                            out int newLine,
-                            out int newColumn);
-                        node.lineno = newLine;
-                        node.col_offset = newColumn;
-                        node.__dict__["lineno"] = newLine;
-                        node.__dict__["col_offset"] = newColumn;
-                        startOffset = earliestParen;
-                    }
-                }
-            }
-
-            if (node is BinOp or ImportFrom) {
-                int cursor = endOffset;
-                bool crossesLine = false;
-                while (cursor < source.Length
-                    && (source[cursor] is ' ' or '\t'
-                        || node is ImportFrom
-                            && char.IsWhiteSpace(source[cursor]))) {
-                    cursor++;
-                }
-                int closeOffset = -1;
-                int closeCursor = cursor;
-                while (closeCursor < source.Length) {
-                    if (source[closeCursor] is ')' or ']') {
-                        closeOffset = closeCursor;
-                        break;
-                    } else if (char.IsWhiteSpace(source[closeCursor])) {
-                        crossesLine |= source[closeCursor] is '\r' or '\n';
-                        closeCursor++;
-                    } else {
-                        break;
-                    }
-                }
-                bool alreadyClosed = endOffset > 0
-                    && source[endOffset - 1] == ')';
-                int matchingOpen = closeOffset >= 0
-                    ? FindMatchingOpenBracket(
-                        source,
-                        closeOffset)
-                    : -1;
-                if (!alreadyClosed
-                    && (node is ImportFrom
-                        || !crossesLine
-                            && matchingOpen >= startOffset)
-                    && closeOffset >= 0) {
-                    int newEndOffset = closeOffset + 1;
-                    GetLineColumn(
-                        lineStarts,
-                        newEndOffset,
-                        out int newEndLine,
-                        out int newEndColumn);
-                    node.end_lineno = newEndLine;
-                    node.end_col_offset = newEndColumn;
-                    node.__dict__["end_lineno"] = newEndLine;
-                    node.__dict__["end_col_offset"] = newEndColumn;
-                    endOffset = newEndOffset;
-                }
-            }
-
-            if (node is If { test: BoolOp boolTest }) {
-                boolTest.GetLocation(
-                    out _,
-                    out _,
-                    out int? boolEndLine,
-                    out int? boolEndColumn);
-                if (boolEndLine is not null
-                    && boolEndColumn is not null) {
-                    int boolEndOffset = OffsetOf(
-                        source,
-                        lineStarts,
-                        boolEndLine.Value,
-                        boolEndColumn.Value);
-                    if (boolEndOffset < source.Length
-                        && source[boolEndOffset] == ')') {
-                        boolEndOffset++;
-                        GetLineColumn(
-                            lineStarts,
-                            boolEndOffset,
-                            out int newEndLine,
-                            out int newEndColumn);
-                        boolTest.end_lineno = newEndLine;
-                        boolTest.end_col_offset = newEndColumn;
-                        boolTest.__dict__["end_lineno"] = newEndLine;
-                        boolTest.__dict__["end_col_offset"] = newEndColumn;
-                    }
-                }
-            }
-
-            if (node is Tuple tuple
-                && tuple.elts.Count != 0) {
-                if (startOffset < source.Length
-                    && source[startOffset] == '(') {
-                    int depth = 0;
-                    for (int i = startOffset; i < source.Length; i++) {
-                        if (source[i] == '(') {
-                            depth++;
-                        } else if (source[i] == ')') {
-                            depth--;
-                            if (depth == 0) {
-                                GetLineColumn(
-                                    lineStarts,
-                                    i + 1,
-                                    out int newEndLine,
-                                    out int newEndColumn);
-                                node.end_lineno = newEndLine;
-                                node.end_col_offset = newEndColumn;
-                                node.__dict__["end_lineno"] =
-                                    newEndLine;
-                                node.__dict__["end_col_offset"] =
-                                    newEndColumn;
-                                break;
-                            }
-                        }
-                    }
-                } else {
-                    if (tuple.elts[tuple.elts.Count - 1] is AST lastElement) {
-                        lastElement.GetLocation(
-                            out _,
-                            out _,
-                            out int? lastLine,
-                            out int? lastColumn);
-                        if (lastLine is not null
-                            && lastColumn is not null) {
-                            int cursor = OffsetOf(
-                                source,
-                                lineStarts,
-                                lastLine.Value,
-                                lastColumn.Value);
-                            int elementEnd = cursor;
-                            while (cursor < source.Length
-                                && source[cursor] is ' ' or '\t') {
-                                cursor++;
-                            }
-                            if (cursor < source.Length
-                                && source[cursor] == ',') {
-                                cursor++;
-                            } else {
-                                cursor = elementEnd;
-                            }
-                        GetLineColumn(
-                            lineStarts,
-                            cursor,
-                            out int newEndLine,
-                            out int newEndColumn);
-                        node.end_lineno = newEndLine;
-                        node.end_col_offset = newEndColumn;
-                        node.__dict__["end_lineno"] = newEndLine;
-                        node.__dict__["end_col_offset"] = newEndColumn;
-                        }
-                    }
-                }
-            }
-        }
-
-        private static int[] GetLineStarts(string source) {
-            var starts = new List<int> { 0 };
-            for (int i = 0; i < source.Length; i++) {
-                if (source[i] == '\r') {
-                    if (i + 1 < source.Length
-                        && source[i + 1] == '\n') {
-                        i++;
-                    }
-                    starts.Add(i + 1);
-                } else if (source[i] == '\n') {
-                    starts.Add(i + 1);
-                }
-            }
-            return starts.ToArray();
-        }
-
-        private static int FindMatchingOpenBracket(
-            string source,
-            int closeOffset) {
-            char close = source[closeOffset];
-            char open = close == ')'
-                ? '('
-                : '[';
-            int depth = 0;
-            for (int i = closeOffset; i >= 0; i--) {
-                if (source[i] == close) {
-                    depth++;
-                } else if (source[i] == open
-                    && --depth == 0) {
-                    return i;
-                }
-            }
-            return -1;
-        }
-
-        private static int OffsetOf(
-            string source,
-            int[] lineStarts,
-            int line,
-            int column) =>
-            Math.Min(
-                source.Length,
-                lineStarts[line - 1] + Math.Max(0, column));
-
-        private static void GetLineColumn(
-            int[] lineStarts,
-            int offset,
-            out int line,
-            out int column) {
-            int index = Array.BinarySearch(lineStarts, offset);
-            if (index < 0) {
-                index = ~index - 1;
-            }
-            line = index + 1;
-            column = offset - lineStarts[index];
-        }
-
-        private static void SetNodeEnd(
-            AST node,
-            int length,
-            bool setAbsolute) {
-            node.GetLocation(
-                out _,
-                out int? column,
-                out _,
-                out _);
-            if (column is null) {
-                return;
-            }
-            int endColumn = setAbsolute
-                ? length
-                : column.Value + length;
-            node.end_col_offset = endColumn;
-            node.__dict__["end_col_offset"] = endColumn;
-        }
-
-        private static void IncludeSpan(
-            object value,
-            ref int? endLine,
-            ref int? endColumn) {
-            if (value is AST child) {
-                child.GetLocation(
-                    out _,
-                    out _,
-                    out int? line,
-                    out int? column);
-                if (line is not null && column is not null) {
-                    IncludeSpan(
-                        line.Value,
-                        column.Value,
-                        ref endLine,
-                        ref endColumn);
-                }
-            } else if (value is IEnumerable values
-                && value is not string
-                && value is not byte[]) {
-                foreach (object item in values) {
-                    IncludeSpan(item, ref endLine, ref endColumn);
-                }
-            }
-        }
-
-        private static void IncludeSpan(
-            int line,
-            int column,
-            ref int? endLine,
-            ref int? endColumn) {
-            if (endLine is null
-                || line > endLine
-                || line == endLine && column > endColumn) {
-                endLine = line;
-                endColumn = column;
-            }
-        }
-
-        private static object ConvertPublicAstValue(object value) {
-            if (value is PublicAstNode node) {
-                return ConvertPublicAst(node);
-            }
-            if (value is string or byte[]
-                || value is not IEnumerable values) {
-                return value;
-            }
-
-            var result = new PythonList();
-            foreach (object item in values) {
-                result.AddNoLock(ConvertPublicAstValue(item));
-            }
-            return result;
+            return typeIgnores;
         }
 
         private static mod ConvertToAST(PythonAst pythonAst, string kind) {
@@ -2536,6 +307,87 @@ namespace IronPython.Modules {
             }
         }
 
+        public static void _install_match_args(CodeContext context) {
+            foreach (Type type in typeof(_ast).GetNestedTypes()) {
+                if (!typeof(AST).IsAssignableFrom(type)) {
+                    continue;
+                }
+
+                PythonType pythonType = DynamicHelpers.GetPythonTypeFromType(type);
+                AST instance = type.IsAbstract ? null : CreateMetadataInstance(type);
+                PythonTuple fields = instance?._fields ?? PythonTuple.EMPTY;
+                PythonTuple attributes = instance?._attributes;
+                if (attributes is null || attributes.Count == 0) {
+                    attributes = GetDefaultAttributes(type);
+                }
+
+                AstNodeInitializer.RegisterMetadata(type, fields, attributes);
+                pythonType.SetSystemMember("__match_args__", fields);
+                pythonType.SetSystemMember("_fields", fields);
+                pythonType.SetSystemMember("_attributes", attributes);
+                pythonType.SetSystemMember(
+                    "_field_types",
+                    AstNodeInitializer.CreateFieldTypes(pythonType, fields));
+                pythonType.SetSystemAnnotations(
+                    AstNodeInitializer.CreateFieldTypes(pythonType, fields));
+
+                string documentation = AstDocumentation.GetDocumentation(
+                    pythonType.Name);
+                if (documentation is not null) {
+                    pythonType.SetSystemMember(
+                        "__doc__",
+                        documentation);
+                }
+            }
+
+            static AST CreateMetadataInstance(Type type) {
+                if (type.GetField(
+                        "Instance",
+                        System.Reflection.BindingFlags.Static
+                            | System.Reflection.BindingFlags.Public
+                            | System.Reflection.BindingFlags.NonPublic)
+                    ?.GetValue(null) is AST singleton) {
+                    return singleton;
+                }
+
+                if (type.GetConstructor(
+                        System.Reflection.BindingFlags.Instance
+                            | System.Reflection.BindingFlags.Public
+                            | System.Reflection.BindingFlags.NonPublic,
+                        binder: null,
+                        Type.EmptyTypes,
+                        modifiers: null) is not null) {
+                    return (AST)Activator.CreateInstance(type, nonPublic: true);
+                }
+
+                return (AST)System.Runtime.CompilerServices.RuntimeHelpers
+                    .GetUninitializedObject(type);
+            }
+
+            static PythonTuple GetDefaultAttributes(Type type) {
+                if (typeof(expr).IsAssignableFrom(type)
+                    || typeof(stmt).IsAssignableFrom(type)
+                    || typeof(mod).IsAssignableFrom(type)
+                    || typeof(pattern).IsAssignableFrom(type)
+                    || typeof(type_param).IsAssignableFrom(type)
+                    || typeof(alias).IsAssignableFrom(type)
+                    || typeof(keyword).IsAssignableFrom(type)
+                    || typeof(ArgType).IsAssignableFrom(type)) {
+                    return PythonTuple.MakeTuple(
+                        nameof(AST.lineno),
+                        nameof(AST.col_offset),
+                        nameof(AST.end_lineno),
+                        nameof(AST.end_col_offset));
+                }
+
+                return PythonTuple.EMPTY;
+            }
+
+        }
+
+        public static bool _is_abstract([NotNone] PythonType type)
+            => type.UnderlyingSystemType.IsAbstract;
+
         [PythonType]
         public class AST : IPythonObject, IDynamicMetaObjectProvider {
             private sealed class DeletedFieldValue : IDeletedValueMarker {
@@ -2543,58 +395,21 @@ namespace IronPython.Modules {
 
             private static readonly object DeletedField =
                 new DeletedFieldValue();
-
-            internal static readonly HashSet<string> SequenceFieldNames =
-                new HashSet<string>(StringComparer.Ordinal) {
-                    "args", "argtypes", "bases", "body", "cases", "comparators",
-                    "decorator_list", "defaults", "dims", "elts", "finalbody",
-                    "generators", "handlers", "ifs", "items", "keys", "keywords",
-                    "kw_defaults", "kwd_attrs", "kwd_patterns", "kwonlyargs",
-                    "names", "ops", "orelse", "patterns", "posonlyargs", "targets",
-                    "type_ignores", "type_params", "values"
-                };
-
-            private static readonly Dictionary<string, HashSet<string>> OptionalFieldNames =
-                new(StringComparer.Ordinal) {
-                    ["FunctionType"] = ["returns"],
-                    ["FunctionDef"] = ["returns", "type_comment"],
-                    ["AsyncFunctionDef"] = ["returns", "type_comment"],
-                    ["Return"] = ["value"],
-                    ["Assign"] = ["type_comment"],
-                    ["AnnAssign"] = ["value"],
-                    ["For"] = ["type_comment"],
-                    ["AsyncFor"] = ["type_comment"],
-                    ["With"] = ["type_comment"],
-                    ["AsyncWith"] = ["type_comment"],
-                    ["Raise"] = ["exc", "cause"],
-                    ["Assert"] = ["msg"],
-                    ["Import"] = ["is_lazy"],
-                    ["ImportFrom"] = ["module", "level", "is_lazy"],
-                    ["DictComp"] = ["value"],
-                    ["Yield"] = ["value"],
-                    ["FormattedValue"] = ["format_spec"],
-                    ["Interpolation"] = ["format_spec"],
-                    ["Constant"] = ["kind"],
-                    ["Slice"] = ["lower", "upper", "step"],
-                    ["ExceptHandler"] = ["type", "name"],
-                    ["arguments"] = ["vararg", "kwarg"],
-                    ["arg"] = ["annotation", "type_comment"],
-                    ["keyword"] = ["arg"],
-                    ["alias"] = ["asname"],
-                    ["withitem"] = ["optional_vars"],
-                    ["match_case"] = ["guard"],
-                    ["MatchMapping"] = ["rest"],
-                    ["MatchStar"] = ["name"],
-                    ["MatchAs"] = ["pattern", "name"],
-                    ["TypeVar"] = ["bound", "default_value"],
-                    ["ParamSpec"] = ["default_value"],
-                    ["TypeVarTuple"] = ["default_value"],
-                };
+            private static readonly PythonTuple LocationAttributes =
+                PythonTuple.MakeTuple(
+                    nameof(lineno),
+                    nameof(col_offset),
+                    nameof(end_lineno),
+                    nameof(end_col_offset));
+            private static readonly ConcurrentDictionary<
+                (Type Type, string Name),
+                System.Reflection.PropertyInfo> PropertyCache = new();
 
             protected int? _lineno; // both lineno and col_offset are expected to be int, in cpython anything is accepted
             protected int? _col_offset;
             protected int? _end_lineno;
             protected int? _end_col_offset;
+            private bool _hasInvalidLocationArgument;
             private PythonDictionary _customAttributes;
             private PythonType _pythonType;
             private object[] _slots;
@@ -2602,11 +417,260 @@ namespace IronPython.Modules {
 
             public PythonTuple _fields { get; protected set; } = PythonTuple.EMPTY;
 
+            public PythonDictionary _field_types
+                => AstNodeInitializer.GetFieldTypes(this);
+
             public PythonTuple _attributes { get; protected set; } = PythonTuple.EMPTY;
 
-            public AST __replace__(
+            public PythonDictionary __dict__ => EnsureCustomAttributes();
+
+            public object __getattribute__(
                 CodeContext context,
-                [ParamDictionary] IDictionary<object, object> changes) {
+                string name) {
+                if (_customAttributes is not null
+                    && _customAttributes.TryGetValue(name, out object value)) {
+                    if (IsDeletedField(value)) {
+                        throw PythonOps.AttributeError(
+                            "'{0}' object has no attribute '{1}'",
+                            PythonOps.GetPythonTypeName(this),
+                            name);
+                    }
+                    return value;
+                }
+                if (name == "__dict__") {
+                    return __dict__;
+                }
+                if (name == "__match_args__") {
+                    return _fields;
+                }
+                if (name == "__class__") {
+                    return DynamicHelpers.GetPythonType(this);
+                }
+                return ObjectOps.__getattribute__(context, this, name);
+            }
+
+            public object __getattr__(CodeContext context, string name) {
+                if (_customAttributes is not null
+                    && _customAttributes.TryGetValue(name, out object value)) {
+                    if (IsDeletedField(value)) {
+                        throw PythonOps.AttributeError(
+                            "'{0}' object has no attribute '{1}'",
+                            PythonOps.GetPythonTypeName(this),
+                            name);
+                    }
+                    return value;
+                }
+                throw PythonOps.AttributeError(
+                    "'{0}' object has no attribute '{1}'",
+                    PythonOps.GetPythonTypeName(this),
+                    name);
+            }
+
+            public void __setattr__(
+                CodeContext context,
+                string name,
+                object value) {
+                if (name == "_fields") {
+                    EnsureCustomAttributes()[name] = value;
+                    return;
+                }
+                var property = GetCachedProperty(name);
+                if (property is not null
+                    && property.CanWrite) {
+                    try {
+                        property.SetValue(this, value);
+                        _customAttributes?.Remove(name);
+                    } catch (ArgumentException) {
+                        EnsureCustomAttributes()[name] = value;
+                    } catch (System.Reflection.TargetInvocationException e)
+                        when (e.InnerException is ArgumentException
+                            or InvalidCastException) {
+                        EnsureCustomAttributes()[name] = value;
+                    }
+                } else {
+                    EnsureCustomAttributes()[name] = value;
+                }
+            }
+
+            public void __delattr__(CodeContext context, string name) {
+                if (_customAttributes is not null
+                        && _customAttributes.ContainsKey(name)
+                    || GetCachedProperty(name) is not null) {
+                    EnsureCustomAttributes()[name] = DeletedField;
+                    return;
+                }
+                throw PythonOps.AttributeError(
+                    "'{0}' object has no attribute '{1}'",
+                    PythonOps.GetPythonTypeName(this),
+                    name);
+            }
+
+            DynamicMetaObject IDynamicMetaObjectProvider.GetMetaObject(
+                System.Linq.Expressions.Expression parameter)
+                => new MetaUserObject(
+                    parameter,
+                    BindingRestrictions.Empty,
+                    null,
+                    this);
+
+            private PythonDictionary EnsureCustomAttributes() {
+                if (_customAttributes is null) {
+                    _customAttributes = new PythonDictionary();
+                }
+                return _customAttributes;
+            }
+
+            internal static bool IsDeletedField(object value) =>
+                ReferenceEquals(value, DeletedField)
+                || ReferenceEquals(value, Uninitialized.Instance);
+
+            internal bool IsAbstractType =>
+                _pythonType?.UnderlyingSystemType.IsAbstract == true;
+
+            PythonDictionary IPythonObject.Dict => _customAttributes;
+
+            PythonDictionary IPythonObject.SetDict(PythonDictionary dict) {
+                System.Threading.Interlocked.CompareExchange(
+                    ref _customAttributes,
+                    dict,
+                    null);
+                return _customAttributes;
+            }
+
+            bool IPythonObject.ReplaceDict(PythonDictionary dict) {
+                return System.Threading.Interlocked.CompareExchange(
+                    ref _customAttributes,
+                    dict,
+                    null) is null;
+            }
+
+            PythonType IPythonObject.PythonType
+                => _pythonType ?? DynamicHelpers.GetPythonTypeFromType(GetType());
+
+            void IPythonObject.SetPythonType(PythonType newType) {
+                if (newType.IsSystemType) {
+                    throw PythonOps.TypeError(
+                        "__class__ assignment can only be performed on user defined types");
+                }
+                _pythonType = newType;
+            }
+
+            object[] IPythonObject.GetSlots() => _slots;
+
+            object[] IPythonObject.GetSlotsCreate() {
+                if (_slots is null) {
+                    System.Threading.Interlocked.CompareExchange(
+                        ref _slots,
+                        new object[1],
+                        null);
+                }
+                return _slots;
+            }
+
+            public static object __new__(
+                CodeContext context,
+                [NotNone] PythonType pythonType,
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                [NotNone] params object[] args) {
+                if (pythonType.UnderlyingSystemType.IsAbstract) {
+                    PythonOps.Warn(
+                        context,
+                        PythonExceptions.DeprecationWarning,
+                        pythonType.UnderlyingSystemType == typeof(AST)
+                            ? "Instantiating abstract AST node class AST is deprecated"
+                            : "{0} constructor is deprecated",
+                        pythonType.UnderlyingSystemType == typeof(AST)
+                            ? null
+                            : pythonType.Name);
+                    return new AST {
+                        _pythonType = pythonType
+                    };
+                }
+                object result;
+                if (!pythonType.IsSystemType) {
+                    System.Reflection.ConstructorInfo typeConstructor =
+                        pythonType.UnderlyingSystemType
+                            .GetConstructors(
+                                System.Reflection.BindingFlags.Instance
+                                | System.Reflection.BindingFlags.Public
+                                | System.Reflection.BindingFlags.NonPublic)
+                            .FirstOrDefault(candidate => {
+                                System.Reflection.ParameterInfo[] parameters =
+                                    candidate.GetParameters();
+                                return parameters.Length == 0
+                                    || parameters.Length == 1
+                                    && parameters[0].ParameterType
+                                        == typeof(PythonType)
+                                || parameters.Length == 2
+                                    && parameters[0].ParameterType
+                                        == typeof(CodeContext)
+                                    && parameters[1].ParameterType
+                                        == typeof(PythonType);
+                            });
+                    result = typeConstructor is not null
+                        ? typeConstructor.GetParameters().Length == 0
+                            ? typeConstructor.Invoke(null)
+                            : typeConstructor.GetParameters().Length == 1
+                            ? typeConstructor.Invoke(
+                                new object[] { pythonType })
+                            : typeConstructor.Invoke(
+                                new object[] { context, pythonType })
+                        : CreateUninitializedUserAst(
+                            context,
+                            pythonType);
+                } else {
+                    result = pythonType.CreateInstance(context);
+                }
+                if (result is AST ast) {
+                    ast._pythonType = pythonType;
+                }
+                return result;
+            }
+
+            private static AST CreateUninitializedUserAst(
+                CodeContext context,
+                PythonType pythonType) {
+                Type systemType =
+                    pythonType.UnderlyingSystemType.BaseType;
+                while (systemType is not null
+                    && !typeof(AST).IsAssignableFrom(systemType)) {
+                    systemType = systemType.BaseType;
+                }
+                if (systemType is null || systemType.IsAbstract) {
+                    return (AST)pythonType.CreateInstance(context);
+                }
+
+                var template = (AST)DynamicHelpers
+                    .GetPythonTypeFromType(systemType)
+                    .CreateInstance(context);
+                var result = (AST)
+                    System.Runtime.CompilerServices.RuntimeHelpers
+                        .GetUninitializedObject(
+                            pythonType.UnderlyingSystemType);
+                result._fields = template._fields;
+                result._attributes = template._attributes;
+                result._pythonType = pythonType;
+                result._customAttributes = new PythonDictionary();
+                return result;
+            }
+
+            internal static object CreateInstance(
+                CodeContext context,
+                PythonType pythonType,
+                IDictionary<object, object> kwargs,
+                object[] args) {
+                var result = (AST)__new__(
+                    context,
+                    pythonType,
+                    kwargs,
+                    args);
+                result.__init__(context, kwargs, args);
+                return result;
+            }
+
+            public object __replace__(
+                CodeContext context,
+                [ParamDictionary] IDictionary<object, object> keywordArgs) {
                 var values = new Dictionary<object, object>();
                 PythonTuple fields = GetSchemaTuple(
                     context,
@@ -2631,7 +695,8 @@ namespace IronPython.Modules {
                         values[name] = value;
                     }
                 }
-                foreach (KeyValuePair<object, object> change in changes) {
+                foreach (KeyValuePair<object, object> change
+                    in keywordArgs) {
                     if (change.Key is not string name) {
                         PythonOps.Warn(
                             context,
@@ -2655,8 +720,10 @@ namespace IronPython.Modules {
                 foreach (object field in fields) {
                     if (field is not string name
                         || values.ContainsKey(name)
-                        || AST.SequenceFieldNames.Contains(name)
-                        || IsOptionalField(name)) {
+                        || AstNodeInitializer.IsSequenceField(name)
+                        || AstNodeInitializer.IsOptionalField(
+                            this,
+                            name)) {
                         continue;
                     }
                     throw PythonOps.TypeError(
@@ -2664,15 +731,22 @@ namespace IronPython.Modules {
                         GetDisplayTypeName(context),
                         name);
                 }
-                var result = (AST)DynamicHelpers.GetPythonType(this)
-                    .CreateInstance(context);
-                foreach (KeyValuePair<object, object> value in values) {
-                    result.SetFieldValue(
-                        context,
-                        (string)value.Key,
-                        value.Value);
+                var replacement = (AST)__new__(
+                    context,
+                    DynamicHelpers.GetPythonType(this),
+                    new Dictionary<object, object>(),
+                    Array.Empty<object>());
+                PythonDictionary state = new();
+                foreach (KeyValuePair<object, object> value
+                    in values) {
+                    state[value.Key] = value.Value;
                 }
-                return result;
+                AstNodeInitializer.Initialize(
+                    context,
+                    replacement,
+                    Array.Empty<object>(),
+                    state);
+                return replacement;
             }
 
             private PythonTuple GetSchemaTuple(
@@ -2692,6 +766,32 @@ namespace IronPython.Modules {
                 return name == "_fields"
                     ? _fields
                     : _attributes;
+            }
+
+            public void __init__(
+                CodeContext context,
+                [ParamDictionary] IDictionary<object, object> keywordArgs,
+                [NotNone] params object[] positionalArgs) {
+                if (GetType() == typeof(AST)) {
+                    PythonOps.Warn(
+                        context,
+                        PythonExceptions.DeprecationWarning,
+                        "AST constructor takes 0 positional arguments");
+                    if (positionalArgs.Length != 0) {
+                        throw PythonOps.TypeError(
+                            "AST constructor takes 0 positional arguments");
+                    }
+                    if (PythonType.IsAstFieldsDeleted(GetType())) {
+                        throw PythonOps.AttributeError(
+                            "type object 'ast.AST' has no attribute '_fields'");
+                    }
+                }
+
+                AstNodeInitializer.Initialize(
+                    context,
+                    this,
+                    positionalArgs,
+                    keywordArgs);
             }
 
             public string __repr__(CodeContext context) {
@@ -2775,409 +875,16 @@ namespace IronPython.Modules {
                 result.Append(PythonOps.Repr(context, value));
             }
 
-            public PythonDictionary _field_types {
-                get {
-                    var result = new PythonDictionary();
-                    foreach (object fieldValue in _fields) {
-                        if (fieldValue is not string name) continue;
-                        object fieldType = string.Equals(
-                            name,
-                            "ctx",
-                            StringComparison.Ordinal)
-                            ? DynamicHelpers.GetPythonTypeFromType(typeof(expr_context))
-                            : SequenceFieldNames.Contains(name)
-                                ? new IronPython.Runtime.Types.GenericAlias(
-                                    TypeCache.PythonList,
-                                    TypeCache.Object)
-                                : TypeCache.Object;
-                        if (IsOptionalField(name)) {
-                            fieldType = UnionType.MakeUnion(fieldType, null);
-                        }
-                        result[name] = fieldType;
-                    }
-                    return result;
-                }
-            }
-
-            public static object __new__(
-                CodeContext context,
-                [NotNone] PythonType pythonType,
-                [ParamDictionary] IDictionary<object, object> kwargs,
-                [NotNone] params object[] args) {
-                if (pythonType.UnderlyingSystemType.IsAbstract) {
-                    PythonOps.Warn(
-                        context,
-                        PythonExceptions.DeprecationWarning,
-                        "{0} constructor is deprecated",
-                        pythonType.Name);
-                    return new AST {
-                        _pythonType = pythonType
-                    };
-                }
-                object result;
-                if (!pythonType.IsSystemType) {
-                    System.Reflection.ConstructorInfo typeConstructor =
-                        pythonType.UnderlyingSystemType
-                            .GetConstructors(
-                                System.Reflection.BindingFlags.Instance
-                                | System.Reflection.BindingFlags.Public
-                                | System.Reflection.BindingFlags.NonPublic)
-                            .FirstOrDefault(candidate => {
-                                System.Reflection.ParameterInfo[] parameters =
-                                    candidate.GetParameters();
-                                return parameters.Length == 0
-                                    || parameters.Length == 1
-                                    && parameters[0].ParameterType
-                                        == typeof(PythonType)
-                                || parameters.Length == 2
-                                    && parameters[0].ParameterType
-                                        == typeof(CodeContext)
-                                    && parameters[1].ParameterType
-                                        == typeof(PythonType);
-                            });
-                    result = typeConstructor is not null
-                        ? typeConstructor.GetParameters().Length == 0
-                            ? typeConstructor.Invoke(null)
-                            : typeConstructor.GetParameters().Length == 1
-                            ? typeConstructor.Invoke(
-                                new object[] { pythonType })
-                            : typeConstructor.Invoke(
-                                new object[] { context, pythonType })
-                        : CreateUninitializedUserAst(
-                            context,
-                            pythonType);
-                } else {
-                    result = pythonType.CreateInstance(context);
-                }
-                if (result is AST ast) {
-                    ast._pythonType = pythonType;
-                }
-                return result;
-            }
-
-            private static AST CreateUninitializedUserAst(
-                CodeContext context,
-                PythonType pythonType) {
-                Type systemType =
-                    pythonType.UnderlyingSystemType.BaseType;
-                while (systemType is not null
-                    && !typeof(AST).IsAssignableFrom(systemType)) {
-                    systemType = systemType.BaseType;
-                }
-                if (systemType is null || systemType.IsAbstract) {
-                    return (AST)pythonType.CreateInstance(context);
-                }
-
-                var template = (AST)DynamicHelpers
-                    .GetPythonTypeFromType(systemType)
-                    .CreateInstance(context);
-                var result = (AST)
-                    System.Runtime.CompilerServices.RuntimeHelpers
-                        .GetUninitializedObject(
-                            pythonType.UnderlyingSystemType);
-                result._fields = template._fields;
-                result._attributes = template._attributes;
-                result._pythonType = pythonType;
-                result._customAttributes = new PythonDictionary();
-                return result;
-            }
-
-            internal static object CreateInstance(
-                CodeContext context,
-                PythonType pythonType,
-                IDictionary<object, object> kwargs,
-                object[] args) {
-                var result = (AST)__new__(
-                    context,
-                    pythonType,
-                    kwargs,
-                    args);
-                result.__init__(
-                    context,
-                    kwargs,
-                    args);
-                return result;
-            }
-
-            public void __init__(
-                CodeContext context,
-                [ParamDictionary] IDictionary<object, object> kwargs,
-                [NotNone] params object[] args) {
-                if (GetType() == typeof(AST)) {
-                    PythonOps.Warn(
-                        context,
-                        PythonExceptions.DeprecationWarning,
-                        "AST constructor takes 0 positional arguments");
-                    if (args.Length > 0) {
-                        throw PythonOps.TypeError(
-                            "AST constructor takes 0 positional arguments");
-                    }
-                    if (DynamicHelpers.GetPythonType(this)
-                        .AstFieldsDeleted) {
-                        throw PythonOps.AttributeError(
-                            "type object 'ast.AST' has no attribute '_fields'");
-                    }
-                }
-
-                if (!PythonOps.TryGetBoundAttr(
-                    context,
-                    this,
-                    "_fields",
-                    out object fieldsValue)) {
-                    throw PythonOps.AttributeError(
-                        "type object '{0}' has no attribute '_fields'",
-                        PythonOps.GetPythonTypeName(this));
-                }
-                PythonOps.TryGetBoundAttr(
-                    context,
-                    this,
-                    "_attributes",
-                    out object attributesValue);
-
-                List<string> fields = ToFieldNames(
-                    fieldsValue,
-                    out object malformedField);
-                if (malformedField is not null) {
-                    throw PythonOps.TypeError(
-                        "Field {0} must be a string",
-                        PythonOps.Repr(context, malformedField));
-                }
-                List<string> attributes = ToFieldNames(
-                    attributesValue,
-                    out _);
-
-                TryGetFieldTypes(
-                    context,
-                    out PythonDictionary fieldTypes);
-                var values = new Dictionary<string, object>();
-                for (int i = 0; i < args.Length; i++) {
-                    if (i >= fields.Count) {
-                        throw PythonOps.TypeError(
-                            "{0}.__init__ got too many positional arguments",
-                            GetDisplayTypeName(context));
-                    }
-                    values[fields[i]] = args[i];
-                }
-                foreach (KeyValuePair<object, object> item in kwargs) {
-                    if (!TryGetKeywordName(
-                        context,
-                        item.Key,
-                        fields,
-                        attributes,
-                        out string name)) {
-                        PythonOps.Warn(
-                            context,
-                            PythonExceptions.DeprecationWarning,
-                            "got an unexpected keyword argument {0}",
-                            PythonOps.Repr(context, item.Key));
-                        throw PythonOps.TypeError(
-                            "got an unexpected keyword argument {0}",
-                            PythonOps.Repr(context, item.Key));
-                    }
-                    if (!fields.Contains(name)
-                        && !attributes.Contains(name)
-                        && GetType().GetProperty(name) is null) {
-                        throw PythonOps.TypeError(
-                            "{0}.__init__ got an unexpected keyword argument '{1}'",
-                            GetDisplayTypeName(context),
-                            name);
-                    }
-                    if (values.ContainsKey(name)) {
-                        throw PythonOps.TypeError(
-                            "{0} got multiple values for argument '{1}'",
-                            GetDisplayTypeName(context),
-                            name);
-                    }
-                    values[name] = item.Value;
-                }
-
-                var missing = new List<string>();
-                foreach (string name in fields) {
-                    if (values.ContainsKey(name)) {
-                        SetFieldValue(context, name, values[name]);
-                        continue;
-                    }
-
-                    object fieldType = null;
-                    bool hasFieldType = fieldTypes is not null
-                        && fieldTypes.TryGetValue(name, out fieldType);
-                    if (fieldTypes is not null && !hasFieldType) {
-                        throw PythonOps.TypeError(
-                            "Field '{0}' is missing from {1}._field_types",
-                            name,
-                            GetQualifiedTypeName(context));
-                    }
-
-                    if (IsSequenceField(name, fieldType)) {
-                        SetFieldValue(context, name, new PythonList());
-                    } else if (name == "ctx"
-                        && fieldType is PythonType exprContextType
-                        && exprContextType.IsSubclassOf(
-                            DynamicHelpers.GetPythonTypeFromType(
-                                typeof(expr_context)))) {
-                        SetFieldValue(context, name, Load.Instance);
-                    } else if (!IsOptionalField(name)
-                        && fieldTypes is not null
-                        && !IsOptionalType(fieldType)) {
-                        missing.Add(name);
-                    }
-                }
-
-                foreach (KeyValuePair<string, object> item in values) {
-                    if (!fields.Contains(item.Key)) {
-                        SetFieldValue(context, item.Key, item.Value);
-                    }
-                }
-
-                if (missing.Count > 0) {
-                    string argumentWord =
-                        missing.Count == 1 ? "argument" : "arguments";
-                    string names = missing.Count == 1
-                        ? $"'{missing[0]}'"
-                        : string.Join(
-                            ", ",
-                            missing.Take(missing.Count - 1)
-                                .Select(name => $"'{name}'"))
-                            + $", and '{missing[^1]}'";
-                    throw PythonOps.TypeError(
-                        "{0}.__init__ missing {1} required positional {2}: {3}",
-                        GetDisplayTypeName(context),
-                        missing.Count,
-                        argumentWord,
-                        names);
-                }
-            }
-
-            private bool TryGetFieldTypes(
-                CodeContext context,
-                out PythonDictionary fieldTypes) {
-                PythonType type = DynamicHelpers.GetPythonType(this);
-                if (!type.IsSystemType) {
-                    if (PythonOps.TryGetBoundAttr(
-                        context,
-                        type,
-                        "_field_types",
-                        out object fieldTypesValue)) {
-                        fieldTypes = fieldTypesValue as PythonDictionary;
-                        return fieldTypes is not null;
-                    }
-
-                    fieldTypes = null;
-                    return false;
-                }
-
-                fieldTypes = _field_types;
-                return fieldTypes is not null;
-            }
-
-            private static bool TryGetKeywordName(
-                CodeContext context,
-                object key,
-                List<string> fields,
-                List<string> attributes,
-                out string name) {
-                if (key is string stringKey) {
-                    name = stringKey;
-                    return true;
-                }
-
-                foreach (string field in fields) {
-                    if (PythonOps.EqualRetBool(context, key, field)) {
-                        name = field;
-                        return true;
-                    }
-                }
-                foreach (string attribute in attributes) {
-                    if (PythonOps.EqualRetBool(context, key, attribute)) {
-                        name = attribute;
-                        return true;
-                    }
-                }
-
-                name = null;
-                return false;
-            }
-
-            private string GetDisplayTypeName(CodeContext context) {
-                PythonType type = DynamicHelpers.GetPythonType(this);
-                object module = PythonType.Get__module__(context, type);
-                return Equals(module, "_ast")
-                    ? "ast." + type.Name
-                    : type.Name;
-            }
-
-            private string GetQualifiedTypeName(CodeContext context) {
-                PythonType type = DynamicHelpers.GetPythonType(this);
-                object module = PythonType.Get__module__(context, type);
-                string displayModule = Equals(module, "_ast")
-                    ? "ast"
-                    : module as string ?? "unknown";
-                return displayModule + "." + type.QualName;
-            }
-
-            private static List<string> ToFieldNames(
-                object value,
-                out object malformedField) {
-                malformedField = null;
-                var result = new List<string>();
-                if (value is not IEnumerable enumerable) {
-                    return result;
-                }
-                foreach (object field in enumerable) {
-                    if (field is string name) {
-                        result.Add(name);
-                    } else {
-                        malformedField ??= field ?? "None";
-                    }
-                }
-                return result;
-            }
-
-            private static bool IsSequenceField(
-                string name,
-                object fieldType) {
-                if (SequenceFieldNames.Contains(name)) {
-                    return true;
-                }
-                if (fieldType is GenericAlias alias
-                    && alias.__origin__ is PythonType origin
-                    && origin.Name is "list" or "tuple" or "set"
-                    or "frozenset") {
-                    return true;
-                }
-                string typeName = fieldType?.ToString() ?? string.Empty;
-                return typeName.StartsWith("list[", StringComparison.Ordinal)
-                    || typeName.StartsWith(
-                        "System.Collections.Generic.List",
-                        StringComparison.Ordinal);
-            }
-
-            private static bool IsOptionalType(object fieldType) {
-                if (fieldType is null) return false;
-                if (fieldType is UnionType union) {
-                    return union.__args__.Any(
-                        member => member is null
-                            || member is PythonType memberType
-                                && memberType.Name == "NoneType");
-                }
-                string typeName = fieldType.ToString() ?? string.Empty;
-                return typeName.Contains("None", StringComparison.Ordinal);
-            }
-
-            internal bool IsOptionalField(string name) =>
-                OptionalFieldNames.TryGetValue(
-                    this is ArgType
-                        ? "arg"
-                        : GetType().Name,
-                    out HashSet<string> fields)
-                && fields.Contains(name);
-
             internal void SetFieldValue(
                 CodeContext context,
                 string name,
                 object value) {
+                value = AstNodeInitializer
+                    .NormalizeIdentifierValue(
+                        name,
+                        value);
                 System.Reflection.PropertyInfo property =
-                    GetType().GetProperty(name);
+                    GetCachedProperty(name);
                 if (property is not null) {
                     try {
                         property.SetValue(this, value, null);
@@ -3209,11 +916,12 @@ namespace IronPython.Modules {
                 }
 
                 System.Reflection.MemberInfo member =
-                    (System.Reflection.MemberInfo)GetType().GetProperty(name)
-                    ?? GetType().GetField(name);
-                if (member is System.Reflection.PropertyInfo property) {
+                    GetCachedProperty(name) is System.Reflection.PropertyInfo property
+                        ? property
+                        : GetType().GetField(name);
+                if (member is System.Reflection.PropertyInfo memberProperty) {
                     try {
-                        value = property.GetValue(this, null);
+                        value = memberProperty.GetValue(this, null);
                         return true;
                     } catch (System.Reflection.TargetInvocationException) {
                         value = null;
@@ -3229,142 +937,29 @@ namespace IronPython.Modules {
                 return false;
             }
 
-            internal void GetLocation(
-                out int? line,
-                out int? column,
-                out int? endLine,
-                out int? endColumn) {
-                line = _lineno;
-                column = _col_offset;
-                endLine = _end_lineno;
-                endColumn = _end_col_offset;
-            }
-
-            private PythonDictionary EnsureCustomAttributes() {
-                if (_customAttributes is null) {
-                    _customAttributes = new PythonDictionary();
-                }
-                return _customAttributes;
-            }
-
-            public PythonDictionary __dict__ => EnsureCustomAttributes();
-
-            PythonDictionary IPythonObject.Dict => _customAttributes;
-
-            PythonDictionary IPythonObject.SetDict(PythonDictionary dict) {
-                System.Threading.Interlocked.CompareExchange(
-                    ref _customAttributes,
-                    dict,
-                    null);
-                return _customAttributes;
-            }
-
-            bool IPythonObject.ReplaceDict(PythonDictionary dict) {
-                return System.Threading.Interlocked.CompareExchange(
-                    ref _customAttributes,
-                    dict,
-                    null) is null;
-            }
-
-            PythonType IPythonObject.PythonType
-                => _pythonType ?? DynamicHelpers.GetPythonTypeFromType(GetType());
-
-            void IPythonObject.SetPythonType(PythonType newType) {
-                if (newType.IsSystemType) {
-                    throw PythonOps.TypeError(
-                        "__class__ assignment can only be performed on user defined types");
-                }
-                _pythonType = newType;
-            }
-
-            object[] IPythonObject.GetSlots() => _slots;
-
-            object[] IPythonObject.GetSlotsCreate() {
-                if (_slots is null) {
-                    System.Threading.Interlocked.CompareExchange(
-                        ref _slots,
-                        new object[1],
-                        null);
-                }
-                return _slots;
-            }
-
-            DynamicMetaObject IDynamicMetaObjectProvider.GetMetaObject(
-                LinqExpression parameter) {
-                return new MetaUserObject(
-                    parameter,
-                    BindingRestrictions.Empty,
-                    null,
-                    this);
-            }
-
-            public object __getattribute__(
-                CodeContext context,
+            private System.Reflection.PropertyInfo GetCachedProperty(
                 string name) {
-                if (_customAttributes is not null
-                    && _customAttributes.TryGetValue(name, out object value)) {
-                    if (IsDeletedField(value)) {
-                        throw PythonOps.AttributeError(
-                            "'{0}' object has no attribute '{1}'",
-                            PythonOps.GetPythonTypeName(this),
-                            name);
-                    }
-                    return value;
+                var key = (GetType(), name);
+                if (PropertyCache.TryGetValue(key, out var property)) {
+                    return property;
                 }
-                if (name == "__dict__") {
-                    return this.__dict__;
+
+                property = key.Item1.GetProperty(name);
+                if (property is not null) {
+                    PropertyCache.TryAdd(key, property);
                 }
-                if (name == "__match_args__") {
-                    return _fields;
-                }
-                if (name == "__class__") {
-                    return DynamicHelpers.GetPythonType(this);
-                }
-                return ObjectOps.__getattribute__(context, this, name);
+                return property;
             }
 
-            public object __getattr__(CodeContext context, string name) {
-                if (_customAttributes is not null
-                    && _customAttributes.TryGetValue(name, out object value)) {
-                    return value;
-                }
-                throw PythonOps.AttributeError(
-                    "'{0}' object has no attribute '{1}'",
-                    PythonOps.GetPythonTypeName(this),
-                    name);
-            }
-
-            public void __setattr__(
-                CodeContext context,
-                string name,
-                object value) {
-                if (name == "_fields") {
-                    EnsureCustomAttributes()[name] = value;
-                    return;
-                }
-                System.Reflection.PropertyInfo property =
-                    GetType().GetProperty(name);
-                if (property is not null && property.CanWrite) {
-                    property.SetValue(this, value, null);
-                    _customAttributes?.Remove(name);
-                } else {
-                    EnsureCustomAttributes()[name] = value;
-                }
-            }
-
-            public void __delattr__(
-                CodeContext context,
-                string name) {
-                if (_customAttributes is not null
-                        && _customAttributes.ContainsKey(name)
-                    || GetType().GetProperty(name) is not null) {
-                    EnsureCustomAttributes()[name] = DeletedField;
-                    return;
-                }
-                throw PythonOps.AttributeError(
-                    "'{0}' object has no attribute '{1}'",
-                    PythonOps.GetPythonTypeName(this),
-                    name);
+            private string GetDisplayTypeName(
+                CodeContext context) {
+                PythonType type = DynamicHelpers.GetPythonType(this);
+                object module = PythonType.Get__module__(
+                    context,
+                    type);
+                return Equals(module, "_ast")
+                    ? "ast." + type.Name
+                    : type.Name;
             }
 
             public int lineno {
@@ -3393,18 +988,17 @@ namespace IronPython.Modules {
                 set => _end_col_offset = value;
             }
 
-            internal static bool IsDeletedField(object value) =>
-                ReferenceEquals(value, DeletedField)
-                || ReferenceEquals(value, Uninitialized.Instance);
-
             public void __setstate__(PythonDictionary state) {
-                foreach (KeyValuePair<object, object> item in state) {
-                    if (item.Key is string name) {
-                        SetFieldValue(DefaultContext.Default, name, item.Value);
-                    }
-                }
-                restoreProperties(_attributes, state);
-                restoreProperties(_fields, state);
+                restoreProperties(
+                    AstNodeInitializer.GetAttributes(
+                        GetType(),
+                        _attributes),
+                    state);
+                restoreProperties(
+                    AstNodeInitializer.GetFields(
+                        GetType(),
+                        _fields),
+                    state);
             }
 
             internal void restoreProperties(IEnumerable<object> names, IDictionary source) {
@@ -3422,7 +1016,9 @@ namespace IronPython.Modules {
             internal void storeProperties(IEnumerable<object> names, IDictionary target) {
                 foreach (object name in names) {
                     if (name is string key
-                        && TryGetFieldValue(key, out object value)) {
+                        && TryGetFieldValue(
+                            key,
+                            out object value)) {
                         target[key] = value;
                     }
                 }
@@ -3430,22 +1026,24 @@ namespace IronPython.Modules {
 
             internal PythonDictionary getstate() {
                 PythonDictionary d = new PythonDictionary(10);
-                storeProperties(_fields, d);
-                storeProperties(_attributes, d);
+                storeProperties(
+                    AstNodeInitializer.GetFields(
+                        GetType(),
+                        _fields),
+                    d);
+                storeProperties(
+                    AstNodeInitializer.GetAttributes(
+                        GetType(),
+                        _attributes),
+                    d);
                 return d;
             }
 
             public virtual object/*!*/ __reduce__() {
-                CodeContext context = DefaultContext.Default;
-                object copyreg = context.LanguageContext
-                    .GetCopyRegModule();
-                object newObject = PythonOps.GetBoundAttr(
-                    context,
-                    copyreg,
-                    "__newobj__");
+                object[] constructorArgs = new object[_fields.Count];
                 return PythonTuple.MakeTuple(
-                    newObject,
-                    PythonTuple.MakeTuple(DynamicHelpers.GetPythonType(this)),
+                    DynamicHelpers.GetPythonType(this),
+                    PythonTuple.MakeTuple(constructorArgs),
                     getstate());
             }
 
@@ -3455,19 +1053,154 @@ namespace IronPython.Modules {
 
             [PythonHidden]
             protected void GetSourceLocation(Node node) {
-                if (!node.IsParentDefined) {
-                    _lineno = 1;
-                    _col_offset = 0;
-                    return;
-                }
-                _lineno = node.Start.Line;
-
-                // IronPython counts from 1; CPython counts from 0
-                _col_offset = node.Start.Column - 1;
-                SourceLocation end = node.End;
-                if (end.IsValid) {
+                // All nodes converted through this path expose source positions.
+                _attributes = LocationAttributes;
+                if (_conversionGlobalParent is not null) {
+                    SourceLocation start =
+                        _conversionGlobalParent.IndexToLocation(
+                            node.StartIndex);
+                    SourceLocation end =
+                        _conversionGlobalParent.IndexToLocation(
+                            node.EndIndex);
+                    _lineno = start.Line;
+                    _col_offset = start.Column - 1;
                     _end_lineno = end.Line;
                     _end_col_offset = end.Column - 1;
+                } else {
+                    _lineno = node.Start.Line;
+
+                    // IronPython counts from 1; CPython counts from 0
+                    _col_offset = node.Start.Column - 1;
+                    _end_lineno = node.End.Line;
+                    _end_col_offset = node.End.Column - 1;
+                }
+            }
+
+            internal void SetSourceLocation(Node node)
+                => GetSourceLocation(node);
+
+            internal void SetSourceSpan(int start, int end) {
+                _attributes = LocationAttributes;
+                if (_conversionGlobalParent is null) {
+                    return;
+                }
+                SourceLocation startLocation =
+                    _conversionGlobalParent.IndexToLocation(start);
+                SourceLocation endLocation =
+                    _conversionGlobalParent.IndexToLocation(end);
+                _lineno = startLocation.Line;
+                _col_offset = startLocation.Column - 1;
+                _end_lineno = endLocation.Line;
+                _end_col_offset = endLocation.Column - 1;
+            }
+
+            internal void ShiftSourceLocation(
+                int lineDelta,
+                int firstLineColumnDelta) {
+                if (_lineno is int startLine) {
+                    _lineno = startLine + lineDelta;
+                    if (startLine == 1
+                        && _col_offset is int startColumn) {
+                        _col_offset = startColumn + firstLineColumnDelta;
+                    }
+                }
+                if (_end_lineno is int endLine) {
+                    _end_lineno = endLine + lineDelta;
+                    if (endLine == 1
+                        && _end_col_offset is int endColumn) {
+                        _end_col_offset =
+                            endColumn + firstLineColumnDelta;
+                    }
+                }
+            }
+
+            internal void SetEndLocation(int line, int column) {
+                _end_lineno = line;
+                _end_col_offset = column;
+            }
+
+            internal void CopyLocationFrom(AST source) {
+                _lineno = source._lineno;
+                _col_offset = source._col_offset;
+                _end_lineno = source._end_lineno;
+                _end_col_offset = source._end_col_offset;
+                _attributes = source._attributes;
+            }
+
+            internal void SetConstructorAttribute(
+                CodeContext context,
+                string name,
+                object value) {
+                if (value is null && name == nameof(lineno)) {
+                    _lineno = null;
+                    _hasInvalidLocationArgument = true;
+                } else if (value is null && name == nameof(col_offset)) {
+                    _col_offset = null;
+                    _hasInvalidLocationArgument = true;
+                } else {
+                    PythonOps.SetAttr(context, this, name, value);
+                }
+                EnsureLocationAttributes(name);
+            }
+
+            internal bool IsLocationAttribute(string name) {
+                if (this is not stmt
+                    && this is not expr
+                    && this is not excepthandler
+                    && this is not pattern
+                    && this is not type_param
+                    && this is not ArgType
+                    && this is not alias
+                    && this is not keyword
+                    && this is not comprehension) {
+                    return false;
+                }
+
+                return name is nameof(lineno)
+                    or nameof(col_offset)
+                    or nameof(end_lineno)
+                    or nameof(end_col_offset);
+            }
+
+            private void EnsureLocationAttributes(string name) {
+                if (!IsLocationAttribute(name)) {
+                    return;
+                }
+
+                _attributes = LocationAttributes;
+            }
+
+            internal void ValidateSourceLocation() {
+                if (this is stmt
+                    || this is expr
+                    || this is excepthandler
+                    || this is pattern
+                    || this is type_param
+                    || this is ArgType
+                    || this is alias
+                    || this is keyword
+                    || this is comprehension) {
+                    if (_hasInvalidLocationArgument) {
+                        throw PythonOps.ValueError(
+                            "invalid integer value: None");
+                    }
+                    if (this is Assign
+                        && (_lineno is < 0
+                        || _col_offset is < 0
+                        || _end_lineno is < 0
+                        || _end_col_offset is < 0
+                        || _lineno is int line
+                            && _end_lineno is int endLine
+                            && endLine < line
+                        || _lineno is int currentLine
+                            && _end_lineno is int currentEndLine
+                            && currentLine == currentEndLine
+                            && _col_offset is int column
+                            && _end_col_offset is int endColumn
+                            && endColumn < column)) {
+                        throw PythonOps.ValueError(
+                            "invalid source position");
+                    }
                 }
             }
 
@@ -3488,9 +1221,9 @@ namespace IronPython.Modules {
                     foreach (Statement s in suite.Statements)
                         if (s is SuiteStatement)  // multiple stmt in a line
                             foreach (Statement s2 in ((SuiteStatement)s).Statements)
-                                list.Add(Convert(s2));
+                                list.AddNoLock(Convert(s2));
                         else
-                            list.Add(Convert(s));
+                            list.AddNoLock(Convert(s));
 
                     return list;
                 }
@@ -3514,7 +1247,7 @@ namespace IronPython.Modules {
                     IfStatement s => new If(s),
                     WithStatement s => new With(s),
                     RaiseStatement s => new Raise(s),
-                    TryStatement s => new Try(s),
+                    TryStatement s => s.IsStar ? new TryStar(s) : new Try(s),
                     AssertStatement s => new Assert(s),
                     ImportStatement s => new Import(s),
                     FromImportStatement s => new ImportFrom(s),
@@ -3523,12 +1256,32 @@ namespace IronPython.Modules {
                     ClassDefinition s => new ClassDef(s),
                     AsyncForStatement s => new AsyncFor(s),
                     AsyncWithStatement s => new AsyncWith(s),
+                    MatchStatement s => new Match(s),
+                    TypeAliasStatement s => new TypeAlias(s),
                     BreakStatement _ => new Break(),
                     ContinueStatement _ => new Continue(),
                     EmptyStatement _ => new Pass(),
                     _ => throw new ArgumentTypeException("Unexpected statement type: " + stmt.GetType()),
                 };
                 ast.GetSourceLocation(stmt);
+                if (stmt is AnnotatedAssignStatement
+                    or ExpressionStatement
+                    or IfStatement
+                    or TryStatement
+                    or ImportStatement
+                    or FromImportStatement
+                    or AsyncForStatement
+                    or AsyncWithStatement) {
+                    ApplyStatementLocation(ast, stmt);
+                }
+                if (ast is FunctionDef
+                    or AsyncFunctionDef
+                    or ClassDef
+                    or Global
+                    or ImportFrom
+                    or Nonlocal) {
+                    FinalizeParsedStatement(ast);
+                }
                 return ast;
             }
 
@@ -3536,10 +1289,28 @@ namespace IronPython.Modules {
                 PythonList list = new PythonList(names.Count);
 
                 if (names == FromImportStatement.Star) // does it ever happen?
-                    list.Add(new alias("*", null));
+                {
+                    var alias = new alias("*", null);
+                    FinalizeParsedAlias(alias);
+                    list.AddNoLock(alias);
+                }
                 else
                     for (int i = 0; i < names.Count; i++)
-                        list.Add(new alias(names[i].MakeString(), asnames[i]));
+                    {
+                        alias alias = new(names[i].MakeString(), asnames[i]);
+                        int end = asnames[i] is null
+                            ? names[i].EndIndex
+                            : FindAsNameEnd(
+                                names[i].EndIndex,
+                                names[i].EndIndex + asnames[i].Length + 8,
+                                asnames[i]);
+                        SetAliasLocation(
+                            alias,
+                            names[i].StartIndex,
+                            end < 0 ? names[i].EndIndex : end);
+                        FinalizeParsedAlias(alias);
+                        list.AddNoLock(alias);
+                    }
 
                 return list;
             }
@@ -3548,27 +1319,30 @@ namespace IronPython.Modules {
                 PythonList list = new PythonList(names.Count);
 
                 if (names == FromImportStatement.Star)
-                    list.Add(new alias("*", null));
+                {
+                    var alias = new alias("*", null);
+                    FinalizeParsedAlias(alias);
+                    list.AddNoLock(alias);
+                }
                 else
                     for (int i = 0; i < names.Count; i++)
-                        list.Add(new alias(names[i], asnames[i]));
+                    {
+                        var alias = new alias(names[i], asnames[i]);
+                        FinalizeParsedAlias(alias);
+                        list.AddNoLock(alias);
+                    }
 
                 return list;
             }
 
-            internal static slice TrySliceConvert(AstExpression expr) {
-                if (expr is SliceExpression)
-                    return new Slice((SliceExpression)expr);
-                if (expr is TupleExpression tuple
-                    && (tuple.IsExpandable || tuple.Items.Any(item => item is SliceExpression))) {
-                    var dimensions = new PythonList(tuple.Items.Count);
-                    foreach (AstExpression item in tuple.Items) {
-                        dimensions.Add(
-                            (object)TrySliceConvert(item)
-                            ?? new Index(Convert(item))!);
-                    }
-                    return new ExtSlice(dimensions);
+            internal static expr TrySliceConvert(AstExpression expr) {
+                if (expr is SliceExpression sliceExpression) {
+                    var slice = new Slice(sliceExpression);
+                    slice.SetSourceLocation(sliceExpression);
+                    return slice;
                 }
+                if (expr is TupleExpression && ((TupleExpression)expr).IsExpandable)
+                    return Convert(expr);
                 return null;
             }
 
@@ -3577,15 +1351,18 @@ namespace IronPython.Modules {
             }
 
             internal static expr Convert(AstExpression expr, expr_context ctx) {
+                if (expr is ConstantExpression constant) {
+                    return Convert(constant);
+                }
+
                 var ast = expr switch {
-                    ConstantExpression x => Convert(x),
                     NameExpression x => new Name(x, ctx),
                     UnaryExpression x => new UnaryOp(x).TryTrimTrivialUnaryOp(),
                     BinaryExpression x => Convert(x),
                     AndExpression x => new BoolOp(x),
                     OrExpression x => new BoolOp(x),
                     CallExpression x => new Call(x),
-                    ParenthesisExpression x => Convert(x.Expression),
+                    ParenthesisExpression x => Convert(x.Expression, ctx),
                     LambdaExpression x => new Lambda(x),
                     ListExpression x => new List(x, ctx),
                     TupleExpression x => new Tuple(x, ctx),
@@ -3598,45 +1375,35 @@ namespace IronPython.Modules {
                     AwaitExpression x => new Await(x),
                     ConditionalExpression x => new IfExp(x),
                     IndexExpression x => new Subscript(x, ctx),
+                    SliceExpression x => new Slice(x),
                     SetExpression x => new Set(x),
                     DictionaryComprehension x => new DictComp(x),
                     SetComprehension x => new SetComp(x),
                     StarredExpression x => new Starred(x, ctx),
                     JoinedStringExpression x => new JoinedStr(x),
-                    FormattedValueExpression x => new FormattedValue(x),
                     TemplateStringExpression x => new TemplateStr(x),
+                    FormattedValueExpression x => new FormattedValue(x),
                     NamedExpression x => new NamedExpr(x),
                     _ => throw new ArgumentTypeException("Unexpected expression type: " + expr.GetType()),
                 };
                 if (expr is ParenthesisExpression) return ast; // don't overwrite the source loc
                 ast.GetSourceLocation(expr);
+                if (expr is AwaitExpression
+                    or ListExpression
+                    or TupleExpression
+                    or ConstantExpression) {
+                    ApplyExpressionLocation(ast, expr);
+                }
                 return ast;
             }
 
             internal static expr Convert(ConstantExpression expr) {
-                expr ast;
-
-                if (expr.Value is PythonTuple tuple) {
-                    var items = new PythonList(tuple.Count);
-                    foreach (object item in tuple) {
-                        items.Add(Convert(new ConstantExpression(item)));
-                    }
-                    ast = new Tuple(items, Load.Instance);
-                } else if (expr.Value == null
-                    || expr.Value is bool
-                    || expr.Value is int
-                    || expr.Value is double
-                    || expr.Value is long
-                    || expr.Value is BigInteger
-                    || expr.Value is Complex
-                    || expr.Value is string
-                    || expr.Value is IronPython.Runtime.Bytes
-                    || expr.Value is IronPython.Runtime.Types.Ellipsis) {
-                    ast = new Constant(expr.Value);
-                } else {
-                    throw new ArgumentTypeException("Unexpected constant type: " + expr.Value.GetType());
-                }
-                return ast;
+                var constant = new Constant(expr.Value);
+                constant.SetSourceLocation(expr);
+                ApplyExpressionLocation(
+                    constant,
+                    expr);
+                return constant;
             }
 
             internal static expr Convert(BinaryExpression expr) {
@@ -3661,6 +1428,8 @@ namespace IronPython.Modules {
                     throw new ArgumentTypeException("Unexpected node type: " + node.GetType());
 
                 ast.GetSourceLocation(node);
+                FinalizeParsedExceptHandler(
+                    (ExceptHandler)ast);
                 return ast;
             }
 
@@ -3685,7 +1454,7 @@ namespace IronPython.Modules {
 
                 PythonList comps = new PythonList();
                 for (int i = 0; i < cfCollector.Count; i++)
-                    comps.Add(new comprehension(cfCollector[i], cifCollector[i].ToArray()));
+                    comps.AddNoLock(new comprehension(cfCollector[i], cifCollector[i].ToArray()));
                 return comps;
             }
 
@@ -3728,15 +1497,14 @@ namespace IronPython.Modules {
         [PythonType]
         public class alias : AST {
             private static readonly PythonTuple __attributes =
-                PythonTuple.MakeTuple(new[] {
+                PythonTuple.MakeTuple(
                     nameof(lineno),
                     nameof(col_offset),
                     nameof(end_lineno),
-                    nameof(end_col_offset)
-                });
+                    nameof(end_col_offset));
 
             public alias() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(name), nameof(asname) });
+                _fields = AstNodeInitializer.GetFields<alias>( nameof(name), nameof(asname));
                 _attributes = __attributes;
             }
 
@@ -3755,42 +1523,34 @@ namespace IronPython.Modules {
 
         [PythonType("arg"), PythonHidden]
         public class ArgType : AST {
-            public static readonly PythonTuple __match_args__ =
-                PythonTuple.MakeTuple(
-                    nameof(arg),
-                    nameof(annotation),
-                    nameof(type_comment));
-
-            private static PythonTuple __attributes = PythonTuple.MakeTuple(new[] {
+            private static PythonTuple __attributes = PythonTuple.MakeTuple(
                 nameof(lineno),
                 nameof(col_offset),
                 nameof(end_lineno),
-                nameof(end_col_offset)
-            });
-            private static PythonTuple __fields = PythonTuple.MakeTuple(new[] {
-                nameof(arg),
-                nameof(annotation),
-                nameof(type_comment)
-            });
+                nameof(end_col_offset));
+            private static PythonTuple __fields = PythonTuple.MakeTuple(new[] { nameof(arg), nameof(annotation), nameof(type_comment) });
 
             public ArgType() {
                 _attributes = __attributes;
                 _fields = __fields;
             }
 
-            public ArgType(
-                string arg,
-                object annotation,
-                [Optional] string type_comment) : this() {
+            public ArgType(string arg, object annotation) : this() {
                 this.arg = arg;
                 this.annotation = annotation;
-                this.type_comment = type_comment;
             }
 
             internal ArgType(Parameter parameter) : this() {
-                arg = parameter.Name;
+                arg = (string)AstNodeInitializer
+                    .NormalizeIdentifierValue(
+                        nameof(arg),
+                        parameter.Name);
                 annotation = parameter.Annotation == null ? null : Convert(parameter.Annotation);
                 GetSourceLocation(parameter);
+                if (parameter.Annotation is not null) {
+                    _end_lineno = parameter.Annotation.End.Line;
+                    _end_col_offset = parameter.Annotation.End.Column - 1;
+                }
             }
 
             public string arg { get; set; }
@@ -3800,27 +1560,8 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class arguments : AST {
-            public static readonly PythonTuple __match_args__ =
-                PythonTuple.MakeTuple(
-                    nameof(posonlyargs),
-                    nameof(args),
-                    nameof(vararg),
-                    nameof(kwonlyargs),
-                    nameof(kw_defaults),
-                    nameof(kwarg),
-                    nameof(defaults));
-
             public arguments() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(posonlyargs),
-                    nameof(args),
-                    nameof(vararg),
-                    nameof(kwonlyargs),
-                    nameof(kw_defaults),
-                    nameof(kwarg),
-                    nameof(defaults)
-                });
-                posonlyargs = new PythonList();
+                _fields = AstNodeInitializer.GetFields<arguments>( nameof(posonlyargs), nameof(args), nameof(vararg), nameof(kwonlyargs), nameof(kw_defaults), nameof(kwarg), nameof(defaults));
             }
 
             public arguments(
@@ -3841,6 +1582,23 @@ namespace IronPython.Modules {
                 this.defaults = defaults;
             }
 
+            public arguments(
+                PythonList args,
+                ArgType vararg,
+                PythonList kwonlyargs,
+                PythonList kw_defaults,
+                ArgType kwarg,
+                PythonList defaults)
+                : this(
+                    new PythonList(),
+                    args,
+                    vararg,
+                    kwonlyargs,
+                    kw_defaults,
+                    kwarg,
+                    defaults) {
+            }
+
             internal arguments(IList<Parameter> parameters)
                 : this() {
                 posonlyargs = new PythonList();
@@ -3850,11 +1608,6 @@ namespace IronPython.Modules {
                 kw_defaults = new PythonList();
                 foreach (Parameter param in parameters) {
                     switch (param.Kind) {
-                        case ParameterKind.PositionalOnly:
-                            posonlyargs.Add(new ArgType(param));
-                            if (param.DefaultValue != null)
-                                defaults.Add(Convert(param.DefaultValue));
-                            break;
                         case ParameterKind.List:
                             vararg = new ArgType(param);
                             break;
@@ -3862,13 +1615,19 @@ namespace IronPython.Modules {
                             kwarg = new ArgType(param);
                             break;
                         case ParameterKind.KeywordOnly:
-                            kwonlyargs.Add(new ArgType(param));
-                            kw_defaults.Add(param.DefaultValue == null ? null : Convert(param.DefaultValue));
+                            kwonlyargs.AddNoLock(new ArgType(param));
+                            kw_defaults.AddNoLock(param.DefaultValue == null ? null : Convert(param.DefaultValue));
+                            break;
+                        case ParameterKind.PositionalOnly:
+                            posonlyargs.AddNoLock(new ArgType(param));
+                            if (param.DefaultValue != null) {
+                                defaults.AddNoLock(Convert(param.DefaultValue));
+                            }
                             break;
                         default:
-                            args.Add(new ArgType(param));
+                            args.AddNoLock(new ArgType(param));
                             if (param.DefaultValue != null)
-                                defaults.Add(Convert(param.DefaultValue));
+                                defaults.AddNoLock(Convert(param.DefaultValue));
                             break;
                     }
                 }
@@ -3876,47 +1635,37 @@ namespace IronPython.Modules {
 
             internal Parameter[] Revert() {
                 var parameters = new List<Parameter>();
-                int positionalCount =
-                    posonlyargs.Count + args.Count;
-                int firstDefault =
-                    positionalCount - defaults.Count;
-                for (int i = 0; i < positionalCount; i++) {
-                    ArgType arg = i < posonlyargs.Count
-                        ? (ArgType)posonlyargs[i]
-                        : (ArgType)args[i - posonlyargs.Count];
-                    parameters.Add(new Parameter(
-                        arg.arg,
-                        i < posonlyargs.Count
-                            ? ParameterKind.PositionalOnly
-                            : ParameterKind.Normal) {
+                for (var i = kwonlyargs.Count - 1; i >= 0; i--) {
+                    var kwonlyarg = (ArgType)kwonlyargs[i];
+                    var param = new Parameter(kwonlyarg.arg, ParameterKind.KeywordOnly) {
+                        Annotation = expr.Revert(kwonlyarg.annotation),
+                        DefaultValue = expr.Revert(kw_defaults[i])
+                    };
+                    parameters.Add(param);
+                }
+                List<ArgType> positional = posonlyargs
+                    .Cast<ArgType>()
+                    .Concat(args.Cast<ArgType>())
+                    .ToList();
+                int firstDefault = positional.Count - defaults.Count;
+                for (int argIdx = positional.Count - 1; argIdx >= 0; argIdx--) {
+                    ArgType arg = positional[argIdx];
+                    parameters.Add(new Parameter(arg.arg) {
                         Annotation = expr.Revert(arg.annotation),
-                        DefaultValue = i >= firstDefault
-                            ? expr.Revert(defaults[i - firstDefault])
+                        DefaultValue = argIdx >= firstDefault
+                            ? expr.Revert(defaults[argIdx - firstDefault])
                             : null
                     });
                 }
-                for (int i = 0; i < kwonlyargs.Count; i++) {
-                    var kwonlyarg = (ArgType)kwonlyargs[i];
-                    parameters.Add(new Parameter(
-                        kwonlyarg.arg,
-                        ParameterKind.KeywordOnly) {
-                        Annotation = expr.Revert(kwonlyarg.annotation),
-                        DefaultValue = expr.Revert(kw_defaults[i])
-                    });
-                }
+                parameters.Reverse();
                 if (vararg != null)
-                    parameters.Add(new Parameter(vararg.arg, ParameterKind.List) {
-                        Annotation = expr.Revert(vararg.annotation)
-                    });
+                    parameters.Add(new Parameter(vararg.arg, ParameterKind.List));
                 if (kwarg != null)
-                    parameters.Add(new Parameter(kwarg.arg, ParameterKind.Dictionary) {
-                        Annotation = expr.Revert(kwarg.annotation)
-                    });
+                    parameters.Add(new Parameter(kwarg.arg, ParameterKind.Dictionary));
                 return parameters.ToArray();
             }
 
             public PythonList posonlyargs { get; set; }
-
             public PythonList args { get; set; }
 
             public ArgType vararg { get; set; }
@@ -3943,41 +1692,30 @@ namespace IronPython.Modules {
         [PythonType]
         public class comprehension : AST {
             public comprehension() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(target),
-                    nameof(iter),
-                    nameof(ifs),
-                    nameof(is_async)
-                });
+                _fields = AstNodeInitializer.GetFields<comprehension>( nameof(target), nameof(iter), nameof(ifs), nameof(is_async));
             }
 
-            public comprehension(
-                expr target,
-                expr iter,
-                PythonList ifs,
-                [Optional] int is_async)
+            public comprehension(expr target, expr iter, PythonList ifs)
                 : this() {
                 this.target = target;
                 this.iter = iter;
                 this.ifs = ifs;
-                this.is_async = is_async;
             }
 
             internal comprehension(ComprehensionFor listFor, ComprehensionIf[] listIfs)
                 : this() {
                 target = Convert(listFor.Left, Store.Instance);
                 iter = Convert(listFor.List);
-                is_async = listFor.IsAsync ? 1 : 0;
                 ifs = new PythonList(listIfs.Length);
                 foreach (ComprehensionIf listIf in listIfs)
-                    ifs.Add(Convert(listIf.Test));
+                    ifs.AddNoLock(Convert(listIf.Test));
+                is_async = listFor.IsAsync ? 1 : 0;
             }
 
             internal static ComprehensionIterator[] RevertComprehensions(PythonList comprehensions) {
                 var comprehensionIterators = new List<ComprehensionIterator>();
                 foreach (comprehension comp in comprehensions) {
                     ComprehensionFor cf = new ComprehensionFor(expr.Revert(comp.target), expr.Revert(comp.iter));
-                    cf.IsAsync = comp.is_async != 0;
                     comprehensionIterators.Add(cf);
                     foreach (expr ifs in comp.ifs) {
                         comprehensionIterators.Add(new ComprehensionIf(expr.Revert(ifs)));
@@ -3998,24 +1736,26 @@ namespace IronPython.Modules {
         [PythonType]
         public class excepthandler : AST {
             public excepthandler() {
-                _attributes = PythonTuple.MakeTuple(new[] {
-                    nameof(lineno),
-                    nameof(col_offset),
-                    nameof(end_lineno),
-                    nameof(end_col_offset)
-                });
+                _attributes = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(lineno),
+                        nameof(col_offset),
+                        nameof(end_lineno),
+                        nameof(end_col_offset)
+                    });
             }
         }
 
         [PythonType]
         public abstract class expr : AST {
             protected expr() {
-                _attributes = PythonTuple.MakeTuple(new[] {
-                    nameof(lineno),
-                    nameof(col_offset),
-                    nameof(end_lineno),
-                    nameof(end_col_offset)
-                });
+                _attributes = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(lineno),
+                        nameof(col_offset),
+                        nameof(end_lineno),
+                        nameof(end_col_offset)
+                    });
             }
 
             internal virtual AstExpression Revert() {
@@ -4050,15 +1790,14 @@ namespace IronPython.Modules {
         [PythonType]
         public class keyword : AST {
             private static readonly PythonTuple __attributes =
-                PythonTuple.MakeTuple(new[] {
+                PythonTuple.MakeTuple(
                     nameof(lineno),
                     nameof(col_offset),
                     nameof(end_lineno),
-                    nameof(end_col_offset)
-                });
+                    nameof(end_col_offset));
 
             public keyword() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(arg), nameof(value) });
+                _fields = AstNodeInitializer.GetFields<keyword>( nameof(arg), nameof(value));
                 _attributes = __attributes;
             }
 
@@ -4070,8 +1809,12 @@ namespace IronPython.Modules {
 
             internal keyword(IronPython.Compiler.Ast.Keyword arg)
                 : this() {
-                this.arg = arg.Name;
+                this.arg = (string)AstNodeInitializer
+                    .NormalizeIdentifierValue(
+                        nameof(this.arg),
+                        arg.Name);
                 value = Convert(arg.Expression);
+                SetKeywordLocation(this, arg);
             }
 
             public string arg { get; set; }
@@ -4081,9 +1824,7 @@ namespace IronPython.Modules {
 
         [PythonType]
         public abstract class mod : AST {
-            internal virtual PythonList GetStatements() {
-                return new PythonList();
-            }
+            internal virtual PythonList GetStatements() => new PythonList();
         }
 
         [PythonType]
@@ -4092,18 +1833,19 @@ namespace IronPython.Modules {
         }
 
         [PythonType]
-        public abstract class slice : expr {
+        public abstract class slice : AST {
         }
 
         [PythonType]
         public abstract class stmt : AST {
             protected stmt() {
-                _attributes = PythonTuple.MakeTuple(new[] {
-                    nameof(lineno),
-                    nameof(col_offset),
-                    nameof(end_lineno),
-                    nameof(end_col_offset)
-                });
+                _attributes = PythonTuple.MakeTuple(
+                    new[] {
+                        nameof(lineno),
+                        nameof(col_offset),
+                        nameof(end_lineno),
+                        nameof(end_col_offset)
+                    });
             }
 
             internal virtual Statement Revert() {
@@ -4139,7 +1881,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class AnnAssign : stmt {
             public AnnAssign() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(target), nameof(annotation), nameof(value), nameof(simple) });
+                _fields = AstNodeInitializer.GetFields<AnnAssign>( nameof(target), nameof(annotation), nameof(value), nameof(simple));
             }
 
             public AnnAssign(expr target, expr annotation, expr value, int simple, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4176,7 +1918,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Assert : stmt {
             public Assert() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(test), nameof(msg) });
+                _fields = AstNodeInitializer.GetFields<Assert>( nameof(test), nameof(msg));
             }
 
             public Assert(expr test, expr msg, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4206,15 +1948,15 @@ namespace IronPython.Modules {
         [PythonType]
         public class Assign : stmt {
             public Assign() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(targets),
-                    nameof(value),
-                    nameof(type_comment)
-                });
+                _fields = AstNodeInitializer.GetFields<Assign>( nameof(targets), nameof(value), nameof(type_comment));
             }
 
-            public Assign(PythonList targets, expr value, [Optional] string type_comment,
-                [Optional] int? lineno, [Optional] int? col_offset)
+            public Assign(
+                PythonList targets,
+                expr value,
+                [Optional] string type_comment,
+                [Optional] int? lineno,
+                [Optional] int? col_offset)
                 : this() {
                 this.targets = targets;
                 this.value = value;
@@ -4227,7 +1969,7 @@ namespace IronPython.Modules {
                 : this() {
                 targets = new PythonList(stmt.Left.Count);
                 foreach (AstExpression expr in stmt.Left)
-                    targets.Add(Convert(expr, Store.Instance));
+                    targets.AddNoLock(Convert(expr, Store.Instance));
 
                 value = Convert(stmt.Right);
             }
@@ -4246,14 +1988,8 @@ namespace IronPython.Modules {
         [PythonType]
         public class AsyncFunctionDef : stmt {
             public AsyncFunctionDef() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(args),
-                    nameof(body),
-                    nameof(decorator_list),
-                    nameof(returns),
-                    nameof(type_comment),
-                    nameof(type_params));
+                _fields = AstNodeInitializer.GetFields<AsyncFunctionDef>( nameof(name), nameof(args), nameof(body), nameof(decorator_list), nameof(returns), nameof(type_comment), nameof(type_params));
+                type_params = new PythonList();
             }
 
             public AsyncFunctionDef(
@@ -4273,66 +2009,63 @@ namespace IronPython.Modules {
                 this.decorator_list = decorator_list;
                 this.returns = returns;
                 this.type_comment = type_comment;
-                this.type_params = type_params ?? new PythonList();
+                if (type_params is not null) {
+                    this.type_params = type_params;
+                }
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
 
-            internal AsyncFunctionDef(FunctionDefinition def)
-                : this() {
+            internal AsyncFunctionDef(FunctionDefinition def) : this() {
                 name = def.Name;
                 args = new arguments(def.Parameters);
                 body = ConvertStatements(def.Body);
-                decorator_list = new PythonList();
-                if (def.Decorators is not null) {
-                    foreach (AstExpression decorator in def.Decorators) {
-                        decorator_list.Add(Convert(decorator));
-                    }
+                decorator_list = ConvertDecorators(def.Decorators);
+                if (def.ReturnAnnotation is not null) {
+                    returns = Convert(def.ReturnAnnotation);
                 }
-                returns = def.ReturnAnnotation is null
-                    ? null
-                    : Convert(def.ReturnAnnotation);
-                type_params = new PythonList();
+                type_params = ConvertTypeParameters(def.TypeParameters);
             }
 
             internal override Statement Revert() {
-                FunctionDefinition fd = new FunctionDefinition(
+                FunctionDefinition function = new(
                     name,
                     args.Revert(),
                     RevertStmts(body),
-                    isAsync: true);
-                fd.IsGenerator = _containsYield;
-                _containsYield = false;
+                    isAsync: true,
+                    typeParameters: RevertTypeParameters(type_params));
+                function.ReturnAnnotation = returns?.Revert();
                 if (decorator_list.Count != 0) {
-                    fd.Decorators = expr.RevertExprs(decorator_list);
+                    function.Decorators =
+                        expr.RevertExprs(decorator_list);
                 }
-                return fd;
+                return function;
             }
 
+            // _fields
             public string name { get; set; }
             public arguments args { get; set; }
             public PythonList body { get; set; }
             public PythonList decorator_list { get; set; }
             public expr returns { get; set; }
+
             public string type_comment { get; set; }
+
             public PythonList type_params { get; set; }
         }
 
         [PythonType]
         public class Attribute : expr {
             public Attribute() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(attr), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Attribute>( nameof(value), nameof(attr), nameof(ctx));
             }
 
-            public Attribute(expr value, string attr)
-                : this(value, attr, Load.Instance, null, null) { }
-
-            public Attribute(expr value, string attr, expr_context ctx,
+            public Attribute(expr value, string attr, [Optional] expr_context ctx,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.value = value;
                 this.attr = attr;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -4340,7 +2073,10 @@ namespace IronPython.Modules {
             internal Attribute(MemberExpression attr, expr_context ctx)
                 : this() {
                 value = Convert(attr.Target);
-                this.attr = attr.Name;
+                this.attr = (string)AstNodeInitializer
+                    .NormalizeIdentifierValue(
+                        nameof(this.attr),
+                        attr.Name);
                 this.ctx = ctx;
             }
 
@@ -4358,7 +2094,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class AugAssign : stmt {
             public AugAssign() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(target), nameof(op), nameof(value) });
+                _fields = AstNodeInitializer.GetFields<AugAssign>( nameof(target), nameof(op), nameof(value));
             }
 
             public AugAssign(expr target, @operator op, expr value,
@@ -4406,7 +2142,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class BinOp : expr {
             public BinOp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(left), nameof(op), nameof(right) });
+                _fields = AstNodeInitializer.GetFields<BinOp>( nameof(left), nameof(op), nameof(right));
             }
 
             public BinOp(expr left, @operator op, expr right, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4457,7 +2193,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class BoolOp : expr {
             public BoolOp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(op), nameof(values) });
+                _fields = AstNodeInitializer.GetFields<BoolOp>( nameof(op), nameof(values));
             }
 
             public BoolOp(boolop op, PythonList values, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4522,13 +2258,13 @@ namespace IronPython.Modules {
         [PythonType]
         public class Bytes : expr {
             public Bytes() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(s), });
+                _fields = AstNodeInitializer.GetFields<Bytes>( nameof(s));
             }
 
-            internal Bytes(IronPython.Runtime.Bytes s)
+            internal Bytes(object s)
                 : this(s, null, null) { }
 
-            public Bytes(IronPython.Runtime.Bytes s, [Optional] int? lineno, [Optional] int? col_offset)
+            public Bytes(object s, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.s = s;
                 _lineno = lineno;
@@ -4539,13 +2275,13 @@ namespace IronPython.Modules {
                 return new ConstantExpression(s);
             }
 
-            public IronPython.Runtime.Bytes s { get; set; }
+            public object s { get; set; }
         }
 
         [PythonType]
         public class Call : expr {
             public Call() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(func), nameof(args), nameof(keywords) });
+                _fields = AstNodeInitializer.GetFields<Call>( nameof(func), nameof(args), nameof(keywords));
             }
 
             public Call(expr func, PythonList args, PythonList keywords, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4561,11 +2297,11 @@ namespace IronPython.Modules {
                 : this() {
                 args = new PythonList(call.Args.Count);
                 foreach (var arg in call.Args) {
-                    args.Add(Convert(arg));
+                    args.AddNoLock(Convert(arg));
                 }
                 keywords = new PythonList(call.Kwargs.Count);
                 foreach (var arg in call.Kwargs) {
-                    keywords.Add(new keyword(arg));
+                    keywords.AddNoLock(new keyword(arg));
                 }
                 func = Convert(call.Target);
             }
@@ -4594,14 +2330,8 @@ namespace IronPython.Modules {
         [PythonType]
         public class ClassDef : stmt {
             public ClassDef() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(name),
-                    nameof(bases),
-                    nameof(keywords),
-                    nameof(body),
-                    nameof(decorator_list),
-                    nameof(type_params)
-                });
+                _fields = AstNodeInitializer.GetFields<ClassDef>( nameof(name), nameof(bases), nameof(keywords), nameof(body), nameof(decorator_list), nameof(type_params));
+                type_params = new PythonList();
             }
 
             public ClassDef(
@@ -4619,7 +2349,9 @@ namespace IronPython.Modules {
                 this.keywords = keywords;
                 this.body = body;
                 this.decorator_list = decorator_list;
-                this.type_params = type_params ?? new PythonList();
+                if (type_params is not null) {
+                    this.type_params = type_params;
+                }
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -4629,21 +2361,15 @@ namespace IronPython.Modules {
                 name = def.Name;
                 bases = new PythonList(def.Bases.Count);
                 foreach (var arg in def.Bases) {
-                    bases.Add(Convert(arg));
+                    bases.AddNoLock(Convert(arg));
                 }
                 keywords = new PythonList(def.Keywords.Count);
                 foreach (var arg in def.Keywords) {
-                    keywords.Add(new keyword(arg));
+                    keywords.AddNoLock(new keyword(arg));
                 }
                 body = ConvertStatements(def.Body);
-                if (def.Decorators != null) {
-                    decorator_list = new PythonList(def.Decorators.Count);
-                    foreach (AstExpression expr in def.Decorators)
-                        decorator_list.Add(Convert(expr));
-                } else {
-                    decorator_list = new PythonList(0);
-                }
-                type_params = new PythonList();
+                decorator_list = ConvertDecorators(def.Decorators);
+                type_params = ConvertTypeParameters(def.TypeParameters);
             }
 
             internal override Statement Revert() {
@@ -4656,7 +2382,12 @@ namespace IronPython.Modules {
                     newKeywords.Add(new Keyword(kw.arg, kw.value.Revert()));
                 }
 
-                ClassDefinition cd = new ClassDefinition(name, newBases, newKeywords, RevertStmts(body));
+                ClassDefinition cd = new ClassDefinition(
+                    name,
+                    newBases,
+                    newKeywords,
+                    RevertStmts(body),
+                    RevertTypeParameters(type_params));
                 if (decorator_list.Count != 0)
                     cd.Decorators = expr.RevertExprs(decorator_list);
                 return cd;
@@ -4678,7 +2409,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Compare : expr {
             public Compare() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(left), nameof(ops), nameof(comparators) });
+                _fields = AstNodeInitializer.GetFields<Compare>( nameof(left), nameof(ops), nameof(comparators));
             }
 
             public Compare(expr left, PythonList ops, PythonList comparators,
@@ -4699,12 +2430,12 @@ namespace IronPython.Modules {
                 while (BinaryExpression.IsComparison(expr.Right)) {
                     BinaryExpression right = (BinaryExpression)expr.Right;
                     // start accumulating ops and comparators
-                    ops.Add(Convert(expr.Operator));
-                    comparators.Add(Convert(right.Left));
+                    ops.AddNoLock(Convert(expr.Operator));
+                    comparators.AddNoLock(Convert(right.Left));
                     expr = right;
                 }
-                ops.Add(Convert(expr.Operator));
-                comparators.Add(Convert(expr.Right));
+                ops.AddNoLock(Convert(expr.Operator));
+                comparators.AddNoLock(Convert(expr.Right));
             }
 
             internal override AstExpression Revert() {
@@ -4747,7 +2478,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Constant : expr {
             public Constant() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(kind) });
+                _fields = AstNodeInitializer.GetFields<Constant>( nameof(value), nameof(kind));
             }
 
             internal Constant(object value)
@@ -4758,11 +2489,6 @@ namespace IronPython.Modules {
                 this.value = value;
                 _lineno = lineno;
                 _col_offset = col_offset;
-            }
-
-            public Constant(object value, string kind, [Optional] int? lineno, [Optional] int? col_offset)
-                : this(value, lineno, col_offset) {
-                this.kind = kind;
             }
 
             internal override AstExpression Revert() {
@@ -4798,7 +2524,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Delete : stmt {
             public Delete() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(targets), });
+                _fields = AstNodeInitializer.GetFields<Delete>( nameof(targets));
             }
 
             public Delete(PythonList targets, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4812,7 +2538,7 @@ namespace IronPython.Modules {
                 : this() {
                 targets = new PythonList(stmt.Expressions.Count);
                 foreach (AstExpression expr in stmt.Expressions)
-                    targets.Add(Convert(expr, Del.Instance));
+                    targets.AddNoLock(Convert(expr, Del.Instance));
             }
 
             internal override Statement Revert() {
@@ -4825,7 +2551,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Dict : expr {
             public Dict() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(keys), nameof(values) });
+                _fields = AstNodeInitializer.GetFields<Dict>( nameof(keys), nameof(values));
             }
 
             public Dict(PythonList keys, PythonList values, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4841,8 +2567,8 @@ namespace IronPython.Modules {
                 keys = new PythonList(expr.Items.Count);
                 values = new PythonList(expr.Items.Count);
                 foreach (SliceExpression item in expr.Items) {
-                    keys.Add(item.SliceStart is null ? null : Convert(item.SliceStart));
-                    values.Add(Convert(item.SliceStop));
+                    keys.AddNoLock(item.SliceStart is null ? null : Convert(item.SliceStart));
+                    values.AddNoLock(Convert(item.SliceStop));
                 }
             }
 
@@ -4865,7 +2591,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class DictComp : expr {
             public DictComp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(key), nameof(value), nameof(generators) });
+                _fields = AstNodeInitializer.GetFields<DictComp>( nameof(key), nameof(value), nameof(generators));
             }
 
             public DictComp(expr key, expr value, PythonList generators,
@@ -4880,8 +2606,8 @@ namespace IronPython.Modules {
 
             internal DictComp(DictionaryComprehension comp)
                 : this() {
-                key = Convert(comp.Key);
-                value = Convert(comp.Value);
+                key = comp.Key is null ? null : Convert(comp.Key);
+                value = comp.Value is null ? null : Convert(comp.Value);
                 generators = Convert(comp.Iterators);
             }
 
@@ -4917,10 +2643,10 @@ namespace IronPython.Modules {
         [PythonType]
         public class ExceptHandler : excepthandler {
             public ExceptHandler() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(type), nameof(name), nameof(body) });
+                _fields = AstNodeInitializer.GetFields<ExceptHandler>( nameof(type), nameof(name), nameof(body));
             }
 
-            public ExceptHandler([Optional] expr type, [Optional] object name, PythonList body,
+            public ExceptHandler([Optional] expr type, [Optional] string name, PythonList body,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.type = type;
@@ -4935,25 +2661,24 @@ namespace IronPython.Modules {
                 if (stmt.Test != null)
                     type = Convert(stmt.Test);
                 if (stmt.Target != null)
-                    name = ((Name)Convert(stmt.Target, Store.Instance)).id;
+                    name = (stmt.Target as NameExpression)?.Name;
 
                 body = ConvertStatements(stmt.Body);
             }
 
-            internal TryStatementHandler RevertHandler() {
-                expr target = name switch {
-                    null => null,
-                    string identifier => new Name(identifier, Store.Instance),
-                    expr expression => expression,
-                    _ => throw new ArgumentTypeException(
-                        "ExceptHandler.name must be a string or None.")
-                };
-                return new TryStatementHandler(expr.Revert(type), expr.Revert(target), stmt.RevertStmts(body));
+            internal TryStatementHandler RevertHandler(bool isStar = false) {
+                return new TryStatementHandler(
+                    expr.Revert(type),
+                    name is null
+                        ? null
+                        : new NameExpression(name),
+                    stmt.RevertStmts(body),
+                    isStar);
             }
 
             public expr type { get; set; }
 
-            public object name { get; set; }
+            public string name { get; set; }
 
             public PythonList body { get; set; }
         }
@@ -4961,7 +2686,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Expr : stmt {
             public Expr() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Expr>( nameof(value));
             }
 
             public Expr(expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -4986,7 +2711,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Expression : mod {
             public Expression() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), });
+                _fields = AstNodeInitializer.GetFields<Expression>( nameof(body));
             }
 
             public Expression(expr body)
@@ -5007,9 +2732,9 @@ namespace IronPython.Modules {
         }
 
         [PythonType]
-        public class ExtSlice : slice {
+        public class ExtSlice : expr {
             public ExtSlice() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(dims), });
+                _fields = AstNodeInitializer.GetFields<ExtSlice>( nameof(dims));
             }
 
             public ExtSlice(PythonList dims)
@@ -5017,14 +2742,14 @@ namespace IronPython.Modules {
                 this.dims = dims;
             }
 
-            internal new AstExpression[] Revert() {
+            internal AstExpression[] RevertExpressions() {
                 List<AstExpression> ret = new List<AstExpression>(dims.Count);
                 foreach (expr ex in dims)
                     ret.Add(expr.Revert(ex));
                 return ret.ToArray();
             }
 
-            public PythonList dims;
+            public PythonList dims { get; set; }
         }
 
         [PythonType]
@@ -5036,17 +2761,17 @@ namespace IronPython.Modules {
         [PythonType]
         public class For : stmt {
             public For() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(target),
-                    nameof(iter),
-                    nameof(body),
-                    nameof(orelse),
-                    nameof(type_comment)
-                });
+                _fields = AstNodeInitializer.GetFields<For>( nameof(target), nameof(iter), nameof(body), nameof(orelse), nameof(type_comment));
             }
 
-            public For(expr target, expr iter, PythonList body, [Optional] PythonList orelse, [Optional] string type_comment,
-               [Optional] int? lineno, [Optional] int? col_offset)
+            public For(
+                expr target,
+                expr iter,
+                PythonList body,
+                [Optional] PythonList orelse,
+                [Optional] string type_comment,
+                [Optional] int? lineno,
+                [Optional] int? col_offset)
                 : this() {
                 this.target = target;
                 this.iter = iter;
@@ -5100,7 +2825,13 @@ namespace IronPython.Modules {
             }
 
             internal FormattedValue(FormattedValueExpression expr)
-                : this(Convert(expr.Value), expr.Conversion ?? -1, expr.FormatSpec == null ? null : Convert(expr.FormatSpec)) { }
+                : this(
+                    Convert(expr.Value),
+                    expr.Conversion ?? -1,
+                    expr.FormatSpec == null
+                        ? null
+                        : Convert(expr.FormatSpec)) {
+            }
 
             internal override AstExpression Revert() {
                 char? conv = conversion == -1 ? null : checked((char)conversion);
@@ -5114,26 +2845,9 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class FunctionDef : stmt {
-            public static readonly PythonTuple __match_args__ =
-                PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(args),
-                    nameof(body),
-                    nameof(decorator_list),
-                    nameof(returns),
-                    nameof(type_comment),
-                    nameof(type_params));
-
             public FunctionDef() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(name),
-                    nameof(args),
-                    nameof(body),
-                    nameof(decorator_list),
-                    nameof(returns),
-                    nameof(type_comment),
-                    nameof(type_params)
-                });
+                _fields = AstNodeInitializer.GetFields<FunctionDef>( nameof(name), nameof(args), nameof(body), nameof(decorator_list), nameof(returns), nameof(type_comment), nameof(type_params));
+                type_params = new PythonList();
             }
 
             public FunctionDef(
@@ -5144,7 +2858,8 @@ namespace IronPython.Modules {
                 expr returns,
                 [Optional] string type_comment,
                 [Optional] PythonList type_params,
-                [Optional] int? lineno, [Optional] int? col_offset)
+                [Optional] int? lineno,
+                [Optional] int? col_offset)
                 : this() {
                 this.name = name;
                 this.args = args;
@@ -5152,7 +2867,9 @@ namespace IronPython.Modules {
                 this.decorator_list = decorator_list;
                 this.returns = returns;
                 this.type_comment = type_comment;
-                this.type_params = type_params ?? new PythonList();
+                if (type_params is not null) {
+                    this.type_params = type_params;
+                }
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -5162,22 +2879,21 @@ namespace IronPython.Modules {
                 name = def.Name;
                 args = new arguments(def.Parameters);
                 body = ConvertStatements(def.Body);
-
-                if (def.Decorators != null) {
-                    decorator_list = new PythonList(def.Decorators.Count);
-                    foreach (AstExpression expr in def.Decorators)
-                        decorator_list.Add(Convert(expr));
-                } else {
-                    decorator_list = new PythonList(0);
-                }
+                decorator_list = ConvertDecorators(def.Decorators);
 
                 if (def.ReturnAnnotation != null)
                     returns = Convert(def.ReturnAnnotation);
-                type_params = new PythonList();
+                type_params = ConvertTypeParameters(def.TypeParameters);
             }
 
             internal override Statement Revert() {
-                FunctionDefinition fd = new FunctionDefinition(name, args.Revert(), RevertStmts(body));
+                FunctionDefinition fd = new FunctionDefinition(
+                    name,
+                    args.Revert(),
+                    RevertStmts(body),
+                    isAsync: false,
+                    typeParameters: RevertTypeParameters(type_params));
+                fd.ReturnAnnotation = returns?.Revert();
                 fd.IsGenerator = _containsYield;
                 _containsYield = false;
                 if (decorator_list.Count != 0)
@@ -5203,7 +2919,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class GeneratorExp : expr {
             public GeneratorExp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elt), nameof(generators) });
+                _fields = AstNodeInitializer.GetFields<GeneratorExp>( nameof(elt), nameof(generators));
             }
 
             public GeneratorExp(expr elt, PythonList generators, [Optional] int? lineno, [Optional] int? col_offset)
@@ -5321,7 +3037,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Global : stmt {
             public Global() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(names), });
+                _fields = AstNodeInitializer.GetFields<Global>( nameof(names));
             }
 
             public Global(PythonList names, [Optional] int? lineno, [Optional] int? col_offset)
@@ -5362,7 +3078,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class If : stmt {
             public If() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(test), nameof(body), nameof(orelse) });
+                _fields = AstNodeInitializer.GetFields<If>( nameof(test), nameof(body), nameof(orelse));
             }
 
             public If(expr test, PythonList body, [Optional] PythonList orelse,
@@ -5423,7 +3139,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class IfExp : expr {
             public IfExp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(test), nameof(body), nameof(orelse) });
+                _fields = AstNodeInitializer.GetFields<IfExp>( nameof(test), nameof(body), nameof(orelse));
             }
 
             public IfExp(expr test, expr body, expr orelse, [Optional] int? lineno, [Optional] int? col_offset)
@@ -5459,17 +3175,13 @@ namespace IronPython.Modules {
         [PythonType]
         public class Import : stmt {
             public Import() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(names),
-                    nameof(is_lazy)
-                });
+                _fields = AstNodeInitializer.GetFields<Import>( nameof(names), nameof(is_lazy));
+                is_lazy = 0;
             }
 
-            public Import(PythonList names, [Optional] int? is_lazy,
-                [Optional] int? lineno, [Optional] int? col_offset)
+            public Import(PythonList names, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.names = names;
-                this.is_lazy = is_lazy;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -5477,7 +3189,19 @@ namespace IronPython.Modules {
             internal Import(ImportStatement stmt)
                 : this() {
                 names = ConvertAliases(stmt.Names, stmt.AsNames);
-                is_lazy = stmt.IsLazy ? 1 : null;
+                int searchStart = Math.Max(0, stmt.StartIndex);
+                int keyword = FindAliasStart(
+                    searchStart,
+                    stmt.EndIndex,
+                    "import");
+                if (keyword >= 0) {
+                    searchStart = keyword + "import".Length;
+                }
+                SetAliasesFromSource(
+                    names,
+                    searchStart,
+                    stmt.EndIndex);
+                is_lazy = stmt.IsLazy ? 1 : 0;
             }
 
             internal override Statement Revert() {
@@ -5491,31 +3215,27 @@ namespace IronPython.Modules {
                 return new ImportStatement(
                     moduleNames,
                     asNames,
-                    isLazy: is_lazy == 1);
+                    is_lazy.GetValueOrDefault() != 0);
             }
 
             public PythonList names { get; set; }
+
             public int? is_lazy { get; set; }
         }
 
         [PythonType]
         public class ImportFrom : stmt {
             public ImportFrom() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(module),
-                    nameof(names),
-                    nameof(level),
-                    nameof(is_lazy)
-                });
+                _fields = AstNodeInitializer.GetFields<ImportFrom>( nameof(module), nameof(names), nameof(level), nameof(is_lazy));
+                is_lazy = 0;
             }
 
-            public ImportFrom([Optional] string module, PythonList names, [Optional] int? level, [Optional] int? is_lazy,
+            public ImportFrom([Optional] string module, PythonList names, [Optional] int? level,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.module = module;
                 this.names = names;
                 this.level = level;
-                this.is_lazy = is_lazy;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -5525,9 +3245,22 @@ namespace IronPython.Modules {
                 module = stmt.Root.MakeString();
                 module = string.IsNullOrEmpty(module) ? null : module;
                 names = ConvertAliases(stmt.Names, stmt.AsNames);
+                int searchStart = Math.Max(0, stmt.StartIndex);
+                int keyword = FindAliasStart(
+                    searchStart,
+                    stmt.EndIndex,
+                    "import");
+                if (keyword >= 0) {
+                    searchStart = keyword + "import".Length;
+                }
+                SetAliasesFromSource(
+                    names,
+                    searchStart,
+                    stmt.EndIndex);
+                level = 0;
                 if (stmt.Root is RelativeModuleName)
                     level = ((RelativeModuleName)stmt.Root).DotCount;
-                is_lazy = stmt.IsLazy ? 1 : null;
+                is_lazy = stmt.IsLazy ? 1 : 0;
             }
 
             internal override Statement Revert() {
@@ -5552,7 +3285,7 @@ namespace IronPython.Modules {
                         (string[])FromImportStatement.Star,
                         null,
                         false,
-                        isLazy: is_lazy == 1);
+                        is_lazy.GetValueOrDefault() != 0);
 
                 String[] newNames = new String[names.Count];
                 String[] asNames = new String[names.Count];
@@ -5566,7 +3299,7 @@ namespace IronPython.Modules {
                     newNames,
                     asNames,
                     false,
-                    isLazy: is_lazy == 1);
+                    is_lazy.GetValueOrDefault() != 0);
             }
 
             public string module { get; set; }
@@ -5585,9 +3318,9 @@ namespace IronPython.Modules {
         }
 
         [PythonType]
-        public class Index : slice {
+        public class Index : expr {
             public Index() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Index>( nameof(value));
             }
 
             public Index(expr value)
@@ -5601,7 +3334,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Interactive : mod {
             public Interactive() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), });
+                _fields = AstNodeInitializer.GetFields<Interactive>( nameof(body));
             }
 
             public Interactive(PythonList body)
@@ -5658,7 +3391,8 @@ namespace IronPython.Modules {
                 : this() {
                 values = new PythonList(expr.Values.Count);
                 foreach (var val in expr.Values)
-                    values.Add(Convert(val));
+                    values.AddNoLock(Convert(val));
+                ApplyJoinedStringLocations(expr, this);
             }
 
             internal override AstExpression Revert() {
@@ -5673,67 +3407,9 @@ namespace IronPython.Modules {
         }
 
         [PythonType]
-        public class Interpolation : expr {
-            public Interpolation() {
-                _fields = PythonTuple.MakeTuple(
-                    new[] { nameof(value), nameof(str), nameof(conversion), nameof(format_spec) });
-            }
-
-            public Interpolation(expr value, string str, int conversion, expr format_spec)
-                : this() {
-                this.str = str;
-                this.value = value;
-                this.conversion = conversion;
-                this.format_spec = format_spec;
-            }
-
-            internal Interpolation(TemplateInterpolation interpolation)
-                : this() {
-                str = interpolation.Expression;
-                value = Convert(interpolation.Value);
-                conversion = interpolation.Conversion is { Length: 1 }
-                    ? interpolation.Conversion[0]
-                    : -1;
-                format_spec = interpolation.FormatSpec is null
-                    ? null
-                    : Convert(interpolation.FormatSpec);
-            }
-
-            public string str { get; set; }
-            public expr value { get; set; }
-            public int conversion { get; set; }
-            public expr format_spec { get; set; }
-        }
-
-        [PythonType]
-        public class TemplateStr : expr {
-            public TemplateStr() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(values) });
-            }
-
-            public TemplateStr(PythonList values)
-                : this() {
-                this.values = values;
-            }
-
-            internal TemplateStr(TemplateStringExpression template)
-                : this() {
-                values = new PythonList();
-                for (int i = 0; i < template.Strings.Length; i++) {
-                    values.Add(new Constant(template.Strings[i]));
-                    if (i < template.Interpolations.Length) {
-                        values.Add(new Interpolation(template.Interpolations[i]));
-                    }
-                }
-            }
-
-            public PythonList values { get; set; }
-        }
-
-        [PythonType]
         public class Lambda : expr {
             public Lambda() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(args), nameof(body) });
+                _fields = AstNodeInitializer.GetFields<Lambda>( nameof(args), nameof(body));
             }
 
             public Lambda(arguments args, expr body, [Optional] int? lineno, [Optional] int? col_offset)
@@ -5795,16 +3471,13 @@ namespace IronPython.Modules {
         [PythonType]
         public class List : expr {
             public List() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elts), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<List>( nameof(elts), nameof(ctx));
             }
 
-            public List(PythonList elts)
-                : this(elts, Load.Instance, null, null) { }
-
-            public List(PythonList elts, expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
+            public List(PythonList elts, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.elts = elts;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -5813,7 +3486,7 @@ namespace IronPython.Modules {
                 : this() {
                 elts = new PythonList(list.Items.Count);
                 foreach (AstExpression expr in list.Items)
-                    elts.Add(Convert(expr, ctx));
+                    elts.AddNoLock(Convert(expr, ctx));
 
                 this.ctx = ctx;
             }
@@ -5834,7 +3507,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class ListComp : expr {
             public ListComp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elt), nameof(generators) });
+                _fields = AstNodeInitializer.GetFields<ListComp>( nameof(elt), nameof(generators));
             }
 
             public ListComp(expr elt, PythonList generators, [Optional] int? lineno, [Optional] int? col_offset)
@@ -5864,9 +3537,6 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class Load : expr_context {
-            public static readonly PythonTuple __match_args__ =
-                PythonTuple.EMPTY;
-
             internal static readonly Load Instance = new Load();
         }
 
@@ -5903,13 +3573,18 @@ namespace IronPython.Modules {
         [PythonType]
         public class Module : mod {
             public Module() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), nameof(type_ignores) });
+                _fields = AstNodeInitializer.GetFields<Module>( nameof(body), nameof(type_ignores));
                 type_ignores = new PythonList();
             }
 
-            public Module(PythonList body)
+            public Module(
+                PythonList body,
+                [Optional] PythonList type_ignores)
                 : this() {
                 this.body = body;
+                if (type_ignores is not null) {
+                    this.type_ignores = type_ignores;
+                }
             }
 
             internal Module(SuiteStatement suite)
@@ -5918,11 +3593,30 @@ namespace IronPython.Modules {
             }
 
             public PythonList body { get; set; }
+
             public PythonList type_ignores { get; set; }
 
             internal override PythonList GetStatements() {
                 return body;
             }
+        }
+
+        [PythonType]
+        public abstract class type_ignore : AST {
+        }
+
+        [PythonType]
+        public class TypeIgnore : type_ignore {
+            public TypeIgnore() {
+                _fields = AstNodeInitializer.GetFields<TypeIgnore>( nameof(lineno), nameof(tag));
+            }
+
+            public TypeIgnore(int lineno, string tag) : this() {
+                this.lineno = lineno;
+                this.tag = tag;
+            }
+
+            public string tag { get; set; }
         }
 
         [PythonType]
@@ -5934,22 +3628,14 @@ namespace IronPython.Modules {
         [PythonType]
         [Documentation("Name(identifier id, expr_context ctx)")]
         public class Name : expr {
-            public static readonly PythonTuple __match_args__ =
-                PythonTuple.MakeTuple(
-                    nameof(id),
-                    nameof(ctx));
-
             public Name() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(id), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Name>( nameof(id), nameof(ctx));
             }
 
-            public Name(string id)
-                : this(id, Load.Instance, null, null) { }
-
-            public Name(string id, expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
+            public Name(string id, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.id = id;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -5958,14 +3644,22 @@ namespace IronPython.Modules {
                 : this(id, ctx, null, null) { }
 
             internal Name(Parameter para)
-                : this(para.Name, Param.Instance) {
+                : this(
+                    (string)AstNodeInitializer
+                        .NormalizeIdentifierValue(
+                            nameof(id),
+                            para.Name),
+                    Param.Instance) {
                 GetSourceLocation(para);
             }
 
             internal Name(NameExpression expr, expr_context ctx)
-                : this(expr.Name, ctx) {
-                GetSourceLocation(expr);
-            }
+                : this(
+                    (string)AstNodeInitializer
+                        .NormalizeIdentifierValue(
+                            nameof(id),
+                            expr.Name),
+                    ctx) { }
 
             internal override AstExpression Revert() {
                 return new NameExpression(id);
@@ -5979,7 +3673,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class NameConstant : expr {
             public NameConstant() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value) });
+                _fields = AstNodeInitializer.GetFields<NameConstant>( nameof(value));
             }
 
             public NameConstant(object value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6002,7 +3696,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class NamedExpr : expr {
             public NamedExpr() {
-                _fields = PythonTuple.MakeTuple([nameof(target), nameof(value)]);
+                _fields = AstNodeInitializer.GetFields<NamedExpr>( nameof(target), nameof(value));
             }
 
             public NamedExpr(expr target, expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6036,7 +3730,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Nonlocal : stmt {
             public Nonlocal() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(names), });
+                _fields = AstNodeInitializer.GetFields<Nonlocal>( nameof(names));
             }
 
             public Nonlocal(PythonList names, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6082,7 +3776,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Num : expr {
             public Num() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(n), });
+                _fields = AstNodeInitializer.GetFields<Num>( nameof(n));
             }
 
             internal Num(object n)
@@ -6114,9 +3808,6 @@ namespace IronPython.Modules {
 
         [PythonType]
         public class Pass : stmt {
-            public static readonly PythonTuple __match_args__ =
-                PythonTuple.EMPTY;
-
             internal static readonly Pass Instance = new Pass();
 
             internal Pass()
@@ -6141,7 +3832,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Raise : stmt {
             public Raise() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(exc), nameof(cause) });
+                _fields = AstNodeInitializer.GetFields<Raise>( nameof(exc), nameof(cause));
             }
 
             public Raise(expr exc, expr cause, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6173,7 +3864,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Return : stmt {
             public Return() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Return>( nameof(value));
             }
 
             public Return([Optional] expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6209,7 +3900,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Set : expr {
             public Set() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elts) });
+                _fields = AstNodeInitializer.GetFields<Set>( nameof(elts));
             }
 
             public Set(PythonList elts, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6223,7 +3914,7 @@ namespace IronPython.Modules {
                 : this() {
                 elts = new PythonList(setExpression.Items.Count);
                 foreach (AstExpression item in setExpression.Items) {
-                    elts.Add(Convert(item));
+                    elts.AddNoLock(Convert(item));
                 }
             }
 
@@ -6241,7 +3932,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class SetComp : expr {
             public SetComp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elt), nameof(generators) });
+                _fields = AstNodeInitializer.GetFields<SetComp>( nameof(elt), nameof(generators));
             }
 
             public SetComp(expr elt, PythonList generators, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6271,9 +3962,9 @@ namespace IronPython.Modules {
 
 
         [PythonType]
-        public class Slice : slice {
+        public class Slice : expr {
             public Slice() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(lower), nameof(upper), nameof(step) });
+                _fields = AstNodeInitializer.GetFields<Slice>( nameof(lower), nameof(upper), nameof(step));
             }
 
             public Slice(expr lower, expr upper, expr step)
@@ -6305,13 +3996,13 @@ namespace IronPython.Modules {
         [PythonType]
         public class Starred : expr {
             public Starred() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Starred>( nameof(value), nameof(ctx));
             }
 
-            public Starred(expr value, expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
+            public Starred(expr value, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.value = value;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -6320,7 +4011,7 @@ namespace IronPython.Modules {
                 : this(value, ctx, null, null) { }
 
             internal Starred(StarredExpression expr, expr_context ctx)
-                : this(Convert(expr.Value), ctx, null, null) { }
+                : this(Convert(expr.Value, ctx), ctx, null, null) { }
 
             internal override AstExpression Revert() => new StarredExpression(value?.Revert());
 
@@ -6337,7 +4028,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Str : expr {
             public Str() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(s), });
+                _fields = AstNodeInitializer.GetFields<Str>( nameof(s));
             }
 
             internal Str(string s)
@@ -6366,18 +4057,15 @@ namespace IronPython.Modules {
         [PythonType]
         public class Subscript : expr {
             public Subscript() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), nameof(slice), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Subscript>( nameof(value), nameof(slice), nameof(ctx));
             }
 
-            public Subscript(expr value, expr slice)
-                : this(value, slice, Load.Instance, null, null) { }
-
-            public Subscript(expr value, expr slice, expr_context ctx,
+            public Subscript(expr value, expr slice, [Optional] expr_context ctx,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.value = value;
                 this.slice = slice;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -6388,7 +4076,7 @@ namespace IronPython.Modules {
                 this.ctx = ctx;
                 slice = TrySliceConvert(expr.Index);
                 if (slice == null)
-                    slice = new Index(Convert(expr.Index));
+                    slice = Convert(expr.Index);
             }
 
             internal override AstExpression Revert() {
@@ -6408,9 +4096,11 @@ namespace IronPython.Modules {
                         step = expr.Revert(concreteSlice.step);
                     index = new SliceExpression(start, stop, step);
                 } else if (slice is ExtSlice) {
-                    index = new TupleExpression(true, ((ExtSlice)slice).Revert());
+                    index = new TupleExpression(
+                        true,
+                        ((ExtSlice)slice).RevertExpressions());
                 } else {
-                    Debug.Assert(false, "Unexpected type when converting Subscript: " + slice.GetType());
+                    index = expr.Revert(slice);
                 }
                 return new IndexExpression(expr.Revert(value), index);
             }
@@ -6428,7 +4118,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Suite : mod {
             public Suite() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), });
+                _fields = AstNodeInitializer.GetFields<Suite>( nameof(body));
             }
 
             public Suite(PythonList body)
@@ -6446,7 +4136,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Try : stmt {
             public Try() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(body), nameof(handlers), nameof(orelse), nameof(finalbody) });
+                _fields = AstNodeInitializer.GetFields<Try>( nameof(body), nameof(handlers), nameof(orelse), nameof(finalbody));
             }
 
             public Try(PythonList body, PythonList handlers, PythonList orelse, PythonList finalbody,
@@ -6466,7 +4156,7 @@ namespace IronPython.Modules {
 
                 handlers = new PythonList(stmt.Handlers.Count);
                 foreach (TryStatementHandler tryStmt in stmt.Handlers)
-                    handlers.Add(Convert(tryStmt));
+                    handlers.AddNoLock(Convert(tryStmt));
 
                 orelse = ConvertStatements(stmt.Else, true);
                 finalbody = ConvertStatements(stmt.Finally, true);
@@ -6475,10 +4165,12 @@ namespace IronPython.Modules {
             internal override Statement Revert() {
                 TryStatementHandler[] tshs = new TryStatementHandler[handlers.Count];
                 for (int i = 0; i < handlers.Count; i++) {
-                    tshs[i] = ((ExceptHandler)handlers[i]).RevertHandler();
+                    tshs[i] = ((ExceptHandler)handlers[i]).RevertHandler(IsStarNode);
                 }
                 return new TryStatement(RevertStmts(body), tshs, orelse.Count == 0 ? null : RevertStmts(orelse), RevertStmts(finalbody));
             }
+
+            protected virtual bool IsStarNode => false;
 
             public PythonList body { get; set; }
 
@@ -6492,16 +4184,13 @@ namespace IronPython.Modules {
         [PythonType]
         public class Tuple : expr {
             public Tuple() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(elts), nameof(ctx) });
+                _fields = AstNodeInitializer.GetFields<Tuple>( nameof(elts), nameof(ctx));
             }
 
-            public Tuple(PythonList elts)
-                : this(elts, Load.Instance, null, null) { }
-
-            public Tuple(PythonList elts, expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
+            public Tuple(PythonList elts, [Optional] expr_context ctx, [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.elts = elts;
-                this.ctx = ctx;
+                this.ctx = ctx ?? Load.Instance;
                 _lineno = lineno;
                 _col_offset = col_offset;
             }
@@ -6510,7 +4199,7 @@ namespace IronPython.Modules {
                 : this() {
                 elts = new PythonList(list.Items.Count);
                 foreach (AstExpression expr in list.Items)
-                    elts.Add(Convert(expr, ctx));
+                    elts.AddNoLock(Convert(expr, ctx));
 
                 this.ctx = ctx;
             }
@@ -6531,7 +4220,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class UnaryOp : expr {
             public UnaryOp() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(op), nameof(operand) });
+                _fields = AstNodeInitializer.GetFields<UnaryOp>( nameof(op), nameof(operand));
             }
 
             internal UnaryOp(UnaryExpression expression)
@@ -6604,7 +4293,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class While : stmt {
             public While() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(test), nameof(body), nameof(orelse) });
+                _fields = AstNodeInitializer.GetFields<While>( nameof(test), nameof(body), nameof(orelse));
             }
 
             public While(expr test, PythonList body, [Optional] PythonList orelse,
@@ -6641,14 +4330,13 @@ namespace IronPython.Modules {
         [PythonType]
         public class With : stmt {
             public With() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(items),
-                    nameof(body),
-                    nameof(type_comment)
-                });
+                _fields = AstNodeInitializer.GetFields<With>( nameof(items), nameof(body), nameof(type_comment));
             }
 
-            public With(PythonList items, PythonList body, [Optional] string type_comment,
+            public With(
+                PythonList items,
+                PythonList body,
+                [Optional] string type_comment,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.items = items;
@@ -6660,9 +4348,21 @@ namespace IronPython.Modules {
 
             internal With(WithStatement with)
                 : this() {
-                items = new PythonList(1);
-                items.AddNoLock(new withitem(Convert(with.ContextManager), with.Variable == null ? null : Convert(with.Variable, Store.Instance)));
-                body = ConvertStatements(with.Body);
+                items = new PythonList();
+                WithStatement current = with;
+                while (true) {
+                    items.AddNoLock(new withitem(
+                        Convert(current.ContextManager),
+                        current.Variable == null
+                            ? null
+                            : Convert(current.Variable, Store.Instance)));
+                    if (current.Body is WithStatement nested) {
+                        current = nested;
+                        continue;
+                    }
+                    body = ConvertStatements(current.Body);
+                    break;
+                }
             }
 
             internal override Statement Revert() {
@@ -6684,7 +4384,7 @@ namespace IronPython.Modules {
         [Documentation("withitem(expr context_expr, expr? optional_vars)")]
         public class withitem : AST {
             public withitem() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(context_expr), nameof(optional_vars) });
+                _fields = AstNodeInitializer.GetFields<withitem>( nameof(context_expr), nameof(optional_vars));
             }
 
             public withitem(expr context_expr, expr optional_vars,
@@ -6707,7 +4407,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Yield : expr {
             public Yield() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Yield>( nameof(value));
             }
 
             public Yield([Optional] expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6733,7 +4433,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class YieldFrom : expr {
             public YieldFrom() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<YieldFrom>( nameof(value));
             }
 
             public YieldFrom([Optional] expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6760,7 +4460,7 @@ namespace IronPython.Modules {
         [PythonType]
         public class Await : expr {
             public Await() {
-                _fields = PythonTuple.MakeTuple(new[] { nameof(value), });
+                _fields = AstNodeInitializer.GetFields<Await>( nameof(value));
             }
 
             public Await([Optional] expr value, [Optional] int? lineno, [Optional] int? col_offset)
@@ -6786,17 +4486,17 @@ namespace IronPython.Modules {
         [PythonType]
         public class AsyncFor : stmt {
             public AsyncFor() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(target),
-                    nameof(iter),
-                    nameof(body),
-                    nameof(orelse),
-                    nameof(type_comment)
-                });
+                _fields = AstNodeInitializer.GetFields<AsyncFor>( nameof(target), nameof(iter), nameof(body), nameof(orelse), nameof(type_comment));
             }
 
-            public AsyncFor(expr target, expr iter, PythonList body, [Optional] PythonList orelse, [Optional] string type_comment,
-               [Optional] int? lineno, [Optional] int? col_offset)
+            public AsyncFor(
+                expr target,
+                expr iter,
+                PythonList body,
+                [Optional] PythonList orelse,
+                [Optional] string type_comment,
+                [Optional] int? lineno,
+                [Optional] int? col_offset)
                 : this() {
                 this.target = target;
                 this.iter = iter;
@@ -6836,14 +4536,13 @@ namespace IronPython.Modules {
         [PythonType]
         public class AsyncWith : stmt {
             public AsyncWith() {
-                _fields = PythonTuple.MakeTuple(new[] {
-                    nameof(items),
-                    nameof(body),
-                    nameof(type_comment)
-                });
+                _fields = AstNodeInitializer.GetFields<AsyncWith>( nameof(items), nameof(body), nameof(type_comment));
             }
 
-            public AsyncWith(PythonList items, PythonList body, [Optional] string type_comment,
+            public AsyncWith(
+                PythonList items,
+                PythonList body,
+                [Optional] string type_comment,
                 [Optional] int? lineno, [Optional] int? col_offset)
                 : this() {
                 this.items = items;
@@ -6855,9 +4554,21 @@ namespace IronPython.Modules {
 
             internal AsyncWith(AsyncWithStatement with)
                 : this() {
-                items = new PythonList(1);
-                items.AddNoLock(new withitem(Convert(with.ContextManager), with.Variable == null ? null : Convert(with.Variable, Store.Instance)));
-                body = ConvertStatements(with.Body);
+                items = new PythonList();
+                AsyncWithStatement current = with;
+                while (true) {
+                    items.AddNoLock(new withitem(
+                        Convert(current.ContextManager),
+                        current.Variable == null
+                            ? null
+                            : Convert(current.Variable, Store.Instance)));
+                    if (current.Body is AsyncWithStatement nested) {
+                        current = nested;
+                        continue;
+                    }
+                    body = ConvertStatements(current.Body);
+                    break;
+                }
             }
 
             internal override Statement Revert() {
@@ -6873,356 +4584,6 @@ namespace IronPython.Modules {
             public PythonList body { get; set; }
 
             public string type_comment { get; set; }
-        }
-
-        [PythonType]
-        public abstract class pattern : AST {
-            protected pattern() {
-                _attributes = PythonTuple.MakeTuple(new[] {
-                    nameof(lineno),
-                    nameof(col_offset),
-                    nameof(end_lineno),
-                    nameof(end_col_offset)
-                });
-            }
-        }
-
-        [PythonType]
-        public class MatchValue : pattern {
-            public MatchValue() {
-                _fields = PythonTuple.MakeTuple(nameof(value));
-            }
-
-            public MatchValue(expr value) : this() {
-                this.value = value;
-            }
-
-            public expr value { get; set; }
-        }
-
-        [PythonType]
-        public class MatchSingleton : pattern {
-            public MatchSingleton() {
-                _fields = PythonTuple.MakeTuple(nameof(value));
-            }
-
-            public MatchSingleton(object value) : this() {
-                this.value = value;
-            }
-
-            public object value { get; set; }
-        }
-
-        [PythonType]
-        public class MatchSequence : pattern {
-            public MatchSequence() {
-                _fields = PythonTuple.MakeTuple(nameof(patterns));
-                patterns = new PythonList();
-            }
-
-            public MatchSequence(PythonList patterns) : this() {
-                if (patterns is not null) this.patterns = patterns;
-            }
-
-            public PythonList patterns { get; set; }
-        }
-
-        [PythonType]
-        public class MatchMapping : pattern {
-            public MatchMapping() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(keys),
-                    nameof(patterns),
-                    nameof(rest));
-                keys = new PythonList();
-                patterns = new PythonList();
-            }
-
-            public MatchMapping(
-                PythonList keys,
-                PythonList patterns,
-                [Optional] string rest) : this() {
-                if (keys is not null) this.keys = keys;
-                if (patterns is not null) this.patterns = patterns;
-                this.rest = rest;
-            }
-
-            public PythonList keys { get; set; }
-            public PythonList patterns { get; set; }
-            public string rest { get; set; }
-        }
-
-        [PythonType]
-        public class MatchClass : pattern {
-            public MatchClass() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(cls),
-                    nameof(patterns),
-                    nameof(kwd_attrs),
-                    nameof(kwd_patterns));
-                patterns = new PythonList();
-                kwd_attrs = new PythonList();
-                kwd_patterns = new PythonList();
-            }
-
-            public MatchClass(
-                expr cls,
-                [Optional] PythonList patterns,
-                [Optional] PythonList kwd_attrs,
-                [Optional] PythonList kwd_patterns) : this() {
-                this.cls = cls;
-                if (patterns is not null) this.patterns = patterns;
-                if (kwd_attrs is not null) this.kwd_attrs = kwd_attrs;
-                if (kwd_patterns is not null) this.kwd_patterns = kwd_patterns;
-            }
-
-            public expr cls { get; set; }
-            public PythonList patterns { get; set; }
-            public PythonList kwd_attrs { get; set; }
-            public PythonList kwd_patterns { get; set; }
-        }
-
-        [PythonType]
-        public class MatchStar : pattern {
-            public MatchStar() {
-                _fields = PythonTuple.MakeTuple(nameof(name));
-            }
-
-            public MatchStar([Optional] string name) : this() {
-                this.name = name;
-            }
-
-            public string name { get; set; }
-        }
-
-        [PythonType]
-        public class MatchAs : pattern {
-            public MatchAs() {
-                _fields = PythonTuple.MakeTuple(nameof(pattern), nameof(name));
-            }
-
-            public MatchAs([Optional] pattern pattern, [Optional] string name)
-                : this() {
-                this.pattern = pattern;
-                this.name = name;
-            }
-
-            public pattern pattern { get; set; }
-            public string name { get; set; }
-        }
-
-        [PythonType]
-        public class MatchOr : pattern {
-            public MatchOr() {
-                _fields = PythonTuple.MakeTuple(nameof(patterns));
-                patterns = new PythonList();
-            }
-
-            public MatchOr(PythonList patterns) : this() {
-                if (patterns is not null) this.patterns = patterns;
-            }
-
-            public PythonList patterns { get; set; }
-        }
-
-        [PythonType]
-        public class match_case : AST {
-            public match_case() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(pattern),
-                    nameof(guard),
-                    nameof(body));
-                body = new PythonList();
-            }
-
-            public match_case(
-                pattern pattern,
-                [Optional] expr guard,
-                [Optional] PythonList body) : this() {
-                this.pattern = pattern;
-                this.guard = guard;
-                if (body is not null) this.body = body;
-            }
-
-            public pattern pattern { get; set; }
-            public expr guard { get; set; }
-            public PythonList body { get; set; }
-        }
-
-        [PythonType]
-        public class Match : stmt {
-            public Match() {
-                _fields = PythonTuple.MakeTuple(nameof(subject), nameof(cases));
-                cases = new PythonList();
-            }
-
-            public Match(expr subject, [Optional] PythonList cases) : this() {
-                this.subject = subject;
-                if (cases is not null) this.cases = cases;
-            }
-
-            public expr subject { get; set; }
-            public PythonList cases { get; set; }
-        }
-
-        [PythonType]
-        public class TypeAlias : stmt {
-            public TypeAlias() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(type_params),
-                    nameof(value));
-                type_params = new PythonList();
-            }
-
-            public TypeAlias(
-                expr name,
-                [Optional] PythonList type_params,
-                expr value) : this() {
-                this.name = name;
-                if (type_params is not null) this.type_params = type_params;
-                this.value = value;
-            }
-
-            public expr name { get; set; }
-            public PythonList type_params { get; set; }
-            public expr value { get; set; }
-        }
-
-        [PythonType]
-        public abstract class type_ignore : AST {
-        }
-
-        [PythonType]
-        public class TypeIgnore : type_ignore {
-            public TypeIgnore() {
-                _fields = PythonTuple.MakeTuple(nameof(lineno), nameof(tag));
-            }
-
-            public TypeIgnore(int lineno, string tag) : this() {
-                this.lineno = lineno;
-                this.tag = tag;
-            }
-
-            public string tag { get; set; }
-        }
-
-        [PythonType]
-        public abstract class type_param : AST {
-            protected type_param() {
-                _attributes = PythonTuple.MakeTuple(new[] {
-                    nameof(lineno),
-                    nameof(col_offset),
-                    nameof(end_lineno),
-                    nameof(end_col_offset)
-                });
-            }
-        }
-
-        [PythonType]
-        public class TypeVar : type_param {
-            public TypeVar() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(bound),
-                    nameof(default_value));
-            }
-
-            public TypeVar(
-                string name,
-                [Optional] expr bound,
-                [Optional] expr default_value) : this() {
-                this.name = name;
-                this.bound = bound;
-                this.default_value = default_value;
-            }
-
-            public string name { get; set; }
-            public expr bound { get; set; }
-            public expr default_value { get; set; }
-        }
-
-        [PythonType]
-        public class ParamSpec : type_param {
-            public ParamSpec() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(default_value));
-            }
-
-            public ParamSpec(
-                string name,
-                [Optional] expr default_value) : this() {
-                this.name = name;
-                this.default_value = default_value;
-            }
-
-            public string name { get; set; }
-            public expr default_value { get; set; }
-        }
-
-        [PythonType]
-        public class TypeVarTuple : type_param {
-            public TypeVarTuple() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(name),
-                    nameof(default_value));
-            }
-
-            public TypeVarTuple(
-                string name,
-                [Optional] expr default_value) : this() {
-                this.name = name;
-                this.default_value = default_value;
-            }
-
-            public string name { get; set; }
-            public expr default_value { get; set; }
-        }
-
-        [PythonType]
-        public class TryStar : stmt {
-            public TryStar() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(body),
-                    nameof(handlers),
-                    nameof(orelse),
-                    nameof(finalbody));
-            }
-
-            public TryStar(
-                PythonList body,
-                PythonList handlers,
-                PythonList orelse,
-                PythonList finalbody) : this() {
-                this.body = body;
-                this.handlers = handlers;
-                this.orelse = orelse;
-                this.finalbody = finalbody;
-            }
-
-            public PythonList body { get; set; }
-            public PythonList handlers { get; set; }
-            public PythonList orelse { get; set; }
-            public PythonList finalbody { get; set; }
-        }
-
-        [PythonType]
-        public class FunctionType : mod {
-            public FunctionType() {
-                _fields = PythonTuple.MakeTuple(
-                    nameof(argtypes),
-                    nameof(returns));
-                argtypes = new PythonList();
-            }
-
-            public FunctionType(PythonList argtypes, expr returns) : this() {
-                if (argtypes is not null) this.argtypes = argtypes;
-                this.returns = returns;
-            }
-
-            public PythonList argtypes { get; set; }
-            public expr returns { get; set; }
         }
     }
 }

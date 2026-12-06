@@ -27,7 +27,7 @@ namespace IronPython.Compiler.Ast {
     using AstUtils = Microsoft.Scripting.Ast.Utils;
 
     public abstract class ScopeStatement : Statement {
-        private readonly List<SourceSpan> _tracebackSpans = new();
+        private readonly List<SourceSpan> _tracebackSpans = [];
         private FunctionCode? _funcCode;            // the function code object created for this scope
 
         private ClosureInfo[]? _closureVariables;                       // closed over variables, bool indicates if we accessed it in this scope.
@@ -115,6 +115,15 @@ namespace IronPython.Compiler.Ast {
         internal bool NeedsLocalContext
             => NeedsLocalsDictionary || ContainsNestedFreeVariables || ContainsSuperCall;
 
+        internal void AddTracebackSpan(SourceSpan span) {
+            if (!_tracebackSpans.Contains(span)) {
+                _tracebackSpans.Add(span);
+            }
+        }
+
+        internal IReadOnlyList<SourceSpan> TracebackSpans
+            => _tracebackSpans;
+
         internal virtual string[] ParameterNames => [];
 
         internal virtual int ArgCount => 0;
@@ -192,8 +201,7 @@ namespace IronPython.Compiler.Ast {
                         continue;
                     }
 
-                    if (!variable.Value.IsCompilerGenerated &&
-                        (CellVariables is null || !CellVariables.Contains(variable.Key))) {
+                    if (CellVariables is null || !CellVariables.Contains(variable.Key)) {
                         res.Add(variable.Key);
                     }
                 }
@@ -444,8 +452,6 @@ namespace IronPython.Compiler.Ast {
 
         private MSAst.SymbolDocumentInfo Document => GlobalParent.Document;
 
-        internal MSAst.SymbolDocumentInfo DebugDocument => GlobalParent.Document;
-
         internal MSAst.Expression/*!*/ AddDebugInfo(MSAst.Expression/*!*/ expression, SourceLocation start, SourceLocation end) {
             if (PyContext.PythonOptions.GCStress is not null) {
                 expression = Ast.Block(
@@ -460,6 +466,16 @@ namespace IronPython.Compiler.Ast {
             return AstUtils.AddDebugInfo(expression, Document, start, end);
         }
 
+        internal MSAst.Expression UpdateCurrentLine(int line) {
+            if (!PyContext.PythonOptions.Frames || line <= 0) {
+                return AstUtils.Empty();
+            }
+
+            return Ast.Assign(
+                Ast.Field(null, AstMethods.CurrentLine),
+                Ast.Constant(line));
+        }
+
         internal MSAst.Expression/*!*/ AddDebugInfo(MSAst.Expression/*!*/ expression, SourceSpan location) {
             return AddDebugInfo(expression, location.Start, location.End);
         }
@@ -470,14 +486,6 @@ namespace IronPython.Compiler.Ast {
             }
             return AddDebugInfo(expression, location);
         }
-
-        internal void AddTracebackSpan(SourceSpan span) {
-            if (!_tracebackSpans.Contains(span)) {
-                _tracebackSpans.Add(span);
-            }
-        }
-
-        internal IReadOnlyList<SourceSpan> TracebackSpans => _tracebackSpans;
 
         #endregion
 
@@ -606,7 +614,10 @@ namespace IronPython.Compiler.Ast {
             }
         }
 
-        internal MSAst.MethodCallExpression CreateLocalContext(MSAst.Expression parentContext, bool newNamespace = true) {
+        internal MSAst.MethodCallExpression CreateLocalContext(
+            MSAst.Expression parentContext,
+            bool newNamespace = true,
+            MethodInfo? createContextMethod = null) {
             var closureVariables = _closureVariables ?? Array.Empty<ClosureInfo>();
 
             int numFreeVars = FreeVariables?.Count ?? 0;
@@ -621,14 +632,10 @@ namespace IronPython.Compiler.Ast {
             }
 
             return Ast.Call(
-                newNamespace ? AstMethods.CreateLocalContext : AstMethods.CreateClassLocalContext,
+                createContextMethod ?? AstMethods.CreateLocalContext,
                 parentContext,
                 MutableTuple.Create(ArrayUtils.ConvertAll(closureVariables, x => GetClosureCell(x))),
-                Ast.Constant(ArrayUtils.ConvertAll(
-                    closureVariables,
-                    x => x.Variable.IsCompilerGenerated
-                        ? null
-                        : x.AccessedInScope ? x.Variable.Name : null)),
+                Ast.Constant(ArrayUtils.ConvertAll(closureVariables, x => x.AccessedInScope ? x.Variable.Name : null)),
                 AstUtils.Constant(numFreeVars),
                 AstUtils.Constant(firstArgIdx),
                 AstUtils.Constant(newNamespace)
@@ -648,18 +655,6 @@ namespace IronPython.Compiler.Ast {
 
             Debug.Assert(_variableMapping.ContainsKey(variable.LimitVariable!));
             return _variableMapping[variable.LimitVariable!];
-        }
-
-        internal bool TryGetVariableExpression(
-            PythonVariable variable,
-            out MSAst.Expression expression) {
-            PythonVariable? limitVariable = variable.LimitVariable;
-            if (limitVariable is not null
-                && _variableMapping.TryGetValue(limitVariable, out expression!)) {
-                return true;
-            }
-            expression = null!;
-            return false;
         }
 
         internal virtual MSAst.Expression LookupVariableExpression(PythonVariable variable)

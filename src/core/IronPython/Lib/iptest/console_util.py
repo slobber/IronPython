@@ -55,13 +55,16 @@ console for testing purposes, and direct input to and from the instance.
             self.EatToPrompt()
             return True
 
-    def StartAndRunToCompletion(self):
+    def StartAndRunToCompletion(self, input=None):
         if (not self.proc.Start()):
             return (False, None, None)
         else:
             self.reader = self.proc.StandardOutput
             self.reader2 = self.proc.StandardError
             self.writer = self.proc.StandardInput
+            if input is not None:
+                self.writer.Write(input)
+                self.writer.Close()
             # This will hang if the output exceeds the buffer size
             output = self.reader.ReadToEnd()
             output2 = self.reader2.ReadToEnd()

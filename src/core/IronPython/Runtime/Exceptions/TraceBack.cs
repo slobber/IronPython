@@ -77,6 +77,22 @@ namespace IronPython.Runtime.Exceptions {
     [DebuggerDisplay("Code = {f_code.co_name}, Line = {f_lineno}")]
     [Serializable]
     public sealed class TraceBackFrame {
+        [ThreadStatic]
+        private static TraceBackFrame _currentTraceFrame;
+
+        [ThreadStatic]
+        private static string _currentTraceEvent;
+
+        internal static TraceBackFrame CurrentTraceFrame {
+            get => _currentTraceFrame;
+            set => _currentTraceFrame = value;
+        }
+
+        internal static string CurrentTraceEvent {
+            get => _currentTraceEvent;
+            set => _currentTraceEvent = value;
+        }
+
         private readonly PythonTracebackListener _traceAdapter;
         private TracebackDelegate _trace;
         private object _traceObject;
@@ -185,6 +201,16 @@ namespace IronPython.Runtime.Exceptions {
             if (_generator is not null && !_generator.IsFinished) {
                 throw PythonOps.RuntimeError(
                     "cannot clear a suspended frame");
+            }
+            if (_context is null
+                || ReferenceEquals(_context.Dict, _context.GlobalDict)) {
+                // Trace-listener frames expose locals through the debugger's
+                // scope view, and functions without locals use the module
+                // dictionary as their context dictionary. Removing entries
+                // here would also remove globals. Mark the frame cleared and
+                // let FrameLocalsProxy expose an empty local view instead.
+                _cleared = true;
+                return;
             }
             PythonDictionary locals = GetLocalsDictionary();
             var names = new List<object>(locals.Count);
@@ -311,11 +337,15 @@ namespace IronPython.Runtime.Exceptions {
                 for (int i = 1; i < stack.Count; i++) {
                     FunctionStack current = stack[i];
                     if (current.Code == _code
-                        && _context is not null
-                        && ReferenceEquals(
-                            current.Context.Dict,
-                            _context.Dict)) {
+                        && (current.Context is null
+                            || _context is null
+                            || ReferenceEquals(
+                                current.Context.Dict,
+                                _context.Dict))) {
                         FunctionStack previous = stack[i - 1];
+                        if (previous.Context is null || previous.Code is null) {
+                            return null;
+                        }
                         TraceBackFrame back = previous.Frame
                             ?? new TraceBackFrame(
                                 previous.Context,
@@ -333,6 +363,10 @@ namespace IronPython.Runtime.Exceptions {
                 }
                 return null;
             }
+        }
+
+        internal void ClearBack() {
+            _back = null;
         }
 
         [SpecialName, PropertyMethod]
@@ -398,8 +432,9 @@ namespace IronPython.Runtime.Exceptions {
 
         public object f_lineno {
             get {
-                if (_lineNo > 0) {
-                    return _lineNo;
+                int line = PythonOps.GetTracebackFrameLine(this);
+                if (line > 0) {
+                    return line;
                 }
                 return 1;
             }
@@ -483,7 +518,13 @@ namespace IronPython.Runtime.Exceptions {
         }
 
         private bool IsTopMostFrame(List<FunctionStack> pyThread) {
-            return pyThread != null && pyThread.Count != 0 && pyThread[pyThread.Count - 1].Frame == this;
+            if (_traceAdapter is not null) {
+                return CurrentTraceEvent == "line"
+                    && ReferenceEquals(CurrentTraceFrame, this);
+            }
+            return pyThread != null
+                && pyThread.Count != 0
+                && pyThread[pyThread.Count - 1].Frame == this;
         }
 
         private static Exception BadForOrFinallyJump(int newLineNum, Dictionary<int, bool> jumpIntoLoopIds) {

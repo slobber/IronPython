@@ -13,6 +13,7 @@ using IronPython.Runtime.Binding;
 using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
 
+using AstUtils = Microsoft.Scripting.Ast.Utils;
 using MSAst = System.Linq.Expressions;
 
 namespace IronPython.Compiler.Ast {
@@ -24,18 +25,47 @@ namespace IronPython.Compiler.Ast {
 
         public Expression Value { get; }
 
-        public override bool CanReduce => false;
+        internal bool InFormattedValue { get; set; }
+
+        public override bool CanReduce => true;
+
+        public override MSAst.Expression Reduce() {
+            MSAst.ParameterExpression values =
+                Expression.Variable(typeof(object[]), "starred");
+            MSAst.ParameterExpression result =
+                Expression.Variable(typeof(object), "value");
+            return Expression.Block(
+                new[] { values, result },
+                Expression.Assign(
+                    values,
+                    Expression.Convert(
+                        LightExceptions.CheckAndThrow(
+                            Expression.Call(
+                                AstMethods
+                                    .GetEnumeratorValuesNoComplexSets,
+                                Parent.LocalContext,
+                                Value,
+                                AstUtils.Constant(1),
+                                AstUtils.Constant(-1))),
+                        typeof(object[]))),
+                Expression.Assign(
+                    result,
+                    Expression.ArrayIndex(
+                        values,
+                        AstUtils.Constant(0))),
+                result);
+        }
 
         internal override MSAst.Expression TransformSet(SourceSpan span, MSAst.Expression right, PythonOperationKind op)
             => Value.TransformSet(span, right, op);
 
         internal override string? CheckAssign() => Value.CheckAssign();
 
-        internal override string CheckDelete() => "can't use starred expression here"; // TODO: change error message in 3.9
+        internal override string CheckDelete() => "cannot delete starred";
 
         internal override MSAst.Expression TransformDelete() => Value.TransformDelete();
 
-        public override Type Type => Value.Type;
+        public override Type Type => typeof(object);
 
         public override void Walk(PythonWalker walker) {
             if (walker.Walk(this)) {
@@ -102,6 +132,26 @@ namespace IronPython.Compiler.Ast {
             return false;
         }
 
+        public override bool Walk(FunctionDefinition node) {
+            foreach (Parameter parameter in node.Parameters) {
+                parameter.Walk(this);
+            }
+            if (node.Decorators != null) {
+                foreach (Expression decorator in node.Decorators) {
+                    decorator.Walk(this);
+                }
+            }
+            WalkTypeAnnotation(node.ReturnAnnotation);
+            node.Body?.Walk(this);
+            return false;
+        }
+
+        public override bool Walk(Parameter node) {
+            node.DefaultValue?.Walk(this);
+            WalkTypeAnnotation(node.Annotation);
+            return false;
+        }
+
         public override bool Walk(ForStatement node) {
             WalkAssignmentTarget(node.Left);
             node.List?.Walk(this);
@@ -111,7 +161,11 @@ namespace IronPython.Compiler.Ast {
         }
 
         public override bool Walk(StarredExpression node) {
-            ReportSyntaxError("can't use starred expression here", node);
+            ReportSyntaxError(
+                node.InFormattedValue
+                    ? "can't use starred expression here"
+                    : "cannot use starred expression here",
+                node);
             return base.Walk(node);
         }
 
@@ -121,8 +175,40 @@ namespace IronPython.Compiler.Ast {
 
         public override bool Walk(TupleExpression node) => WalkItems(node.Items);
 
+        public override bool Walk(ListComprehension node) {
+            WalkComprehension(node.Iterators, node.Item);
+            return false;
+        }
+
+        public override bool Walk(SetComprehension node) {
+            WalkComprehension(node.Iterators, node.Item);
+            return false;
+        }
+
+        public override bool Walk(DictionaryComprehension node) {
+            foreach (ComprehensionIterator iterator in node.Iterators) {
+                iterator.Walk(this);
+            }
+            node.Key?.Walk(this);
+            node.Value?.Walk(this);
+            return false;
+        }
+
         private void ReportSyntaxError(string message, Node node) {
             context.Errors.Add(context.SourceUnit, message, node.Span, ErrorCodes.SyntaxError, Severity.FatalError);
+        }
+
+        private void WalkComprehension(
+            IReadOnlyList<ComprehensionIterator> iterators,
+            Expression item) {
+            foreach (ComprehensionIterator iterator in iterators) {
+                iterator.Walk(this);
+            }
+            if (item is StarredExpression starred) {
+                starred.Value.Walk(this);
+            } else {
+                item.Walk(this);
+            }
         }
 
         private void WalkAssignmentTarget(Expression expr) {
@@ -148,6 +234,14 @@ namespace IronPython.Compiler.Ast {
                 }
             }
             return false;
+        }
+
+        private void WalkTypeAnnotation(Expression? annotation) {
+            if (annotation is StarredExpression starred) {
+                starred.Value.Walk(this);
+            } else {
+                annotation?.Walk(this);
+            }
         }
     }
 }

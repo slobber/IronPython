@@ -12,8 +12,6 @@
     <UtilsDir>$(RootDir)eng\utils</UtilsDir>
     <BinDir>$(RootDir)bin</BinDir>
     <BuildSysDir>$(RootDir)eng</BuildSysDir>
-    <StdLibRoot Condition=" '$(StdLibRoot)' == '' ">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\IronPython.StdLib'))</StdLibRoot>
-    <StdLibCommit>b513716842b103ddc3778bb6ed4eee459379041b</StdLibCommit>
   </PropertyGroup>
 
   <Import Project="$(BuildSysDir)\Tasks.targets" />
@@ -37,8 +35,6 @@
       PackageDir=$(PackageDir);
       PackageVersion=$(PackageVersion);
       BuildSysDir=$(BuildSysDir);
-      StdLibRoot=$(StdLibRoot);
-      StdLibCommit=$(StdLibCommit);
     </BuildProperties>
   </PropertyGroup>
 
@@ -55,18 +51,7 @@
     <MSBuild Projects="$(Solution)" Targets="Restore" />
   </Target>
 
-  <Target Name="ValidateStdLib">
-    <Error Condition="!Exists('$(StdLibRoot)')" Text="IronPython.StdLib was not found at $(StdLibRoot)." />
-    <Exec Command="git -C &quot;$(StdLibRoot)&quot; rev-parse HEAD" ConsoleToMSBuild="true" StandardOutputImportance="Low">
-      <Output TaskParameter="ConsoleOutput" PropertyName="ActualStdLibCommit" />
-    </Exec>
-    <PropertyGroup>
-      <ActualStdLibCommit>$([System.String]::Copy('$(ActualStdLibCommit)').Trim())</ActualStdLibCommit>
-    </PropertyGroup>
-    <Error Condition="'$(ActualStdLibCommit)' != '$(StdLibCommit)'" Text="IronPython.StdLib commit mismatch. Expected $(StdLibCommit), found $(ActualStdLibCommit)." />
-  </Target>
-
-  <Target Name="Build" DependsOnTargets="ValidateStdLib;RestoreReferences">
+  <Target Name="Build" DependsOnTargets="RestoreReferences">
     <MSBuild
       Projects="$(Solution)"
       Targets="Build"
@@ -105,6 +90,10 @@
       <DlrMainReferenceFiles
           Include="$(BinDir)\$(Configuration)\*\Microsoft.Scripting.xml" />
       <DlrMainReferenceFiles
+          Include="$(BinDir)\$(Configuration)\*\Microsoft.Scripting.Metadata.dll" />
+      <DlrMainReferenceFiles
+          Include="$(BinDir)\$(Configuration)\*\Microsoft.Scripting.Metadata.xml" />
+      <DlrMainReferenceFiles
           Include="$(BinDir)\$(Configuration)\*\Microsoft.Dynamic.dll" />
       <DlrMainReferenceFiles
           Include="$(BinDir)\$(Configuration)\*\Microsoft.Dynamic.xml" />
@@ -126,37 +115,12 @@
           DestinationFolder="$(StageDir)\%(RecursiveDir)" />
   </Target>
 
-  <Target Name="_CopyExtensionDependencies" DependsOnTargets="_MakeStageDir">
-    <ItemGroup>
-      <ExtensionDependencyFiles
-          Include="$(BinDir)\$(Configuration)\*\DLLs\*.dll"
-          Exclude="$(BinDir)\$(Configuration)\*\DLLs\IronPython.*.dll" />
-      <ExtensionDependencyNet10Files
-          Include="$(BinDir)\$(Configuration)\net10.0\DLLs\*.dll"
-          Exclude="$(BinDir)\$(Configuration)\net10.0\DLLs\IronPython.*.dll" />
-      <ExtensionDependencyNet11Files
-          Include="$(BinDir)\$(Configuration)\net11.0\DLLs\*.dll"
-          Exclude="$(BinDir)\$(Configuration)\net11.0\DLLs\IronPython.*.dll" />
-      <ExtensionDependencyRuntimeFiles
-          Include="$(BinDir)\$(Configuration)\*\DLLs\runtimes\**\*" />
-    </ItemGroup>
-
-    <Copy SourceFiles="@(ExtensionDependencyFiles)"
-          DestinationFolder="$(StageDir)\%(RecursiveDir)" />
-    <Copy SourceFiles="@(ExtensionDependencyNet10Files)"
-          DestinationFolder="$(StageDir)\net10.0" />
-    <Copy SourceFiles="@(ExtensionDependencyNet11Files)"
-          DestinationFolder="$(StageDir)\net11.0" />
-    <Copy SourceFiles="@(ExtensionDependencyRuntimeFiles)"
-          DestinationFolder="$(StageDir)\%(RecursiveDir)" />
-  </Target>
-
   <Target Name="_CopyMainStageFiles" DependsOnTargets="_MakeStageDir">
     <Copy SourceFiles="@(MainStageFiles)" DestinationFolder="$(StageDir)" />
   </Target>
 
   <Target Name="_CopyStdLib" DependsOnTargets="_MakeStageDir">
-    <MSBuild Projects="$(StdLibRoot)\IronPython.StdLib.pyproj"
+    <MSBuild Projects="$(RootDir)\src\core\IronPython.StdLib\IronPython.StdLib.pyproj"
              Properties="OutputPath=$(StageDir);StdLibDirName=$(StdLibDirName)"
              Targets="Stage" />
   </Target>
@@ -167,7 +131,6 @@
       _PlatformStage;
       _CopyDlrMainReferences;
       _CopyMonoUnixReferences;
-      _CopyExtensionDependencies;
       _CopyMainStageFiles;
       _CopyStdLib;
     </StageDependsOn>

@@ -20,6 +20,9 @@ def load_tests(loader, standard_tests, pattern):
 
         if sys.version_info >= (3, 6):
             failing_tests += [
+                # IronPython's list.__iadd__ accepts arbitrary iterables,
+                # whereas CPython returns NotImplemented for UserList.
+                test.test_userlist.UserListTest('test_mixed_iadd'),
                 test.test_userlist.UserListTest('test_free_after_iterating'), # https://github.com/IronLanguages/ironpython3/issues/1246
             ]
 

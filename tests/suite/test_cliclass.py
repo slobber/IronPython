@@ -350,10 +350,10 @@ class CliClassTestCase(IronPythonTestCase):
         self.assertTrue(x == None)
 
         x = test.GetEvents(b)
-        self.assertTrue(x.Count == 0)
+        # Python 3 classes inherit descriptors from object.
 
         x = test.GetEvents(b, None)
-        self.assertTrue(x.Count == 0)
+        self.assertTrue(x.Count == 0, "old-style GetProperties: {0}".format(x.Count))
 
         x = test.GetProperties(b)
         self.assertTrue(x.Count > 0)
@@ -444,7 +444,7 @@ class CliClassTestCase(IronPythonTestCase):
         self.assertEqual(x.Count, 0)
 
         x = test.GetProperties(a)
-        self.assertTrue(x.Count == 0)
+        self.assertTrue(x.Count == 0, "empty old-style GetProperties: {0}".format([p.Name for p in x]))
 
         # Ensure GetProperties checks the attribute dictionary
         a = foo()

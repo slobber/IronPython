@@ -35,19 +35,21 @@ namespace IronPython.Compiler.Ast {
                 return GlobalParent.AddDebugInfo(AstUtils.YieldReturn(GeneratorLabel, TransformOrConstantNull(Expression, typeof(object)), -2), Span);
             }
 
-            MSAst.Expression returnValue = TransformOrConstantNull(Expression, typeof(object));
+            MSAst.Expression returnValue =
+                TransformOrConstantNull(Expression, typeof(object));
             if (Expression is NameExpression) {
                 returnValue = Ast.Call(
-                    typeof(IronPython.Runtime.Operations.PythonOps).GetMethod(
-                        nameof(IronPython.Runtime.Operations.PythonOps.ResolveLazyImport))!,
+                    AstMethods.ResolveLazyImport,
                     Parent.LocalContext,
                     returnValue);
             }
+
             MSAst.Expression result = Ast.Return(
                 FunctionDefinition._returnLabel,
-                returnValue
-            );
-            return SuppressDebugInfo ? result : GlobalParent.AddDebugInfo(result, Span);
+                returnValue);
+            return SuppressDebugInfo
+                ? result
+                : GlobalParent.AddDebugInfo(result, Span);
         }
 
         public override void Walk(PythonWalker walker) {

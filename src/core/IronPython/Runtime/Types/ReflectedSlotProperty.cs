@@ -52,6 +52,10 @@ namespace IronPython.Runtime.Types {
         }
 
         internal override bool TryDeleteValue(CodeContext context, object instance, PythonType owner) {
+            if (instance is null || !TryGetValue(context, instance, owner, out _)) {
+                return false;
+            }
+
             return TrySetValue(context, instance, owner, Uninitialized.Instance);
         }
 

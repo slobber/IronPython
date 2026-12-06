@@ -17,7 +17,6 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            test.test_utf8_mode.UTF8ModeTests('test_env_var'), # https://github.com/IronLanguages/ironpython3/issues/1694
             test.test_utf8_mode.UTF8ModeTests('test_stdio'), # https://github.com/IronLanguages/ironpython3/issues/1694
         ]
 

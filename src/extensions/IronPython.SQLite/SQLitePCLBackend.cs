@@ -113,8 +113,41 @@ internal static class Sqlite3
     internal sealed class Backup : IDisposable
     {
         internal SQLitePCL.sqlite3_backup Handle { get; private set; }
+        internal bool IsValid => Handle is not null
+            && !Handle.IsInvalid
+            && !Handle.IsClosed;
 
         internal Backup(SQLitePCL.sqlite3_backup handle)
+        {
+            Handle = handle;
+        }
+
+        public void Dispose()
+        {
+            if (Handle is not null)
+            {
+                Handle.Dispose();
+                Handle = null;
+            }
+        }
+
+        internal int ManualClose()
+        {
+            if (Handle is null)
+            {
+                return SQLITE_OK;
+            }
+            int rc = Handle.manual_close();
+            Handle = null;
+            return rc;
+        }
+    }
+
+    internal sealed class Blob : IDisposable
+    {
+        internal SQLitePCL.sqlite3_blob Handle { get; private set; }
+
+        internal Blob(SQLitePCL.sqlite3_blob handle)
         {
             Handle = handle;
         }
@@ -555,6 +588,48 @@ internal static class Sqlite3
     public static void sqlite3_interrupt(sqlite3 db)
         => raw.sqlite3_interrupt(db.Handle);
 
+    public static int sqlite3_blob_open(
+        sqlite3 db,
+        string database,
+        string table,
+        string column,
+        long rowId,
+        bool readOnly,
+        out Blob blob)
+    {
+        int rc = raw.sqlite3_blob_open(
+            db.Handle,
+            database,
+            table,
+            column,
+            rowId,
+            readOnly ? 0 : 1,
+            out SQLitePCL.sqlite3_blob handle);
+        blob = handle is null ? null : new Blob(handle);
+        return rc;
+    }
+
+    public static int sqlite3_blob_bytes(Blob blob)
+        => raw.sqlite3_blob_bytes(blob.Handle);
+
+    public static int sqlite3_blob_read(Blob blob, Span<byte> buffer, int offset)
+        => raw.sqlite3_blob_read(blob.Handle, buffer, offset);
+
+    public static int sqlite3_blob_write(
+        Blob blob,
+        ReadOnlySpan<byte> buffer,
+        int offset)
+        => raw.sqlite3_blob_write(blob.Handle, buffer, offset);
+
+    public static int sqlite3_blob_close(Blob blob)
+    {
+        if (blob is null)
+        {
+            return SQLITE_OK;
+        }
+        return blob.ManualClose();
+    }
+
     public static Backup sqlite3_backup_init(
         sqlite3 destination,
         string destinationName,
@@ -566,7 +641,11 @@ internal static class Sqlite3
             destinationName,
             source.Handle,
             sourceName);
-        return backup is null ? null : new Backup(backup);
+        if (backup is null || backup.IsInvalid || backup.IsClosed)
+        {
+            return null;
+        }
+        return new Backup(backup);
     }
 
     public static int sqlite3_backup_step(Backup backup, int pages)

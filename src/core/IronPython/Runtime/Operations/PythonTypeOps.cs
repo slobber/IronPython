@@ -42,6 +42,11 @@ namespace IronPython.Runtime.Operations {
             if (type == typeof(TypeAliasObject)) return "typing";
             if (type == typeof(GenericAlias) || type == typeof(UnionType)) return "types";
 
+            FieldInfo modField = type.GetField("__module__");
+            if (modField != null && modField.IsLiteral && modField.FieldType == typeof(string)) {
+                return (string)modField.GetRawConstantValue();
+            }
+
             Type curType = type;
             while (curType != null) {
                 string moduleName;
@@ -50,11 +55,6 @@ namespace IronPython.Runtime.Operations {
                 }
 
                 curType = curType.DeclaringType;
-            }
-
-            FieldInfo modField = type.GetField("__module__");
-            if (modField != null && modField.IsLiteral && modField.FieldType == typeof(string)) {
-                return (string)modField.GetRawConstantValue();
             }
 
             return "builtins";
@@ -131,14 +131,22 @@ namespace IronPython.Runtime.Operations {
 
 
         private static void AddFinalizer(CodeContext/*!*/ context, PythonType dt, object newObject) {
-            // check if object has finalizer...
-            if (dt.TryResolveSlot(context, "__del__", out _)) {
+            // System types with a managed finalizer already have a deterministic
+            // teardown path. Registering a second Python finalizer creates a
+            // self-referencing finalization cycle and delays the managed finalizer.
+            if (dt.TryResolveSlot(context, "__del__", out _)
+                && !(dt.IsSystemType && HasManagedFinalizer(dt.UnderlyingSystemType))) {
                 IWeakReferenceable iwr = context.LanguageContext.ConvertToWeakReferenceable(newObject);
                 Debug.Assert(iwr != null);
 
                 InstanceFinalizer nif = new InstanceFinalizer(context, newObject);
                 iwr.SetFinalizer(new WeakRefTracker(iwr, nif, nif));
             }
+        }
+
+        private static bool HasManagedFinalizer(Type type) {
+            MethodInfo finalizer = type.GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic);
+            return finalizer is not null && finalizer.DeclaringType != typeof(object);
         }
 
         private static object GetTypeNew(CodeContext/*!*/ context, PythonType dt) {

@@ -19,9 +19,10 @@ def load_tests(loader, standard_tests, pattern):
         failing_tests = []
         if sys.version_info >= (3, 6):
             failing_tests += [
-                test.test_heapq.TestErrorHandlingC('test_comparison_operator_modifiying_heap'), # TypeError: '<' not supported between instances of 'EvilClass' and 'int'
-                test.test_heapq.TestErrorHandlingC('test_comparison_operator_modifiying_heap_two_heaps'), # AssertionError: (<class 'IndexError'>, <class 'RuntimeError'>) not raised by heappush
-                test.test_heapq.TestErrorHandlingPython('test_comparison_operator_modifiying_heap'), # TypeError: '<' not supported between instances of 'EvilClass' and 'int'
+                test.test_heapq.TestErrorHandlingC('test_comparison_operator_modifying_heap'), # TypeError: '<' not supported between instances of 'EvilClass' and 'int'
+                test.test_heapq.TestErrorHandlingC('test_comparison_operator_modifying_heap_two_heaps'), # AssertionError: (<class 'IndexError'>, <class 'RuntimeError'>) not raised by heappush
+                test.test_heapq.TestErrorHandlingPython('test_comparison_operator_modifying_heap'), # TypeError: '<' not supported between instances of 'EvilClass' and 'int'
+                test.test_heapq.TestModules('test_c_functions'), # Managed heapq functions report the public module name.
             ]
 
         skip_tests = []

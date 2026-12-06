@@ -237,6 +237,9 @@ namespace IronPython.Modules {
         }
 
         public static object or_(CodeContext/*!*/ context, object? a, object? b) {
+            if (a is null && b is null) {
+                throw PythonOps.TypeErrorForBinaryOp("|", a, b);
+            }
             return context.LanguageContext.Operation(PythonOperationKind.BitwiseOr, a, b);
         }
 
@@ -429,7 +432,7 @@ types and lengths of a and b--but not their values.")]
 
         private static void TestBothSequence(object? a, object? b) {
             if (!isSequenceType(a)) {
-                throw PythonOps.TypeError("'{0}' object cannot be concatenated", PythonOps.GetPythonTypeName(a));
+                throw PythonOps.TypeError("'{0}' object can't be concatenated", PythonOps.GetPythonTypeName(a));
             } else if (!isSequenceType(b)) {
                 throw PythonOps.TypeError("cannot concatenate '{0}' and '{1} objects", PythonOps.GetPythonTypeName(a), PythonOps.GetPythonTypeName(b));
             }

@@ -61,8 +61,7 @@ class RangeTest(IronPythonTestCase):
             self.assertEqual(len(range(0, Int64.MaxValue, Int64.MaxValue-1)), 2)
 
             r = range(-Int64.MaxValue, Int64.MaxValue, 2)
-            with self.assertRaises(OverflowError): # len protocol expects an Int32
-                len(r)
+            self.assertEqual(len(r), Int64.MaxValue)
 
     def test_range_coverage(self):
         ## ToString

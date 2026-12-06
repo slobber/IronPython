@@ -58,10 +58,7 @@ namespace IronPython.Runtime {
 
         #endregion
 
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Performance", "CA1822:MarkMembersAsStatic")]
-        public int __hash__() {
-            throw PythonOps.TypeErrorForUnhashableType("slice");
-        }
+        public int __hash__() => PythonOps.Hash(DefaultContext.Default, ToTuple());
 
         #region ISlice Members
 

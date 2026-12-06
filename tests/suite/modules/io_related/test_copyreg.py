@@ -3,9 +3,9 @@
 # See the LICENSE file in the project root for more information.
 
 import copyreg
-import imp
 import random
 import sys
+import types
 import unittest
 
 from iptest import run_test
@@ -76,7 +76,7 @@ class CopyRegTest(unittest.TestCase):
 
         #The module is a custom mudole or the module argument is not a type of module
         global mod
-        mod = imp.new_module('module')
+        mod = types.ModuleType('module')
         sys.modules['argu1'] = mod
         import argu1
         copyreg.add_extension(argu1,obj,1)

@@ -24,8 +24,9 @@ namespace IronPython.Compiler.Ast {
         public override MSAst.Expression Reduce() {
             return Ast.Call(
                 AstMethods.MakeGeneratorExpression,
-                Ast.Convert(Function.MakeFunctionExpression(), typeof(object)),
-                Ast.Convert(Iterable, typeof(object))
+                GlobalParent.LocalContext,
+                Function.MakeFunctionExpression(),
+                Iterable
             );
         }
 

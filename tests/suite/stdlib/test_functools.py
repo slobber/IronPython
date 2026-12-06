@@ -17,26 +17,8 @@ def load_tests(loader, standard_tests, pattern):
 
     if is_ironpython:
         failing_tests = [
-            test.test_functools.TestPartialCSubclass('test_attributes_unwritable'), # AssertionError: AttributeError not raised by setattr
+            test.test_functools.TestLRUC('test_lru_recursion'), # managed stack depth differs from CPython
         ]
-        if sys.version_info >= (3, 6):
-            failing_tests += [
-                test.test_functools.TestLRUC('test_lru_cache_threaded'), # unittest.expectedFailure(
-                test.test_functools.TestLRUC('test_pickle'), # pickle.PicklingError: Can't pickle
-                test.test_functools.TestLRUPy('test_lru_cache_threaded'), # AttributeError: 'module' object has no attribute 'getswitchinterval'
-                test.test_functools.TestLRUPy('test_pickle'), # pickle.PicklingError: Can't pickle
-                test.test_functools.TestPartialC('test_copy'), # AssertionError: (['asdf'],) is not (['asdf'],)
-                test.test_functools.TestPartialC('test_keystr_replaces_value'), # AssertionError: 'astr' not found in '<CPartialSubclass object at 0x00000000000000A8>'
-                test.test_functools.TestPartialC('test_nested_optimization'), # AssertionError: Tuples differ: (<partial object at 0x0000000000000066>, (), {'bar': True}, {}) != (<function signature at 0x0000000000000051>, ('asdf',), {'bar': True}, {})
-                test.test_functools.TestPartialC('test_setstate'), # AssertionError: Tuples differ: (<function capture at 0x000000000000008D>, (1,), {'a': 10}, {'attr': []}) != (<function capture at 0x000000000000008D>, (1,), {'a': 10}, {})
-                test.test_functools.TestPartialC('test_setstate_subclasses'), # AssertionError: <class 'test.test_functools.MyDict'> is not <class 'dict'>
-                test.test_functools.TestPartialCSubclass('test_copy'), # AttributeError: 'partial' object has no attribute 'attr'
-                test.test_functools.TestPartialCSubclass('test_deepcopy'), # AttributeError: 'partial' object has no attribute 'attr'
-                test.test_functools.TestPartialCSubclass('test_keystr_replaces_value'), # AssertionError: 'astr' not found in '<CPartialSubclass object at 0x00000000000000A8>'
-                test.test_functools.TestPartialCSubclass('test_setstate'), # AssertionError: Tuples differ: (<function capture at 0x000000000000008D>, (1,), {'a': 10}, {'attr': []}) != (<function capture at 0x000000000000008D>, (1,), {'a': 10}, {})
-                test.test_functools.TestPartialCSubclass('test_setstate_subclasses'), # AssertionError: <class 'test.test_functools.MyDict'> is not <class 'dict'>
-                test.test_functools.TestTotalOrdering('test_pickle'), # pickle.PicklingError: Can't pickle
-            ]
 
         skip_tests = []
         if sys.version_info >= (3, 6):

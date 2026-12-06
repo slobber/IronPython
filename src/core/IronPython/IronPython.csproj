@@ -28,7 +28,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\compiler\IronPython.Compiler.Syntax\IronPython.Compiler.Syntax.csproj" />
     <ProjectReference Include="..\..\dlr\src\core\Microsoft.Dynamic\Microsoft.Dynamic.csproj" />
   </ItemGroup>
 
@@ -49,14 +48,17 @@
   </ItemGroup>
   <ItemGroup Condition=" '$(IsFullFramework)' != 'true' ">
     <PackageReference Include="Mono.Unix" Version="7.1.0-final.1.21458.1" />
-    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsFullFramework)' == 'true' OR '$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Memory" Version="4.6.3" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="Lib\**\*.py" Link="lib\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Include="$(StdLibRoot)\lib\os.py" Link="lib\os.py">
+    <None Include="..\IronPython.StdLib\lib\os.py" Link="lib\os.py">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
@@ -64,8 +66,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Modules\unicodedata\IPyUnicodeData.txt.gz" />
     <EmbeddedResource Include="Modules\unicodedata\IPyUnicodeData-3.2.0.txt.gz" />
-    <EmbeddedResource Include="$(StdLibRoot)\lib\importlib\_bootstrap.py" Link="Modules\_bootstrap.py" />
-    <EmbeddedResource Condition="'$(PythonLanguageMajorVersion)$(PythonLanguageMinorVersion)' >= '36'" Include="$(StdLibRoot)\lib\importlib\_bootstrap_external.py" Link="Modules\_bootstrap_external.py" />
+    <EmbeddedResource Include="..\IronPython.StdLib\lib\importlib\_bootstrap.py" Link="Modules\_bootstrap.py" />
+    <EmbeddedResource Condition="'$(MajorVersion)$(MinorVersion)' >= '36'" Include="..\IronPython.StdLib\lib\importlib\_bootstrap_external.py" Link="Modules\_bootstrap_external.py" />
   </ItemGroup>
 
   <ItemGroup>
@@ -87,16 +89,10 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <OutputItemType>Analyzer</OutputItemType>
     </ProjectReference>
-    <ProjectReference Include="..\..\compiler\IronPython.ParserGenerator.SourceGenerator\IronPython.ParserGenerator.SourceGenerator.csproj">
-      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-      <OutputItemType>Analyzer</OutputItemType>
-    </ProjectReference>
   </ItemGroup>
 
-  <ItemGroup>
-    <AdditionalFiles Include="$(RootDir)src\compiler\Grammar\mini.grammar" />
-    <AdditionalFiles Include="$(RootDir)src\compiler\cpython\3.15.2\python.gram" />
-    <AdditionalFiles Include="$(RootDir)src\compiler\cpython\3.15.2\Python.asdl" />
+  <ItemGroup Condition=" '$(TargetFramework)' == 'netstandard2.0' ">
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="4.7.0" />
   </ItemGroup>
 
   <Import Project="$(AfterTargetFiles)" />

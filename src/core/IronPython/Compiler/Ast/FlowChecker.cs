@@ -276,8 +276,8 @@ namespace IronPython.Compiler.Ast {
             foreach (ComprehensionIterator iter in node.Iterators) {
                 iter.Walk(this);
             }
-            node.Key.Walk(this);
-            node.Value.Walk(this);
+            node.Key?.Walk(this);
+            node.Value?.Walk(this);
 
             _bits = save;
             return false;
@@ -391,6 +391,10 @@ namespace IronPython.Compiler.Ast {
             } else {
                 // analyze the class definition itself (it is visited while analyzing parent scope):
                 Define(node.Name);
+                foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                    typeParameter.Bound?.Walk(this);
+                    typeParameter.DefaultValue?.Walk(this);
+                }
                 foreach (var e in node.Bases) {
                     e.Walk(this);
                 }
@@ -465,6 +469,10 @@ namespace IronPython.Compiler.Ast {
             } else {
                 // analyze the function definition itself (it is visited while analyzing parent scope):
                 Define(node.Name);
+                foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                    typeParameter.Bound?.Walk(this);
+                    typeParameter.DefaultValue?.Walk(this);
+                }
                 foreach (Parameter p in node.Parameters) {
                     p.DefaultValue?.Walk(this);
                     p.Annotation?.Walk(this);
@@ -472,6 +480,17 @@ namespace IronPython.Compiler.Ast {
                 node.ReturnAnnotation?.Walk(this);
                 return false;
             }
+        }
+
+        // TypeAliasStatement
+        public override bool Walk(TypeAliasStatement node) {
+            Define(node.Name);
+            foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                typeParameter.Bound?.Walk(this);
+                typeParameter.DefaultValue?.Walk(this);
+            }
+            node.Value.Walk(this);
+            return false;
         }
 
         // IfStmt
@@ -513,6 +532,53 @@ namespace IronPython.Compiler.Ast {
             // Remember the result
             _bits.SetAll(false);
             _bits.Or(result);
+            return false;
+        }
+
+        // MatchStmt
+        public override bool Walk(MatchStatement node) {
+            node.Subject.Walk(this);
+
+            BitArray result = new BitArray(_bits.Length, true);
+            BitArray possible = new BitArray(_bits);
+
+            foreach (MatchCase matchCase in node.Cases) {
+                BitArray patternFailed = new BitArray(possible);
+                BitArray matched = new BitArray(possible);
+
+                _bits = matched;
+                matchCase.Pattern.WalkValueExpressions(this);
+
+                List<NameExpression> captures = new List<NameExpression>();
+                matchCase.Pattern.CollectCaptures(captures);
+                foreach (NameExpression capture in captures) {
+                    Define(capture.Name);
+                }
+
+                matchCase.Guard?.Walk(this);
+
+                BitArray matchedAfterGuard = new BitArray(_bits);
+                BitArray bodyPath = new BitArray(matchedAfterGuard);
+                _bits = bodyPath;
+                matchCase.Body.Walk(this);
+                result.And(_bits);
+
+                if (matchCase.Guard is null && matchCase.Pattern.IsIrrefutable) {
+                    return false;
+                }
+
+                if (matchCase.Guard is null) {
+                    possible = patternFailed;
+                } else if (matchCase.Pattern.IsIrrefutable) {
+                    possible = matchedAfterGuard;
+                } else {
+                    patternFailed.And(matchedAfterGuard);
+                    possible = patternFailed;
+                }
+            }
+
+            result.And(possible);
+            _bits = result;
             return false;
         }
 

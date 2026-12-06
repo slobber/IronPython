@@ -8,11 +8,16 @@
       <Component>
         <File Id="Microsoft.Dynamic.dll" Source="$(var.PlatformDir)\Microsoft.Dynamic.dll" />
       </Component>
+
+      <Component>
+        <File Id="Microsoft.Scripting.Metadata.dll" Source="$(var.PlatformDir)\Microsoft.Scripting.Metadata.dll" />
+      </Component>
     </DirectoryRef>
 
     <ComponentGroup Id="Dlr">
       <ComponentRef Id="Microsoft.Scripting.dll" />
       <ComponentRef Id="Microsoft.Dynamic.dll" />
+      <ComponentRef Id="Microsoft.Scripting.Metadata.dll" />
     </ComponentGroup>
 
   </Fragment>

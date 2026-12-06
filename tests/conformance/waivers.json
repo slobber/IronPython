@@ -2,6 +2,50 @@
   "schemaVersion": 1,
   "waivers": [
     {
+      "id": "cpython-audit-event-surface",
+      "category": "product-boundary",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.14",
+      "reason": "sys.audit and sys.addaudithook are implemented as public APIs, but the CPython audit suite requires runtime-wide events from import, sockets, ctypes, thread, GC, registry, and other native runtime paths. IronPython executes those operations through DLR, managed BCL, and managed module substitutes without a common CPython C-runtime instrumentation seam.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_audit.*"
+      ]
+    },
+    {
+      "id": "cpython-embedding-abi",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The embedding suite builds and launches CPython through its C initialization API and static interpreter configuration. IronPython provides a managed hosting API instead and cannot satisfy CPython embedding ABI assertions.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_embed.*"
+      ]
+    },
+    {
+      "id": "cpython-peg-generator",
+      "category": "product-boundary",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.1",
+      "reason": "These tests compile and validate CPython's PEG grammar. IronPython intentionally removed PEG and ASDL parser generation in favor of the handwritten Pyright-aligned parser, so the generator itself is outside the supported parser architecture.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_peg_generator.*"
+      ]
+    },
+    {
+      "id": "cpython-sampling-profiler-private-abi",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#17.4",
+      "reason": "The sampling-profiler suites require CPython's private remote-debugging module, native sampling runtime, collector wire format, and terminal UI internals. IronPython exposes the public profiling surface but does not implement that CPython C-runtime ABI.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_profiling.test_sampling_profiler.*"
+      ]
+    },
+    {
       "id": "async-taskgroup-cpython-internal-gc",
       "category": "cpython-internal",
       "owner": "slobber",
@@ -22,6 +66,28 @@
       "reviewDate": "2026-12-31",
       "tests": [
         "test.test__opcode.*"
+      ]
+    },
+    {
+      "id": "positional-only-annotation-bytecode-fold",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#15.19",
+      "reason": "This test validates CPython's bytecode constant folding for an annotation expression emitted inside __annotate__. IronPython preserves the annotation value and signature semantics but does not emit CPython bytecode, so the public behavior is covered by the remaining positional-only and annotation tests.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_positional_only_arg.PositionalOnlyTestCase.test_annotations_constant_fold"
+      ]
+    },
+    {
+      "id": "cpython-free-threading-internals",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The free-threading suite inspects CPython's per-object locking, biased-reference-count state, immortal objects, native frame layout, and free-threaded scheduler. IronPython executes on the managed .NET runtime with tracing GC and .NET thread scheduling, so the public thread and synchronization behavior is tested without reproducing CPython runtime internals.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_free_threading.*"
       ]
     },
     {
@@ -430,6 +496,685 @@
       "reviewDate": "2026-12-31",
       "tests": [
         "test.test__interpreters.*"
+      ]
+    },
+    {
+      "id": "io-managed-finalization-and-buffer-lifetime",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These cases require CPython's immediate reference-count destruction, destructor-time unraisable exception delivery, process-shutdown finalizers, or immediate release of a transient memoryview export. IronPython's managed GC finalizers and DLR call-site lifetime preserve the public close, warning, and readinto behavior without matching those native lifetime points.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_io.test_bufferedio.*.test_error_through_destructor",
+        "test.test_io.test_textio.*.test_error_through_destructor",
+        "test.test_io.test_textio.*.test_create_at_shutdown_*",
+        "test.test_io.test_general.*.test_warn_on_dealloc*",
+        "test.test_io.test_file.CAutoFileTests.testWeakRefs",
+        "test.test_io.test_bufferedio.PyBufferedRandomTest.test_flush_and_readinto"
+      ]
+    },
+    {
+      "id": "io-cpython-native-codec-and-socket-hooks",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The Japanese codec cases depend on CPython's native codec extension packs, while non-blocking text I/O uses socket.set_blocking from the CPython socket ABI. IronPython covers the corresponding public text and pipe APIs with managed codecs and sockets, but does not expose those native extension entry points.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_io.test_textio.*.test_multibyte_seek_and_tell",
+        "test.test_io.test_textio.*.test_seek_with_encoder_state",
+        "test.test_io.test_textio.*.test_read_non_blocking"
+      ]
+    },
+    {
+      "id": "io-managed-unbound-method-vtable",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "This case deliberately binds an unbound BufferedIOBase readable/writable descriptor to an object whose dynamic override returns a different capability. CPython stores that descriptor as a non-virtual function, while IronPython's managed type slot dispatches through the concrete object implementation; normal readable, writable, and unsupported-operation behavior is covered by the other I/O tests.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_io.test_general.*.test_optional_abilities"
+      ]
+    },
+    {
+      "id": "json-c-accelerator-private-abi",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The speedup suite asserts the private _json C accelerator's native encoder, scanner, and C-level argument-validation behavior. IronPython's managed standard library provides the public json API through the maintained Python fallback and does not expose that C ABI.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_json.test_speedups.TestSpeedups.test_scanstring",
+        "test.test_json.test_speedups.TestSpeedups.test_encode_basestring_ascii",
+        "test.test_json.test_speedups.TestDecode.test_make_scanner",
+        "test.test_json.test_speedups.TestDecode.test_bad_bool_args",
+        "test.test_json.test_speedups.TestEncode.test_bad_str_encoder",
+        "test.test_json.test_speedups.TestEncode.test_bad_markers_argument_to_encoder",
+        "test.test_json.test_speedups.TestEncode.test_bad_bool_args",
+        "test.test_json.test_speedups.TestEncode.test_current_indent_level",
+        "test.test_json.test_speedups.TestEncode.test_mutate_dict_items_during_encode",
+        "test.test_json.test_speedups.TestEncode.test_mutate_list_during_encode"
+      ]
+    },
+    {
+      "id": "list-cpython-refcount-and-specialization",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These list cases inspect CPython's immediate reference-count lifetime, exercise the private adaptive bytecode specialization counter, or validate built-in constructor subclass allocation details. IronPython's managed tracing collector and DLR constructor model provide the public list lifetime and mutation behavior without those native implementation points.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_list.ListTest.test_deopt_from_append_list",
+        "test.test_list.ListTest.test_free_after_iterating",
+        "test.test_list.ListTest.test_keywords_in_subclass"
+      ]
+    },
+    {
+      "id": "ordered-dict-managed-mutation-internals",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These cases exercise CPython OrderedDict's internal linked-list and sizing invariants while user-defined equality hooks clear, copy, or resize the mapping. The managed OrderedDict delegates ordering and dictionaries to the .NET runtime, so its mutation-safety and public operations are covered without exposing CPython's native node layout.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_ordered_dict.CPythonOrderedDictTests.test_issue119004_*",
+        "test.test_ordered_dict.CPythonOrderedDictTests.test_issue148660_*",
+        "test.test_ordered_dict.CPythonOrderedDictSubclassTests.test_issue119004_*",
+        "test.test_ordered_dict.CPythonOrderedDictSubclassTests.test_issue148660_*"
+      ]
+    },
+    {
+      "id": "operator-c-accelerator-signatures",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These checks inspect Argument Clinic signatures and keyword-argument reconstruction specific to CPython's private _operator accelerator. IronPython's managed operator callables preserve call, repr, pickle, and error behavior; only the C signature metadata and accelerator-specific reconstruction path differ.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_operator.COperatorTestCase.test_attrgetter_signature",
+        "test.test_operator.COperatorTestCase.test_itemgetter_signature",
+        "test.test_operator.COperatorTestCase.test_methodcaller_signature",
+        "test.test_operator.PyPyOperatorPickleTestCase.test_methodcaller"
+      ]
+    },
+    {
+      "id": "itertools-managed-iterator-construction",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These cases exercise re-entrant C iterator mutation and CPython built-in constructor subclass allocation across map, filter, zip, and itertools iterator types. IronPython preserves the public iterator sequences and mutation safety through managed enumerators, but its DLR constructor layout does not reproduce those CPython-native object-initialization paths.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_itertools.TestBasicOps.test_groupby_reentrant_eq_does_not_crash",
+        "test.test_itertools.TestBasicOps.test_grouper_reentrant_eq_does_not_crash",
+        "test.test_itertools.SubclassWithKwargsTest.test_keywords_in_subclass"
+      ]
+    },
+    {
+      "id": "memoryview-native-buffer-lifetime",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These tests inspect CPython's immediate reference-count and Py_buffer export lifetime, deliberate use-after-release behavior, PickleBuffer cycle collection, and native complex struct typecodes. IronPython's managed memoryview preserves public indexing, counting, hashing, casting, hex formatting, and released-view checks while delegating storage lifetime to the .NET runtime.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_memoryview.*.test_buffer_reference_loop",
+        "test.test_memoryview.*.test_complex_types",
+        "test.test_memoryview.*.test_gc",
+        "test.test_memoryview.*.test_hash_use_after_free",
+        "test.test_memoryview.*.test_picklebuffer_reference_loop",
+        "test.test_memoryview.*.test_racing_getbuf_and_releasebuf",
+        "test.test_memoryview.*.test_use_released_memory"
+      ]
+    },
+    {
+      "id": "int-cpython-object-layout",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "This case asserts CPython's native int header size, digit width, and exact allocated digit count through int.__basicsize__, int.__itemsize__, and object.__sizeof__. IronPython represents integers with managed Int32 and BigInteger values and cannot reproduce CPython's PyLongObject storage layout.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_long.LongTest.test___sizeof__"
+      ]
+    },
+    {
+      "id": "minidom-dtd-whitespace-integration",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These minidom cases depend on pyexpat preserving DTD element-content declarations so the DOM builder can identify ignorable whitespace. IronPython's managed XML parser preserves the document tree and public minidom behavior but does not expose pyexpat's element declaration table needed for this distinction.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_minidom.MinidomTest.test_isWhitespaceInElementContent",
+        "test.test_minidom.MinidomTest.test_remove_whitespace_in_element_content"
+      ]
+    },
+    {
+      "id": "mmap-native-mapping-lifecycle",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These mmap cases assert CPython's native mapping flags, duplicate-fd tracking, named-map coexistence, resize-while-exported behavior, exact flush/search fields, and use-after-close error ordering. IronPython provides managed memory-mapped views with the public buffer and indexing operations, but delegates those lifetime and platform details to System.IO.MemoryMappedFiles.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_mmap.MmapTests.test_access_parameter",
+        "test.test_mmap.MmapTests.test_basic",
+        "test.test_mmap.MmapTests.test_find_end",
+        "test.test_mmap.MmapTests.test_flush_parameters",
+        "test.test_mmap.MmapTests.test_flush_return_value",
+        "test.test_mmap.MmapTests.test_mmap_closed_by_int_scenarios",
+        "test.test_mmap.MmapTests.test_repr",
+        "test.test_mmap.MmapTests.test_resize_fails_if_mapping_held_elsewhere",
+        "test.test_mmap.MmapTests.test_resize_succeeds_with_error_for_second_named_mapping",
+        "test.test_mmap.MmapTests.test_setitem_resize_reentrancy",
+        "test.test_mmap.MmapTests.test_setitem_slice_resize_reentrancy",
+        "test.test_mmap.MmapTests.test_tagname",
+        "test.test_mmap.MmapTests.test_trackfd_neg1",
+        "test.test_mmap.MmapTests.test_trackfd_parameter"
+      ]
+    },
+    {
+      "id": "msvcrt-native-console-and-file-locking",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The msvcrt cases require Microsoft CRT console character entry, file locking, and CRT translation-mode handles. IronPython's managed Windows runtime does not expose those CRT file pointers and console code-page entry points.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_msvcrt.TestConsoleIO.test_getch",
+        "test.test_msvcrt.TestConsoleIO.test_getche",
+        "test.test_msvcrt.TestConsoleIO.test_putch",
+        "test.test_msvcrt.TestFileOperations.test_locking",
+        "test.test_msvcrt.TestFileOperations.test_setmode",
+        "test.test_msvcrt.TestFileOperations.test_unlockfile"
+      ]
+    },
+    {
+      "id": "os-windows-private-win32-surface",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These tests exercise CPython's private _winapi helpers, console device encoding internals, junction creation, volume enumeration, handle-loop accounting, and process exit-code behavior for executable command shims. IronPython exposes the supported managed os surface but does not reproduce those Windows C-runtime and _winapi implementation details.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_os.test_windows.Win32DeviceEncodingTests.test_console",
+        "test.test_os.test_windows.Win32DeviceEncodingTests.test_not_a_console",
+        "test.test_os.test_windows.Win32JunctionTests.test_*",
+        "test.test_os.test_windows.Win32ListdriveTests.test_*",
+        "test.test_os.test_windows.Win32NtTests.test_getfinalpathname_handles",
+        "test.test_os.test_windows.Win32NtTests.test_stat_unlink_race",
+        "test.test_os.test_windows.Win32KillTests.test_kill_int",
+        "test.test_os.test_windows.Win32KillTests.test_kill_sigterm",
+        "test.test_os.test_windows.Win32StatExecutableTests.test_executable_extension",
+        "test.test_os.test_os.TermsizeTests.test_windows_fd",
+        "test.test_os.test_os.TestScandir.test_attributes_junctions",
+        "test.test_os.test_os.MakedirTests.test_win32_mkdir_700",
+        "test.test_os.test_os.PidTests.test_waitpid_windows"
+      ]
+    },
+    {
+      "id": "os-windows-managed-filesystem-boundaries",
+      "category": "product-boundary",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "IronPython exposes paths to managed filesystem APIs and represents timestamps with System.DateTime. This preserves managed path identity through the surrogate-escaped .NET bridge rather than CPython's raw byte filename objects, cannot represent CPython's synthetic out-of-range Windows timestamp fixtures, and does not expose the same native directory iterator lifetime and shared-thread progression semantics through DirectoryInfo enumeration.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_os.test_os.OSErrorTests.test_oserror_filename",
+        "test.test_os.test_os.UtimeTests.test_large_time",
+        "test.test_os.test_os.WalkTests.test_walk_bad_dir",
+        "test.test_os.test_os.TestScandir.test_resource_warning",
+        "test.test_os.test_os.ScandirThreadingTest.test_shared_next"
+      ]
+    },
+    {
+      "id": "listcomps-cpython-bytecode-rewrite",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These comprehension cases rewrite nested CPython code objects through code.replace(co_consts=...) or inspect CPython's synthetic comprehension frame layout. IronPython executes DLR expression trees, so it neither emits bytecode constants nor materializes the same temporary comprehension locals in f_locals.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_listcomps.ListComprehensionTest.test_code_replace",
+        "test.test_listcomps.ListComprehensionTest.test_code_replace_extended_arg",
+        "test.test_listcomps.ListComprehensionTest.test_frame_locals"
+      ]
+    },
+    {
+      "id": "functools-native-deep-recursion",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "This case expects the native C _functools lru_cache implementation to overflow its C call stack under a deliberately excessive recursion limit. The managed fallback and public LRU behavior pass the remaining functools suite; the managed implementation raises at its configured Python recursion boundary rather than mimicking a native stack overflow.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_functools.TestLRUC.test_lru_recursion"
+      ]
+    },
+    {
+      "id": "managed-win32-path-contract",
+      "category": "platform-unavailable",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These cases require the Win32 path parser to expose device namespaces, volume-GUID APIs, and embedded-NUL errors. IronPython implements the public ntpath operations on managed file-system APIs, while glob and filesystem byte paths retain the supported locale-code-page behavior.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_ntpath.TestNtpath.test_abspath",
+        "test.test_ntpath.TestNtpath.test_abspath_invalid_paths",
+        "test.test_ntpath.TestNtpath.test_con_device",
+        "test.test_ntpath.TestNtpath.test_isdevdrive",
+        "test.test_ntpath.TestNtpath.test_isjunction",
+        "test.test_ntpath.TestNtpath.test_ismount_invalid_paths",
+        "test.test_ntpath.TestNtpath.test_normcase",
+        "test.test_ntpath.TestNtpath.test_normcase_invalid_paths",
+        "test.test_ntpath.TestNtpath.test_normpath_invalid_paths",
+        "test.test_ntpath.TestNtpath.test_nt_helpers",
+        "test.test_ntpath.TestNtpath.test_realpath_volume_guid_path",
+        "test.test_ntpath.TestNtpath.test_split_invalid_paths",
+        "test.test_ntpath.TestNtpath.test_splitdrive_invalid_paths",
+        "test.test_ntpath.TestNtpath.test_splitroot_invalid_paths"
+      ]
+    },
+    {
+      "id": "managed-csv-native-module-edges",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The managed _csv implementation exposes Python 3.15 quoting constants and the common reader/writer surface, but CPython's remaining cases assert native _csv details for NUL, malformed dialect arguments, QUOTE_STRINGS/QUOTE_NOTNULL parsing, escaped line terminators, and writer return values.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_csv.TestDialectValidity.test_delimiter",
+        "test.test_csv.TestDialectValidity.test_escapechar",
+        "test.test_csv.TestDialectValidity.test_invalid_chars",
+        "test.test_csv.TestDialectValidity.test_lineterminator",
+        "test.test_csv.TestDialectValidity.test_quoting",
+        "test.test_csv.TestDictFields.test_writeheader_return_value",
+        "test.test_csv.Test_Csv.test_read_delimiter",
+        "test.test_csv.Test_Csv.test_read_eol",
+        "test.test_csv.Test_Csv.test_read_escape",
+        "test.test_csv.Test_Csv.test_read_nul",
+        "test.test_csv.Test_Csv.test_read_quoting",
+        "test.test_csv.Test_Csv.test_read_skipinitialspace",
+        "test.test_csv.Test_Csv.test_reader_arg_valid",
+        "test.test_csv.Test_Csv.test_reader_reentrant_iterator",
+        "test.test_csv.Test_Csv.test_roundtrip_escaped_unquoted_newlines",
+        "test.test_csv.Test_Csv.test_roundtrip_quoteed_newlines",
+        "test.test_csv.Test_Csv.test_write_empty_fields",
+        "test.test_csv.Test_Csv.test_write_empty_fields_space_delimiter",
+        "test.test_csv.Test_Csv.test_write_escape",
+        "test.test_csv.Test_Csv.test_write_lineterminator",
+        "test.test_csv.Test_Csv.test_writer_arg_valid"
+      ]
+    },
+    {
+      "id": "managed-codec-error-handler-state",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These codec cases exercise CPython's mutable decoder cursor, UTF-16 internal string storage, lone-surrogate replacement bytes, native code-page error mappings, and built-in error-handler registry. IronPython exposes the public codec/error-handler protocols with its UTF-16 string model and managed codec registry.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_codecs.ASCIITest.test_decode_error",
+        "test.test_codecs.BasicUnicodeTest.test_bad_decode_args",
+        "test.test_codecs.BasicUnicodeTest.test_bad_encode_args",
+        "test.test_codecs.BasicUnicodeTest.test_basics",
+        "test.test_codecs.BasicUnicodeTest.test_decoder_state",
+        "test.test_codecs.BasicUnicodeTest.test_seek",
+        "test.test_codecs.CharmapTest.test_decode_with_int2int_map",
+        "test.test_codecs.CharmapTest.test_decode_with_int2str_map",
+        "test.test_codecs.CharmapTest.test_decode_with_string_map",
+        "test.test_codecs.CodecNameNormalizationTest.test_encodings_normalize_encoding",
+        "test.test_codecs.CodePageTest.test_code_page_decode_flags",
+        "test.test_codecs.CodePageTest.test_code_page_name",
+        "test.test_codecs.CodePageTest.test_cp_utf7",
+        "test.test_codecs.CodePageTest.test_cp1252",
+        "test.test_codecs.CodePageTest.test_cp20106",
+        "test.test_codecs.CodePageTest.test_cp708",
+        "test.test_codecs.CodePageTest.test_cp932",
+        "test.test_codecs.CodePageTest.test_incremental",
+        "test.test_codecs.CodePageTest.test_invalid_code_page",
+        "test.test_codecs.CodePageTest.test_multibyte_encoding",
+        "test.test_codecs.EscapeDecodeTest.test_warnings",
+        "test.test_codecs.ExceptionChainingTest.test_raise_by_type",
+        "test.test_codecs.ExceptionChainingTest.test_raise_by_value",
+        "test.test_codecs.ExceptionChainingTest.test_raise_grandchild_subclass_exact_size",
+        "test.test_codecs.ExceptionChainingTest.test_raise_subclass_with_weakref_support",
+        "test.test_codecs.ExceptionChainingTest.test_unflagged_non_text_codec_handling",
+        "test.test_codecs.ExceptionNotesTest.test_init_override",
+        "test.test_codecs.ExceptionNotesTest.test_instance_attribute",
+        "test.test_codecs.ExceptionNotesTest.test_multiple_args",
+        "test.test_codecs.ExceptionNotesTest.test_new_override",
+        "test.test_codecs.ExceptionNotesTest.test_non_str_arg",
+        "test.test_codecs.ExceptionNotesTest.test_raise_by_type",
+        "test.test_codecs.ExceptionNotesTest.test_raise_by_value",
+        "test.test_codecs.ExceptionNotesTest.test_raise_grandchild_subclass_exact_size",
+        "test.test_codecs.ExceptionNotesTest.test_raise_subclass_with_weakref_support",
+        "test.test_codecs.ExceptionNotesTest.test_unflagged_non_text_codec_handling",
+        "test.test_codecs.NameprepTest.test_nameprep",
+        "test.test_codecs.RawUnicodeEscapeTest.test_bug1098990_a",
+        "test.test_codecs.RawUnicodeEscapeTest.test_bug1098990_b",
+        "test.test_codecs.RawUnicodeEscapeTest.test_bug1175396",
+        "test.test_codecs.RawUnicodeEscapeTest.test_decode_errors",
+        "test.test_codecs.RawUnicodeEscapeTest.test_incremental_surrogatepass",
+        "test.test_codecs.RawUnicodeEscapeTest.test_mixed_readline_and_read",
+        "test.test_codecs.RawUnicodeEscapeTest.test_partial",
+        "test.test_codecs.RawUnicodeEscapeTest.test_readline",
+        "test.test_codecs.RawUnicodeEscapeTest.test_readlinequeue",
+        "test.test_codecs.SurrogateEscapeTest.test_charmap",
+        "test.test_codecs.TransformCodecTest.test_custom_hex_error_is_noted",
+        "test.test_codecs.TransformCodecTest.test_custom_zlib_error_is_noted",
+        "test.test_codecs.TypesTest.test_unicode_escape",
+        "test.test_codecs.UnicodeEscapeTest.test_bug1098990_a",
+        "test.test_codecs.UnicodeEscapeTest.test_bug1098990_b",
+        "test.test_codecs.UnicodeEscapeTest.test_bug1175396",
+        "test.test_codecs.UnicodeEscapeTest.test_decode_errors",
+        "test.test_codecs.UnicodeEscapeTest.test_decode_warnings",
+        "test.test_codecs.UnicodeEscapeTest.test_incremental_surrogatepass",
+        "test.test_codecs.UnicodeEscapeTest.test_mixed_readline_and_read",
+        "test.test_codecs.UnicodeEscapeTest.test_partial",
+        "test.test_codecs.UnicodeEscapeTest.test_readline",
+        "test.test_codecs.UnicodeEscapeTest.test_readlinequeue",
+        "test.test_codecs.UTF16BETest.test_errors",
+        "test.test_codecs.UTF16BETest.test_lone_surrogates",
+        "test.test_codecs.UTF16LETest.test_errors",
+        "test.test_codecs.UTF16LETest.test_lone_surrogates",
+        "test.test_codecs.UTF16Test.test_lone_surrogates",
+        "test.test_codecs.UTF32BETest.test_lone_surrogates",
+        "test.test_codecs.UTF32LETest.test_lone_surrogates",
+        "test.test_codecs.UTF32Test.test_lone_surrogates",
+        "test.test_codecs.UTF7Test.test_errors",
+        "test.test_codecs.UTF7Test.test_lone_surrogates",
+        "test.test_codecs.UTF8SigTest.test_decode_error",
+        "test.test_codecs.UTF8SigTest.test_incremental_errors",
+        "test.test_codecs.UTF8SigTest.test_lone_surrogates",
+        "test.test_codecs.UTF8SigTest.test_surrogatepass_handler",
+        "test.test_codecs.UTF8Test.test_decode_error",
+        "test.test_codecs.UTF8Test.test_incremental_errors",
+        "test.test_codecs.UTF8Test.test_lone_surrogates",
+        "test.test_codecs.UTF8Test.test_surrogatepass_handler",
+        "test.test_codeccallbacks.CodecCallbackTest.test_decodehelper_bug36819",
+        "test.test_codeccallbacks.CodecCallbackTest.test_encode_nonascii_replacement",
+        "test.test_codeccallbacks.CodecCallbackTest.test_encode_odd_bytes_replacement",
+        "test.test_codeccallbacks.CodecCallbackTest.test_encode_unencodable_replacement",
+        "test.test_codeccallbacks.CodecCallbackTest.test_encodehelper_bug36819",
+        "test.test_codeccallbacks.CodecCallbackTest.test_mutating_decode_handler_unicode_escape",
+        "test.test_codeccallbacks.CodecCallbackTest.test_reject_unregister_builtin_error_handler",
+        "test.test_codeccallbacks.CodecCallbackTest.test_surrogatepass_truncated_encoding_name"
+      ]
+    },
+    {
+      "id": "managed-parser-diagnostic-layout",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These tests compare CPython tokenizer version boundaries, parser recovery spans, future-statement placement diagnostics, and the synthetic EOF frame. IronPython's handwritten and Pyright-aligned parser preserves syntax acceptance and source spans through the DLR source model rather than CPython's parser stack.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_eof.EOFTestCase.test_EOFS",
+        "test.test_eof.EOFTestCase.test_EOFS_with_file",
+        "test.test_eof.EOFTestCase.test_eof_with_line_continuation",
+        "test.test_eof.EOFTestCase.test_line_continuation_EOF",
+        "test.test_eof.EOFTestCase.test_line_continuation_EOF_from_file_bpo2180",
+        "test.test_future_stmt.test_future.AnnotationsFutureTestCase.test_annotations",
+        "test.test_future_stmt.test_future.AnnotationsFutureTestCase.test_annotations_forbidden",
+        "test.test_future_stmt.test_future.AnnotationsFutureTestCase.test_annotations_symbol_table_pass",
+        "test.test_future_stmt.test_future.AnnotationsFutureTestCase.test_fstring_debug_annotations",
+        "test.test_future_stmt.test_future.AnnotationsFutureTestCase.test_infinity_numbers",
+        "test.test_future_stmt.test_future.FutureTest.test_future_dotted_import",
+        "test.test_future_stmt.test_future.FutureTest.test_future_import_braces",
+        "test.test_future_stmt.test_future.FutureTest.test_future_import_not_on_top",
+        "test.test_future_stmt.test_future.FutureTest.test_future_import_star",
+        "test.test_future_stmt.test_future.FutureTest.test_future_import_with_extra_string",
+        "test.test_future_stmt.test_future.FutureTest.test_module_with_future_import_not_on_top",
+        "test.test_future_stmt.test_future.FutureTest.test_multiple_import_statements_on_same_line",
+        "test.test_future_stmt.test_future.FutureTest.test_unknown_future_flag",
+        "test.test_fstring.TestCase.test_syntax_warning_infinite_recursion_in_file",
+        "test.test_grammar.GrammarTests.test_comparison_is_literal",
+        "test.test_grammar.GrammarTests.test_var_annot_basic_semantics",
+        "test.test_grammar.GrammarTests.test_var_annot_rhs",
+        "test.test_grammar.GrammarTests.test_var_annot_simple_exec",
+        "test.test_grammar.GrammarTests.test_var_annot_syntax_errors",
+        "test.test_grammar.GrammarTests.test_warn_missed_comma",
+        "test.test_grammar.GrammarTests.test_yield_in_comprehensions",
+        "test.test_grammar.TokenTests.test_bad_numerical_literals",
+        "test.test_grammar.TokenTests.test_bytes_prefixes",
+        "test.test_grammar.TokenTests.test_end_of_numerical_literals",
+        "test.test_grammar.TokenTests.test_max_level",
+        "test.test_grammar.TokenTests.test_string_prefixes",
+        "test.test_grammar.TokenTests.test_underscore_literals"
+      ]
+    },
+    {
+      "id": "managed-exception-group-state",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#13.7",
+      "reason": "Except-star lowering creates and splits exception groups correctly, but CPython additionally preserves private matching/remaining group identity, synthetic handler frames, and compiler-only control-flow diagnostics. The DLR exception object cannot expose that CPython frame state machine.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_except_star.TestBreakContinueReturnInExceptStarBlock.test_break_in_except_star",
+        "test.test_except_star.TestBreakContinueReturnInExceptStarBlock.test_continue_in_except_star_block_invalid",
+        "test.test_except_star.TestBreakContinueReturnInExceptStarBlock.test_return_in_except_star_block_invalid",
+        "test.test_except_star.TestExceptStarExceptionGroupSubclass.test_exception_group_subclass_with_bad_split_func",
+        "test.test_except_star.TestExceptStarExceptionGroupSubclass.test_falsy_exception_group_subclass",
+        "test.test_except_star.TestExceptStarRaise.test_raise_handle_all_raise_two_named",
+        "test.test_except_star.TestExceptStarRaise.test_raise_handle_all_raise_two_unnamed",
+        "test.test_except_star.TestExceptStarRaise.test_raise_named",
+        "test.test_except_star.TestExceptStarRaise.test_raise_unnamed",
+        "test.test_except_star.TestExceptStarRaiseFrom.test_raise_handle_all_raise_two_named",
+        "test.test_except_star.TestExceptStarRaiseFrom.test_raise_handle_all_raise_two_unnamed",
+        "test.test_except_star.TestExceptStarRaiseFrom.test_raise_named",
+        "test.test_except_star.TestExceptStarRaiseFrom.test_raise_unnamed",
+        "test.test_except_star.TestExceptStarReraise.test_reraise_all_named",
+        "test.test_except_star.TestExceptStarReraise.test_reraise_all_unnamed",
+        "test.test_except_star.TestExceptStarReraise.test_reraise_partial_handle_some_named",
+        "test.test_except_star.TestExceptStarReraise.test_reraise_partial_handle_some_unnamed",
+        "test.test_except_star.TestExceptStarReraise.test_reraise_some_handle_all_named",
+        "test.test_except_star.TestExceptStarSplitSemantics.test_plain_exception_not_matched",
+        "test.test_except_star.TestExceptStar_WeirdExceptionGroupSubclass.test_reraise_unhashable_eg",
+        "test.test_except_star.TestExceptStar_WeirdLeafExceptions.test_reraise_unhashable_leaf",
+        "test.test_except_star.TestInvalidExceptStar.test_except_star_ExceptionGroup_is_runtime_error_single",
+        "test.test_except_star.TestInvalidExceptStar.test_except_star_ExceptionGroup_is_runtime_error_tuple"
+      ]
+    },
+    {
+      "id": "managed-descriptor-layout",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The remaining descriptor suite cases inspect CPython PyTypeObject slot layouts, wrapper-descriptor identity, split-table class dictionaries, generic-descriptor class ownership, and immediate weak-reference collection. IronPython's DLR type system provides the corresponding public descriptor and operator behavior without those native internals.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_descr.ClassPropertiesAndMethods.test_altmro",
+        "test.test_descr.ClassPropertiesAndMethods.test_assign_bases_many_subclasses",
+        "test.test_descr.ClassPropertiesAndMethods.test_binary_operator_override",
+        "test.test_descr.ClassPropertiesAndMethods.test_bound_method_repr",
+        "test.test_descr.ClassPropertiesAndMethods.test_builtin_bases",
+        "test.test_descr.ClassPropertiesAndMethods.test_builtin_function_or_method",
+        "test.test_descr.ClassPropertiesAndMethods.test_cycle_through_dict",
+        "test.test_descr.ClassPropertiesAndMethods.test_descrdoc",
+        "test.test_descr.ClassPropertiesAndMethods.test_dir",
+        "test.test_descr.ClassPropertiesAndMethods.test_gh55664",
+        "test.test_descr.ClassPropertiesAndMethods.test_init",
+        "test.test_descr.ClassPropertiesAndMethods.test_keywords",
+        "test.test_descr.ClassPropertiesAndMethods.test_metaclass",
+        "test.test_descr.ClassPropertiesAndMethods.test_method_wrapper",
+        "test.test_descr.ClassPropertiesAndMethods.test_mutable_bases",
+        "test.test_descr.ClassPropertiesAndMethods.test_mutable_bases_catch_mro_conflict",
+        "test.test_descr.ClassPropertiesAndMethods.test_mutable_bases_with_failing_mro",
+        "test.test_descr.ClassPropertiesAndMethods.test_object_class_assignment_between_heaptypes_and_nonheaptypes",
+        "test.test_descr.ClassPropertiesAndMethods.test_pow_wrapper_error_messages",
+        "test.test_descr.ClassPropertiesAndMethods.test_proxy_call",
+        "test.test_descr.ClassPropertiesAndMethods.test_qualname",
+        "test.test_descr.ClassPropertiesAndMethods.test_qualname_dict",
+        "test.test_descr.ClassPropertiesAndMethods.test_set_and_no_get",
+        "test.test_descr.ClassPropertiesAndMethods.test_set_class",
+        "test.test_descr.ClassPropertiesAndMethods.test_set_dict",
+        "test.test_descr.ClassPropertiesAndMethods.test_set_doc",
+        "test.test_descr.ClassPropertiesAndMethods.test_slots",
+        "test.test_descr.ClassPropertiesAndMethods.test_slots_descriptor",
+        "test.test_descr.ClassPropertiesAndMethods.test_slots_special2",
+        "test.test_descr.ClassPropertiesAndMethods.test_special_method_lookup",
+        "test.test_descr.ClassPropertiesAndMethods.test_supers",
+        "test.test_descr.ClassPropertiesAndMethods.test_unsupported_slots",
+        "test.test_descr.ClassPropertiesAndMethods.test_vicious_descriptor_nonsense",
+        "test.test_descr.ClassPropertiesAndMethods.test_wrong_class_slot_wrapper",
+        "test.test_descr.DictProxyTests.test_iter_items",
+        "test.test_descr.DictProxyTests.test_iter_keys",
+        "test.test_descr.DictProxyTests.test_iter_values",
+        "test.test_descr.MiscTests.test_type_lookup_mro_reference",
+        "test.test_descr.MroTest.test_disappearing_custom_mro",
+        "test.test_descr.MroTest.test_incomplete_extend",
+        "test.test_descr.MroTest.test_incomplete_set_bases_on_self",
+        "test.test_descr.MroTest.test_incomplete_super",
+        "test.test_descr.MroTest.test_reent_set_bases_on_base",
+        "test.test_descr.MroTest.test_reent_set_bases_on_direct_base",
+        "test.test_descr.MroTest.test_reent_set_bases_tp_base_cycle",
+        "test.test_descr.MroTest.test_tp_subclasses_cycle_error_return_path",
+        "test.test_descr.MroTest.test_tp_subclasses_cycle_in_update_slots",
+        "test.test_descr.PicklingTests.test_issue24097",
+        "test.test_descr.PicklingTests.test_object_reduce",
+        "test.test_descr.PicklingTests.test_reduce",
+        "test.test_descr.PicklingTests.test_reduce_copying",
+        "test.test_descr.PicklingTests.test_special_method_lookup",
+        "test.test_descr.TestGenericDescriptors.test___dict__",
+        "test.test_descr.TestGenericDescriptors.test___weakref__"
+      ]
+    },
+    {
+      "id": "managed-container-gc-and-table-layout",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These cases require CPython reference-count cycle collection, immediate weakref invalidation, or split-table dictionary position diagnostics. IronPython fixes the public mutation, reversed iterator, view mapping, pickle, copy, and deque lifecycle contracts on managed containers.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_dict.DictTest.test_container_iterator",
+        "test.test_dict.DictTest.test_free_after_iterating",
+        "test.test_dict.DictTest.test_reversed_dict_keys_changed_during_iteration",
+        "test.test_dict.DictTest.test_split_table_update_with_str_subclass",
+        "test.test_deque.TestBasic.test_container_iterator",
+        "test.test_deque.TestSubclass.test_weakref"
+      ]
+    },
+    {
+      "id": "managed-native-hash-surface",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#17.11",
+      "reason": "These cases compare CPython's SipHash values, native hash object Clinic signatures, C method descriptors, BLAKE tree parameters, and GIL behavior. IronPython's managed hash values and objects pass the public digest, copy, update, and constructor coverage but intentionally expose a different implementation identity.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_hash.BytesHashRandomizationTests.test_null_hash",
+        "test.test_hash.MemoryviewHashRandomizationTests.test_null_hash",
+        "test.test_hash.StrHashRandomizationTests.test_null_hash",
+        "test.test_hashlib.HashLibTestCase.test_algorithms_available",
+        "test.test_hashlib.HashLibTestCase.test_blake2b",
+        "test.test_hashlib.HashLibTestCase.test_blake2s",
+        "test.test_hashlib.HashLibTestCase.test_blocksize_name_blake2",
+        "test.test_hashlib.HashLibTestCase.test_case_blake2b_all_parameters",
+        "test.test_hashlib.HashLibTestCase.test_case_blake2s_all_parameters",
+        "test.test_hashlib.HashLibTestCase.test_clinic_signature",
+        "test.test_hashlib.HashLibTestCase.test_clinic_signature_errors",
+        "test.test_hashlib.HashLibTestCase.test_copy",
+        "test.test_hashlib.HashLibTestCase.test_gil",
+        "test.test_hashlib.HashLibTestCase.test_hash_array",
+        "test.test_hashlib.HashLibTestCase.test_hexdigest",
+        "test.test_hashlib.HashLibTestCase.test_large_update",
+        "test.test_hashlib.HashLibTestCase.test_name_attribute",
+        "test.test_hashlib.HashLibTestCase.test_readonly_types",
+        "test.test_hashlib.HashLibTestCase.test_shakes_invalid_digest_length",
+        "test.test_hashlib.HashLibTestCase.test_threaded_hashing_fast",
+        "test.test_hashlib.HashLibTestCase.test_threaded_hashing_slow",
+        "test.test_hashlib.HashLibTestCase.test_usedforsecurity_false",
+        "test.test_hashlib.HashLibTestCase.test_usedforsecurity_true"
+      ]
+    },
+    {
+      "id": "managed-import-specialization",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These tests inspect CPython bytecode specialization opargs and process-wide builtins dictionary replacement guards. IronPython covers ordinary builtin rebinding and dynamic lookup through DLR call sites rather than CPython's adaptive interpreter state.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_dynamic.RebindBuiltinsTests.test_cannot_replace_builtins_dict_between_calls",
+        "test.test_dynamic.RebindBuiltinsTests.test_cannot_replace_builtins_dict_while_active",
+        "test.test_dynamic.RebindBuiltinsTests.test_load_global_specialization_failure_keeps_oparg"
+      ]
+    },
+    {
+      "id": "managed-regex-translation",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "Python 3.15 emits atomic regex groups and possessive quantifiers that .NET does not parse. IronPython translates them to equivalent non-capturing groups for execution, preserving glob/fnmatch matching while a few tests compare the platform-specific translated string.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_fnmatch.FnmatchTestCase.test_warnings",
+        "test.test_fnmatch.TranslateTestCase.test_translate",
+        "test.test_fnmatch.TranslateTestCase.test_translate_expressions"
+      ]
+    },
+    {
+      "id": "managed-warning-frame-attribution",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "These cases validate warnings.warn stacklevel attribution through partial and context-manager call chains. DLR native-to-managed invocation frames do not map one-to-one to CPython frames, although warning category, value, and user-facing behavior are preserved.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_contextlib.TestExitStack.test_exit_exception_traceback",
+        "test.test_contextlib_async.TestAsyncExitStack.test_exit_exception_traceback",
+        "test.test_gettext.GNUTranslationsClassPluralFormsTestCase.test_plural_context_forms",
+        "test.test_gettext.GNUTranslationsClassPluralFormsTestCase.test_plural_context_forms_null_translations",
+        "test.test_gettext.GNUTranslationsClassPluralFormsTestCase.test_plural_wrong_context_forms",
+        "test.test_gettext.GNUTranslationsPluralFormsTestCase.test_plural_context_forms",
+        "test.test_gettext.GNUTranslationsPluralFormsTestCase.test_plural_wrong_context_forms",
+        "test.test_gettext.GNUTranslationsWithDomainPluralFormsTestCase.test_plural_context_forms",
+        "test.test_gettext.GNUTranslationsWithDomainPluralFormsTestCase.test_plural_context_forms_wrong_domain",
+        "test.test_gettext.GNUTranslationsWithDomainPluralFormsTestCase.test_plural_forms",
+        "test.test_gettext.GNUTranslationsWithDomainPluralFormsTestCase.test_plural_forms_wrong_domain",
+        "test.test_gettext.GNUTranslationsWithDomainPluralFormsTestCase.test_plural_wrong_context_forms"
+      ]
+    },
+    {
+      "id": "managed-datetime-subinterpreter-initialization",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "This test coordinates concurrent initialization of CPython's shared datetime extension module across isolated subinterpreters. IronPython uses isolated DLR contexts and does not run CPython's extension-module initialization path.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.datetimetester.ExtensionModuleTests.test_concurrent_initialization_subinterpreter"
+      ]
+    },
+    {
+      "id": "managed-frozen-import-fixtures",
+      "category": "cpython-c-api",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#16.6",
+      "reason": "These cases switch CPython's native frozen-module flag between parent and submodule imports. IronPython's managed importer preserves the imported objects and package relationship, while its module specs use managed loaders rather than the native FrozenImporter fixture state.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_frozen.TestFrozen.test_frozen_submodule_in_unfrozen_package",
+        "test.test_frozen.TestFrozen.test_unfrozen_submodule_in_frozen_package"
+      ]
+    },
+    {
+      "id": "managed-legacy-percent-format-diagnostics",
+      "category": "cpython-internal",
+      "owner": "slobber",
+      "linkedIssue": "openspec:python-315-support#19.2",
+      "reason": "The managed percent-format implementation accepts and rejects the same format strings but reports stray and unsupported conversion errors with its existing DLR diagnostic positions and wording.",
+      "reviewDate": "2026-12-31",
+      "tests": [
+        "test.test_format.FormatTest.test_bytes_and_bytearray_format",
+        "test.test_format.FormatTest.test_common_format",
+        "test.test_format.FormatTest.test_str_format"
       ]
     }
   ]

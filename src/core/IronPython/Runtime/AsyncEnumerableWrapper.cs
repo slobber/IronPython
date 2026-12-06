@@ -60,9 +60,13 @@ namespace IronPython.Runtime {
         public AsyncEnumeratorAwaitable<T> __iter__() => this;
 
         [LightThrowing]
+        public object send(object? value) => __next__();
+
+        [LightThrowing]
         public object __next__() {
             var task = _moveNextTask ??= _enumerator.MoveNextAsync().AsTask();
             if (!task.IsCompleted) return (Task)task;  // yield Task to runner
+            if (task.IsCanceled || task.IsFaulted) return task;
             bool hasNext = task.GetAwaiter().GetResult();
             _moveNextTask = null;  // reset for next call
             if (!hasNext) {

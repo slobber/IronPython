@@ -656,7 +656,7 @@ namespace IronPython.Modules {
             return MathUtils.ErfComplement(v0);
         }
 
-        public static object factorial(double v0) {
+        private static object factorial(double v0) {
             throw PythonOps.TypeError(
                 "factorial() only accepts integral values");
         }

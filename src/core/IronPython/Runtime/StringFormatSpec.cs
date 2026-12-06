@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Diagnostics;
 
@@ -30,17 +31,24 @@ namespace IronPython.Runtime {
     /// </summary>
     internal class StringFormatSpec {
         internal readonly char? Fill, Alignment, Sign, Type;
+        internal readonly string FillText;
         internal readonly int? Width, Precision;
         internal readonly bool AlternateForm, ThousandsComma, ThousandsUnderscore;
+        internal readonly bool NegativeZeroCoercion;
+        internal readonly bool FractionalComma, FractionalUnderscore;
         internal readonly bool IsEmpty;
 
-        private StringFormatSpec(char? fill, char? alignment, char? sign, int? width, bool thousandsComma, bool thousandsUnderscore, int? precision, char? type, bool alternateForm, bool isEmpty) {
+        private StringFormatSpec(char? fill, string fillText, char? alignment, char? sign, int? width, bool thousandsComma, bool thousandsUnderscore, bool negativeZeroCoercion, bool fractionalComma, bool fractionalUnderscore, int? precision, char? type, bool alternateForm, bool isEmpty) {
             Fill = fill;
+            FillText = fillText;
             Alignment = alignment;
             Sign = sign;
             Width = width;
             ThousandsComma = thousandsComma;
             ThousandsUnderscore = thousandsUnderscore;
+            NegativeZeroCoercion = negativeZeroCoercion;
+            FractionalComma = fractionalComma;
+            FractionalUnderscore = fractionalUnderscore;
             Precision = precision;
             Type = type;
             AlternateForm = alternateForm;
@@ -52,19 +60,32 @@ namespace IronPython.Runtime {
         /// <summary>
         /// Parses a format spec and returns a new StringFormatSpec object.
         /// </summary>
-        internal static StringFormatSpec/*!*/ FromString(string/*!*/ formatSpec) {
+        internal static StringFormatSpec/*!*/ FromString(
+            string/*!*/ formatSpec,
+            string objectType = null) {
             Assert.NotNull(formatSpec);
 
             char? fill = null, sign = null, align = null, type = null;
+            string fillText = " ";
             int? width = null, precision = null;
             bool alternateForm = false, thousandsComma = false;
+            bool negativeZeroCoercion = false;
             bool thousandsUnderscore = false;
+            bool fractionalComma = false, fractionalUnderscore = false;
             bool isEmpty = formatSpec.Length == 0;
 
             int curOffset = 0;
             // check 2nd character for alignment first, then 1st character
-            if (formatSpec.Length >= 2 && IsAlignment(formatSpec[1])) {
+            if (formatSpec.Length >= 3
+                && char.IsHighSurrogate(formatSpec[0])
+                && char.IsLowSurrogate(formatSpec[1])
+                && IsAlignment(formatSpec[2])) {
+                fillText = formatSpec.Substring(0, 2);
+                align = formatSpec[2];
+                curOffset = 3;
+            } else if (formatSpec.Length >= 2 && IsAlignment(formatSpec[1])) {
                 fill = formatSpec[0];
+                fillText = formatSpec.Substring(0, 1);
                 align = formatSpec[1];
                 curOffset = 2;
             } else if (formatSpec.Length >= 1 && IsAlignment(formatSpec[0])) {
@@ -80,6 +101,12 @@ namespace IronPython.Runtime {
                 sign = formatSpec[curOffset++];
             }
 
+            if (curOffset != formatSpec.Length
+                && formatSpec[curOffset] == 'z') {
+                negativeZeroCoercion = true;
+                curOffset++;
+            }
+
             // include 0b, 0x, etc...
             if (curOffset != formatSpec.Length &&
                 formatSpec[curOffset] == '#') {
@@ -90,11 +117,20 @@ namespace IronPython.Runtime {
             // zero padding
             if (curOffset != formatSpec.Length &&
                 formatSpec[curOffset] == '0') {
-                if (align == null) {
-                    align = '=';
+                if (curOffset + 1 < formatSpec.Length
+                    && char.IsDigit(formatSpec[curOffset + 1])) {
+                    if (align == null) {
+                        align = '=';
+                    }
+                    if (fill is null && fillText == " ") {
+                        fill = '0';
+                        fillText = "0";
+                    }
+                    curOffset++;
+                } else {
+                    width = 0;
+                    curOffset++;
                 }
-                fill ??= '0';
-                curOffset++;
             }
 
             // read width
@@ -125,15 +161,30 @@ namespace IronPython.Runtime {
                 formatSpec[curOffset] == '.') {
                 curOffset++;
 
-                if (curOffset == formatSpec.Length ||
-                    !char.IsDigit(formatSpec[curOffset])) {
+                if (curOffset != formatSpec.Length
+                    && char.IsDigit(formatSpec[curOffset])) {
+                    try {
+                        precision = ParseInt(formatSpec, ref curOffset);
+                    } catch (OverflowException) {
+                        throw PythonOps.ValueError("Too many decimal digits in format string");
+                    }
+                } else if (curOffset == formatSpec.Length
+                    || formatSpec[curOffset] is not '_' and not ',') {
                     throw PythonOps.ValueError("Format specifier missing precision");
                 }
 
-                try {
-                    precision = ParseInt(formatSpec, ref curOffset);
-                } catch (OverflowException) {
-                    throw PythonOps.ValueError("Too many decimal digits in format string");
+                while (curOffset != formatSpec.Length
+                    && formatSpec[curOffset] is '_' or ',') {
+                    if (fractionalComma || fractionalUnderscore) {
+                        throw PythonOps.ValueError(
+                            "Cannot specify both ',' and '_'.");
+                    }
+                    if (formatSpec[curOffset] == ',') {
+                        fractionalComma = true;
+                    } else {
+                        fractionalUnderscore = true;
+                    }
+                    curOffset++;
                 }
             }
 
@@ -183,16 +234,34 @@ namespace IronPython.Runtime {
             }
 
             if (curOffset != formatSpec.Length) {
-                throw PythonOps.ValueError("Invalid format specifier '{0}'", formatSpec);
+                throw InvalidFormatSpecifier(formatSpec, objectType);
+            }
+
+            if (negativeZeroCoercion
+                && type is not ('e' or 'E' or 'f' or 'F' or 'g' or 'G' or '%')) {
+                throw PythonOps.ValueError(
+                    "Negative zero coercion (z) not allowed");
+            }
+
+            if ((fractionalComma || fractionalUnderscore)
+                && type is not ('e' or 'E' or 'f' or 'F' or 'g' or 'G' or '%')) {
+                throw PythonOps.ValueError(
+                    "Cannot specify '{0}' with '{1}'.",
+                    fractionalComma ? ',' : '_',
+                    type);
             }
 
             return new StringFormatSpec(
-                fill,
+                fill ?? (fillText.Length == 2 ? '\0' : null),
+                fillText,
                 align,
                 sign,
                 width,
                 thousandsComma,
                 thousandsUnderscore,
+                negativeZeroCoercion,
+                fractionalComma,
+                fractionalUnderscore,
                 precision,
                 type,
                 alternateForm,
@@ -202,6 +271,19 @@ namespace IronPython.Runtime {
             static bool IsAlignment(char c) => c is '<' or '>' or '=' or '^';
         }
 
+        private static Exception InvalidFormatSpecifier(
+            string formatSpec,
+            string objectType) {
+            return objectType is null
+                ? PythonOps.ValueError(
+                    "Invalid format specifier '{0}'",
+                    formatSpec)
+                : PythonOps.ValueError(
+                    "Invalid format specifier '{0}' for object of type '{1}'",
+                    formatSpec,
+                    objectType);
+        }
+
         internal string/*!*/ AlignText(string/*!*/ text) {
             Assert.NotNull(text);
 
@@ -209,7 +291,6 @@ namespace IronPython.Runtime {
                 int width = Width.Value;
 
                 if (text.Length < width) {
-                    char fill = Fill ?? ' ';
                     int headerLen = 0, footerLen = 0;
                     int fillLength = width - text.Length;
 
@@ -227,11 +308,14 @@ namespace IronPython.Runtime {
                     }
 
                     if (headerLen != 0) {
-                        text = new string(fill, headerLen) + text;
+                        text = string.Concat(
+                            Enumerable.Repeat(FillText, headerLen))
+                            + text;
                     }
 
                     if (footerLen != 0) {
-                        text = text + new string(fill, footerLen);
+                        text += string.Concat(
+                            Enumerable.Repeat(FillText, footerLen));
                     }
                 }
             }
@@ -248,7 +332,6 @@ namespace IronPython.Runtime {
                 int width = Width.Value;
 
                 if (text.Length < width) {
-                    char fill = Fill ?? ' ';
                     int headerLen = 0, footerLen = 0;
                     int fillLength = width - text.Length;
 
@@ -280,10 +363,12 @@ namespace IronPython.Runtime {
 
                     if (headerLen != 0) {
                         string ssign = sign.HasValue ? sign.Value.ToString() : "";
-                        if (fill == ' ') {
-                            text = ssign + new string(fill, headerLen) + type + text;
+                        string padding = string.Concat(
+                            Enumerable.Repeat(FillText, headerLen));
+                        if (FillText == " ") {
+                            text = ssign + padding + type + text;
                         } else {
-                            text = ssign + type + new string(fill, headerLen) + text;
+                            text = ssign + type + padding + text;
                         }
                     } else {
                         if (sign != null) {
@@ -295,7 +380,8 @@ namespace IronPython.Runtime {
                     }
 
                     if (footerLen != 0) {
-                        text = text + new string(fill, footerLen);
+                        text += string.Concat(
+                            Enumerable.Repeat(FillText, footerLen));
                     }
                 } else {
                     text = FinishText(text, sign, type);

@@ -40,7 +40,6 @@ duplicate test patterns.
 
 - Zero unexplained failures
 - Zero unexplained skips
-- Deterministic source-generator output
 - `net10.0` and `net11.0` pass
 - Windows/Linux x64 and arm64 pass
 - macOS arm64 passes

@@ -39,7 +39,9 @@ namespace IronPython.Runtime.Types {
                 return dictionary.TryGetValue(key, out value);
             }
 
-            string? name = key as string ?? (key as Extensible<string>)?.Value;
+            string? name = key as string
+                ?? (key as Extensible<string>)?.Value
+                ?? (key as ExtensibleString)?.Value;
             if (name is not null && type!.TryLookupSlot(context, name, out PythonTypeSlot slot)) {
                 value = slot is PythonTypeUserDescriptorSlot dts ? dts.Value : slot;
                 return true;
@@ -56,6 +58,10 @@ namespace IronPython.Runtime.Types {
         internal MappingProxy(CodeContext context, PythonType/*!*/ dt) {
             Debug.Assert(dt != null);
             type = dt;
+        }
+
+        public MappingProxy([NotNone] PythonDictionary dict) {
+            dictionary = dict;
         }
 
         public MappingProxy(CodeContext context, [NotNone] object value) {
@@ -82,6 +88,9 @@ namespace IronPython.Runtime.Types {
             => PythonOps.Length(GetMapping(context));
 
         public bool __contains__(CodeContext/*!*/ context, object? value) {
+            if (type is not null) {
+                return TryGetValue(context, value, out _);
+            }
             return PythonTypeOps.TryInvokeBinaryOperator(
                     context,
                     GetMapping(context),
@@ -92,6 +101,12 @@ namespace IronPython.Runtime.Types {
         }
 
         public object? __getitem__(CodeContext context, object? key) {
+            if (type is not null) {
+                if (TryGetValue(context, key, out object? value)) {
+                    return value;
+                }
+                throw PythonOps.KeyError(key);
+            }
             object mapping = GetMapping(context);
             if (PythonOps.TryGetBoundAttr(
                     context,
@@ -124,6 +139,9 @@ namespace IronPython.Runtime.Types {
         }
 
         public object? get(CodeContext/*!*/ context, object? k, object? d = null) {
+            if (type is not null) {
+                return TryGetValue(context, k, out object? value) ? value : d;
+            }
             object mapping = GetMapping(context);
             if (PythonOps.TryGetBoundAttr(
                     context,
@@ -244,6 +262,15 @@ namespace IronPython.Runtime.Types {
                 && !ReferenceEquals(result, NotImplementedType.Value)) {
                 return result!;
             }
+            if (PythonTypeOps.TryInvokeBinaryOperator(
+                    context,
+                    value,
+                    GetMapping(context),
+                    "__ror__",
+                    out result)
+                && !ReferenceEquals(result, NotImplementedType.Value)) {
+                return result!;
+            }
             throw PythonOps.TypeError(
                 "unsupported operand type(s) for |: 'mappingproxy' and '{0}'",
                 PythonOps.GetPythonTypeName(other));
@@ -262,9 +289,7 @@ namespace IronPython.Runtime.Types {
                 && !ReferenceEquals(result, NotImplementedType.Value)) {
                 return result!;
             }
-            throw PythonOps.TypeError(
-                "unsupported operand type(s) for |: '{0}' and 'mappingproxy'",
-                PythonOps.GetPythonTypeName(other));
+            return NotImplementedType.Value;
         }
 
         public object __ior__(CodeContext context, object? other) {
@@ -275,6 +300,9 @@ namespace IronPython.Runtime.Types {
 
         public object __iter__(CodeContext context) {
             object mapping = GetMapping(context);
+            if (mapping is PythonDictionary dictionary) {
+                return dictionary.__iter__();
+            }
             if (PythonTypeOps.TryInvokeUnaryOperator(
                     context,
                     mapping,
@@ -298,10 +326,13 @@ namespace IronPython.Runtime.Types {
         }
 
         public static GenericAlias __class_getitem__(
-            [NotNone] PythonTuple parameters) {
+            [NotNone] object parameters) {
+            object?[] arguments = parameters is PythonTuple tuple
+                ? tuple.ToArray()
+                : new[] { parameters };
             return new GenericAlias(
                 DynamicHelpers.GetPythonTypeFromType(typeof(MappingProxy)),
-                parameters.ToArray());
+                arguments);
         }
 
         public object __lt__(CodeContext context, object? other)

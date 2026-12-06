@@ -17,9 +17,19 @@ namespace IronPython.Runtime {
         // TODO: integrate with PythonStruct
 
         public const string ValidByteorder = "@=<>!";
-        public const string ValidCodes = "xcbB?uhHiIlLqQnNfdspPrR";
+        public const string ValidCodes = "xcbB?uhHiIlLqQnNfedsFDpPrR";
 
         public static bool TryDecomposeTypecode(string format, out char byteorder, out char code) {
+            if (format == "Zf") {
+                byteorder = '@';
+                code = 'F';
+                return true;
+            }
+            if (format == "Zd") {
+                byteorder = '@';
+                code = 'D';
+                return true;
+            }
             if (format.Length == 0 || format.Length > 2) {
                 byteorder = code = default;
                 return false;
@@ -46,7 +56,7 @@ namespace IronPython.Runtime {
             => typecode == 'B' || typecode == 'b' || typecode == 'c';
 
         public static bool IsFloatCode(char typecode)
-            => typecode == 'f' || typecode == 'd';
+            => typecode is 'e' or 'f' or 'd' or 'F' or 'D';
 
         public static bool IsCLong32Bit { get; }
             = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || IntPtr.Size == 4;
@@ -59,16 +69,19 @@ namespace IronPython.Runtime {
                 case 'B': // unsigned byte
                     return 1;
                 case 'u': // unicode char
-                case 'w': // wide unicode char
                 case 'h': // signed short
                 case 'H': // unsigned short
+                case 'e': // half float
                     return 2;
+                case 'w': // wide unicode char
+                    return 4;
                 case 'i': // signed int
                 case 'I': // unsigned int
                 case 'f': // float
+                    return 4;
                 case 'n': // signed index
                 case 'N': // unsigned index
-                    return 4;
+                    return IntPtr.Size;
                 case 'l': // signed long
                 case 'L': // unsigned long
                     return IsCLong32Bit ? 4 : 8;
@@ -76,6 +89,10 @@ namespace IronPython.Runtime {
                 case 'Q': // unsigned long long
                 case 'd': // double
                     return 8;
+                case 'F': // complex64
+                    return 8;
+                case 'D': // complex128
+                    return 16;
                 case 's': // char pointer (C-style string)
                 case 'p': // char pointer (Pascal-style string)
                 case 'P': // void pointer
@@ -108,12 +125,20 @@ namespace IronPython.Runtime {
                     result = MemoryMarshal.Read<ushort>(bytes);
                     return true;
                 case 'i':
-                case 'n':
                     result = MemoryMarshal.Read<int>(bytes);
                     return true;
                 case 'I':
-                case 'N':
                     result = MemoryMarshal.Read<uint>(bytes);
+                    return true;
+                case 'n':
+                    result = IntPtr.Size == 4
+                        ? MemoryMarshal.Read<int>(bytes)
+                        : MemoryMarshal.Read<long>(bytes);
+                    return true;
+                case 'N':
+                    result = IntPtr.Size == 4
+                        ? MemoryMarshal.Read<uint>(bytes)
+                        : MemoryMarshal.Read<ulong>(bytes);
                     return true;
                 case 'l':
                     if (IsCLong32Bit) goto case 'i';
@@ -130,8 +155,22 @@ namespace IronPython.Runtime {
                 case 'f':
                     result = MemoryMarshal.Read<float>(bytes);
                     return true;
+                case 'e':
+                    result = (double)BitConverter.UInt16BitsToHalf(
+                        MemoryMarshal.Read<ushort>(bytes));
+                    return true;
                 case 'd':
                     result = MemoryMarshal.Read<double>(bytes);
+                    return true;
+                case 'F':
+                    result = new System.Numerics.Complex(
+                        MemoryMarshal.Read<float>(bytes),
+                        MemoryMarshal.Read<float>(bytes.Slice(sizeof(float))));
+                    return true;
+                case 'D':
+                    result = new System.Numerics.Complex(
+                        MemoryMarshal.Read<double>(bytes),
+                        MemoryMarshal.Read<double>(bytes.Slice(sizeof(double))));
                     return true;
                 case 'P':
                     if (UIntPtr.Size == 4) goto case 'I';
@@ -170,13 +209,25 @@ namespace IronPython.Runtime {
                     var ushortVal = Convert.ToUInt16(obj);
                     return MemoryMarshal.TryWrite(dest, ref ushortVal);
                 case 'i':
-                case 'n':
                     var intVal = Convert.ToInt32(obj);
                     return MemoryMarshal.TryWrite(dest, ref intVal);
                 case 'I':
-                case 'N':
                     var uintVal = Convert.ToUInt32(obj);
                     return MemoryMarshal.TryWrite(dest, ref uintVal);
+                case 'n':
+                    if (IntPtr.Size == 4) {
+                        var iptr32Val = Convert.ToInt32(obj);
+                        return MemoryMarshal.TryWrite(dest, ref iptr32Val);
+                    }
+                    var iptr64Val = Convert.ToInt64(obj);
+                    return MemoryMarshal.TryWrite(dest, ref iptr64Val);
+                case 'N':
+                    if (IntPtr.Size == 4) {
+                        var uptr32Val = Convert.ToUInt32(obj);
+                        return MemoryMarshal.TryWrite(dest, ref uptr32Val);
+                    }
+                    var uptr64Val = Convert.ToUInt64(obj);
+                    return MemoryMarshal.TryWrite(dest, ref uptr64Val);
                 case 'l':
                     if (IsCLong32Bit) goto case 'i';
                     else goto case 'q';
@@ -192,9 +243,29 @@ namespace IronPython.Runtime {
                 case 'f':
                     var singleVal = Convert.ToSingle(obj);
                     return MemoryMarshal.TryWrite(dest, ref singleVal);
+                case 'e':
+                    ushort halfBits = BitConverter.HalfToUInt16Bits(
+                        (Half)Convert.ToDouble(obj));
+                    return MemoryMarshal.TryWrite(dest, ref halfBits);
                 case 'd':
                     var doubleVal = Convert.ToDouble(obj);
                     return MemoryMarshal.TryWrite(dest, ref doubleVal);
+                case 'F':
+                    var complex64 = (System.Numerics.Complex)obj;
+                    float real32 = (float)complex64.Real;
+                    float imag32 = (float)complex64.Imaginary;
+                    return MemoryMarshal.TryWrite(dest, ref real32)
+                        && MemoryMarshal.TryWrite(
+                            dest.Slice(sizeof(float)),
+                            ref imag32);
+                case 'D':
+                    var complex128 = (System.Numerics.Complex)obj;
+                    double real64 = complex128.Real;
+                    double imag64 = complex128.Imaginary;
+                    return MemoryMarshal.TryWrite(dest, ref real64)
+                        && MemoryMarshal.TryWrite(
+                            dest.Slice(sizeof(double)),
+                            ref imag64);
                 case 'P':
                     var bi = (BigInteger)obj;
                     if (UIntPtr.Size == 4) {
@@ -252,15 +323,19 @@ namespace IronPython.Runtime {
                     maxValue = ushort.MaxValue;
                     break;
                 case 'i': // signed int
-                case 'n': // signed index
                     minValue = int.MinValue;
                     maxValue = int.MaxValue;
                     break;
                 case 'I': // unsigned int
-                case 'N': // unsigned index
                     minValue = uint.MinValue;
                     maxValue = uint.MaxValue;
                     break;
+                case 'n': // signed index
+                    if (IntPtr.Size == 4) goto case 'i';
+                    goto case 'q';
+                case 'N': // unsigned index
+                    if (IntPtr.Size == 4) goto case 'I';
+                    goto case 'Q';
                 case 'l': // signed long
                     if (IsCLong32Bit) goto case 'i';
                     else goto case 'q';

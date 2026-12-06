@@ -625,10 +625,13 @@ namespace IronPython.Compiler {
             // by this visitor instead of being reduced again by ReduceExtensions().
             var reduced = node.Reduce();
             if (reduced == node) {
-                throw new InvalidOperationException("node must be reducible");
+                throw new InvalidOperationException(
+                    $"{node.GetType().FullName} ({node.NodeType}) must be reducible");
             }
             return Visit(reduced);
         }
+
+
 
         private Expression VisitYield(YieldExpression node) {
             var value = Visit(node.Value);

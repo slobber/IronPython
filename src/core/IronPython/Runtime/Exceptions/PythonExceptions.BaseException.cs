@@ -71,7 +71,7 @@ namespace IronPython.Runtime.Exceptions {
             private BaseException? _cause;
             private BaseException? _context;
             private TraceBack? _traceback;
-            private bool _tracebackSet;
+            private bool _tracebackClearedByUser;
 
             public static string __doc__ = "Common base class for all non-exit exceptions.";
 
@@ -167,14 +167,18 @@ namespace IronPython.Runtime.Exceptions {
                         || PythonOps.IsSubClass(_type, PythonExceptions.AttributeError)) {
                         return GetDiagnosticValue("name");
                     }
+                    if (_dict != null && _dict.TryGetValue("name", out object? value)) {
+                        return value;
+                    }
                     throw PythonOps.AttributeError("name");
                 }
                 set {
-                    if (!PythonOps.IsSubClass(_type, PythonExceptions.NameError)
-                        && !PythonOps.IsSubClass(_type, PythonExceptions.AttributeError)) {
-                        throw PythonOps.AttributeError("name");
+                    if (PythonOps.IsSubClass(_type, PythonExceptions.NameError)
+                        || PythonOps.IsSubClass(_type, PythonExceptions.AttributeError)) {
+                        SetDiagnosticValue("name", value!);
+                    } else {
+                        SetMemberAfter("name", value);
                     }
-                    SetDiagnosticValue("name", value!);
                 }
             }
 
@@ -336,7 +340,7 @@ namespace IronPython.Runtime.Exceptions {
             }
 
             public object with_traceback(TraceBack? tb) {
-                Traceback = tb;
+                SetTracebackFromUser(tb);
                 return this;
             }
 
@@ -514,10 +518,23 @@ namespace IronPython.Runtime.Exceptions {
 
             internal BaseException? Context {
                 get => _context ?? Cause;
-                set => _context = value;
+                set {
+                    _context = value;
+                    ContextWasSet = true;
+                }
             }
 
             internal BaseException? RawContext => _context;
+            internal bool ContextWasSet { get; private set; }
+
+            internal void MarkContextSet() {
+                ContextWasSet = true;
+            }
+
+            private void SetTracebackFromUser(TraceBack? traceback) {
+                _traceback = traceback;
+                _tracebackClearedByUser = traceback is null;
+            }
 
             internal bool SuppressContext { get; set; }
 
@@ -565,18 +582,28 @@ namespace IronPython.Runtime.Exceptions {
 
             internal TraceBack? Traceback {
                 get {
-                    if (!_tracebackSet && _traceback == null) {
+                    if (_traceback is null && !_tracebackClearedByUser) {
                         var clrException = GetClrException();
                         var frames = clrException.GetFrameList();
-                        if (frames != null) {
-                            Traceback = PythonOps.CreateTraceBack(clrException, frames, null, frames.Count);
+                        TraceBack? traceback = null;
+                        if (frames is { Count: > 0 }) {
+                            traceback = PythonOps.CreateTraceBack(
+                                clrException,
+                                frames,
+                                null,
+                                frames.Count);
+                        }
+                        traceback ??= PythonOps.CreateTraceBack(clrException);
+                        traceback ??= PythonOps.GetCurrentExceptionTraceBack(
+                            clrException);
+                        if (traceback is not null) {
+                            Traceback = traceback;
                         }
                     }
                     return _traceback;
                 }
                 set {
                     _traceback = value;
-                    _tracebackSet = true;
                 }
             }
 
@@ -586,9 +613,9 @@ namespace IronPython.Runtime.Exceptions {
             [SpecialName, PropertyMethod]
             public void Set__traceback__([AllowNull] object value) {
                 if (value is null) {
-                    Traceback = null;
+                    SetTracebackFromUser(null);
                 } else if (value is TraceBack traceback) {
-                    Traceback = traceback;
+                    SetTracebackFromUser(traceback);
                 } else {
                     throw PythonOps.TypeError(
                         "__traceback__ must be a traceback or None");
@@ -666,10 +693,10 @@ namespace IronPython.Runtime.Exceptions {
 
             internal Exception CreateClrExceptionWithCause(BaseException? cause, BaseException? context, bool suppressContext) {
                 _cause = cause;
-                _context = context;
+                Context = context;
                 SuppressContext = suppressContext;
                 _traceback = null;
-                _tracebackSet = false;
+                _tracebackClearedByUser = false;
 
                 if (cause != null) {
                     return GetClrException(cause.GetClrException());

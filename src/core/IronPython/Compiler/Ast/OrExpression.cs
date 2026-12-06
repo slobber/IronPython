@@ -5,7 +5,6 @@
 #nullable enable
 
 using System;
-using Microsoft.Scripting;
 using Microsoft.Scripting.Actions;
 using Microsoft.Scripting.Utils;
 
@@ -20,9 +19,8 @@ namespace IronPython.Compiler.Ast {
 
             Left = left;
             Right = right;
-            int start = Math.Min(left.StartIndex, right.StartIndex);
-            int end = Math.Max(left.EndIndex, right.EndIndex);
-            IndexSpan = new IndexSpan(start, end - start);
+            StartIndex = left.StartIndex;
+            EndIndex = right.EndIndex;
         }
 
         public Expression Left { get; }

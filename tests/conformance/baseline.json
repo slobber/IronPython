@@ -3,15 +3,8 @@
     "tag": "v3.15.2",
     "commit": "5e58eaad7c58df58dfa8ea549c87996e01dd1077"
   },
-  "compilerInputs": {
-    "grammar": {
-      "path": "src/compiler/cpython/3.15.2/python.gram",
-      "sha256": "36722C947A268326F585C12C1BE2B7BE62CB8034AD0CCEBC85807B41795A30E6"
-    },
-    "asdl": {
-      "path": "src/compiler/cpython/3.15.2/Python.asdl",
-      "sha256": "9C267C7FDBD0523BF99B8817E8EECCAEAAA2CF4A1828511820FF0AADA0A775CC"
-    }
+  "pyright": {
+    "commit": "2981f9f1ce41be5c15667da1f7a3cfda4f245089"
   },
   "standardLibrary": {
     "repository": "../IronPython.StdLib",

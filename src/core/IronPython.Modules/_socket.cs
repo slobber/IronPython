@@ -37,6 +37,18 @@ namespace IronPython.Modules {
         private static readonly object _defaultBufsizeKey = new object();
         private const int DefaultBufferSize = 8192;
 
+        [Documentation("close(fd) -> None\n\nClose the socket represented by a file descriptor.")]
+        public static void close(long fd) {
+            System.Net.Sockets.Socket? netSocket = PythonSocket.socket.HandleToSocket(fd);
+            if (netSocket is null) {
+                throw PythonExceptions.CreateThrowable(
+                    error,
+                    PythonErrno.EBADF,
+                    "Socket is closed");
+            }
+            netSocket.Close();
+        }
+
         [SpecialName]
         public static void PerformModuleReload(PythonContext/*!*/ context, PythonDictionary/*!*/ dict) {
             if (!context.HasModuleState(_defaultTimeoutKey)) {
@@ -47,7 +59,8 @@ namespace IronPython.Modules {
 
             context.EnsureModuleException("socketherror", error, dict, "herror", "socket");
             context.EnsureModuleException("socketgaierror", error, dict, "gaierror", "socket");
-            context.EnsureModuleException("sockettimeout", error, dict, "timeout", "socket");
+            context.SetModuleState("sockettimeout", PythonExceptions.TimeoutError);
+            dict["timeout"] = PythonExceptions.TimeoutError;
         }
 
         public static PythonType error => PythonExceptions.OSError;
@@ -242,6 +255,15 @@ namespace IronPython.Modules {
 
             [Documentation("close() -> None\n\nClose the socket. It cannot be used after being closed.")]
             public void close() {
+                if (_socket == null) {
+                    return;
+                }
+                if (_referenceCount == 1 && _socket.SafeHandle.IsClosed) {
+                    throw PythonExceptions.CreateThrowable(
+                        error,
+                        PythonErrno.EBADF,
+                        "Socket is closed");
+                }
                 var refs = System.Threading.Interlocked.Decrement(ref _referenceCount);
 
                 // Don't actually close the socket if other file objects are
@@ -331,7 +353,9 @@ namespace IronPython.Modules {
 
             public long detach() {
                 var fd = fileno();
-                _socket = null!; // TODO: this is wrong, no null checks on _socket anywhere!
+                _socket = null!;
+                _closed = true;
+                _referenceCount = 0;
                 return fd;
             }
 
@@ -435,6 +459,7 @@ namespace IronPython.Modules {
                 + "recv() returns immediately with zero bytes when the connection is closed."
                 )]
             public Bytes recv(int bufsize, int flags = 0) {
+                CheckOpen();
                 if (bufsize < 0) throw PythonOps.ValueError($"negative buffersize in {nameof(recv)}");
 
                 var buffer = ArrayPool.Rent(bufsize);
@@ -597,10 +622,12 @@ namespace IronPython.Modules {
                 + "had room to buffer your data for a network send"
                 )]
             public int send([NotNone] Bytes data, int flags = 0) {
+                CheckOpen();
                 return sendWorker(data.UnsafeByteArray, flags);
             }
 
             public int send([NotNone] IBufferProtocol data, int flags = 0) {
+                CheckOpen();
                 using IPythonBuffer buffer = data.GetBuffer();
                 return sendWorker(buffer.AsUnsafeArray() ?? buffer.ToArray(), flags);
             }
@@ -610,6 +637,15 @@ namespace IronPython.Modules {
                     return _socket.Send(buffer, (SocketFlags)flags);
                 } catch (Exception e) {
                     throw MakeException(_context, e);
+                }
+            }
+
+            private void CheckOpen() {
+                if (_closed || _socket is null) {
+                    throw PythonExceptions.CreateThrowable(
+                        error,
+                        PythonErrno.EBADF,
+                        "Socket is closed");
                 }
             }
 
@@ -716,6 +752,14 @@ namespace IronPython.Modules {
                 }
             }
 
+            public int getblocking() {
+                try {
+                    return _socket.Blocking ? 1 : 0;
+                } catch (Exception e) {
+                    throw MakeException(_context, e);
+                }
+            }
+
             [Documentation("settimeout(value) -> None\n\n"
                 + "Set a timeout on blocking socket methods. value may be either None or a\n"
                 + "non-negative float, with one of the following meanings:\n"
@@ -779,7 +823,31 @@ namespace IronPython.Modules {
                 + "an integer or a string containing a binary structure. The caller is responsible\n"
                 + "for properly encoding the byte string."
                 )]
-            public void setsockopt(int optionLevel, int optionName, object? value) {
+            public void setsockopt([NotNone] params object?[] args) {
+                if (args.Length < 3) {
+                    throw PythonOps.TypeError(
+                        "setsockopt() takes at least 3 arguments");
+                }
+                if (args.Length > 4) {
+                    throw PythonOps.TypeError(
+                        "setsockopt() takes at most 4 arguments");
+                }
+
+                int optionLevel = ToSocketOptionInt32(args[0]!);
+                int optionName = ToSocketOptionInt32(args[1]!);
+                object? value = args[2];
+                if (value is null) {
+                    if (args.Length != 4) {
+                        throw PythonOps.TypeError(
+                            "setsockopt() requires 4 arguments when the third argument is None");
+                    }
+                    return;
+                }
+                if (args.Length == 4) {
+                    throw PythonOps.TypeError(
+                        "setsockopt() only takes 4 arguments when the third argument is None");
+                }
+
                 SocketOptionLevel level = (SocketOptionLevel)Enum.ToObject(typeof(SocketOptionLevel), optionLevel);
                 if (!Enum.IsDefined(typeof(SocketOptionLevel), level)) {
                     throw MakeException(_context, new SocketException((int)SocketError.InvalidArgument));
@@ -795,6 +863,14 @@ namespace IronPython.Modules {
                         _socket.SetSocketOption(level, name, intValue);
                         return;
                     }
+                    if (value is BigInteger bigValue) {
+                        if (bigValue < int.MinValue || bigValue > uint.MaxValue) {
+                            throw PythonOps.OverflowError(
+                                "Python int too large to convert to C int");
+                        }
+                        _socket.SetSocketOption(level, name, (int)bigValue);
+                        return;
+                    }
 
                     if (value is IBufferProtocol bp) {
                         using IPythonBuffer buf = bp.GetBuffer();
@@ -802,10 +878,21 @@ namespace IronPython.Modules {
                         return;
                     }
 
-                    throw PythonOps.TypeError("a bytes-like object is required, not '{0}'", PythonOps.GetPythonTypeName(value));
+                    throw PythonOps.TypeError(
+                        "socket option should be int, bytes-like object or None, not {0}",
+                        PythonOps.GetPythonTypeName(value));
                 } catch (Exception e) {
                     throw MakeException(_context, e);
                 }
+            }
+
+            private static int ToSocketOptionInt32(object value) {
+                BigInteger bigValue = Converter.ConvertToBigInteger(value);
+                if (bigValue < int.MinValue || bigValue > int.MaxValue) {
+                    throw PythonOps.OverflowError(
+                        "Python int too large to convert to C int");
+                }
+                return (int)bigValue;
             }
 
             [Documentation("shutdown() -> None\n\n"
@@ -1423,7 +1510,8 @@ namespace IronPython.Modules {
             BigInteger bigValue = Converter.ConvertToBigInteger(x);
 
             if (bigValue < 0) {
-                throw PythonOps.OverflowError("can't convert negative number to unsigned long");
+                throw PythonOps.ValueError(
+                    "can't convert negative value to unsigned int");
             } else if (bigValue <= int.MaxValue) {
                 return (int)bigValue;
             } else {
@@ -1441,7 +1529,8 @@ namespace IronPython.Modules {
         private static short SignInsensitiveToInt16(object x) {
             BigInteger bigValue = Converter.ConvertToBigInteger(x);
             if (bigValue < 0) {
-                throw PythonOps.OverflowError("can't convert negative number to unsigned long");
+                throw PythonOps.ValueError(
+                    "can't convert negative value to unsigned int");
             } else if (bigValue <= short.MaxValue) {
                 return (short)bigValue;
             } else {
@@ -1645,7 +1734,11 @@ namespace IronPython.Modules {
         public const int IPPROTO_HOPOPTS = (int)ProtocolType.IPv6HopByHopOptions;
         public const int IPPROTO_ICMP = (int)ProtocolType.Icmp;
         public const int IPPROTO_ICMPV6 = (int)ProtocolType.IcmpV6;
+        public const int IPPROTO_ICLFXBM = 1;
+        public const int IPPROTO_ST = 5;
+        public const int IPPROTO_CBT = 7;
         public const int IPPROTO_IDP = (int)ProtocolType.Idp;
+        public const int IPPROTO_IGP = (int)ProtocolType.Igmp;
         public const int IPPROTO_IGMP = (int)ProtocolType.Igmp;
         public const int IPPROTO_IP = (int)ProtocolType.IP;
         public const int IPPROTO_IPV4 = (int)ProtocolType.IPv4;
@@ -1655,7 +1748,11 @@ namespace IronPython.Modules {
         public const int IPPROTO_NONE = (int)ProtocolType.IPv6NoNextHeader;
         public const int IPPROTO_PUP = (int)ProtocolType.Pup;
         public const int IPPROTO_RAW = (int)ProtocolType.Raw;
+        public const int IPPROTO_RDP = 27;
         public const int IPPROTO_ROUTING = (int)ProtocolType.IPv6RoutingHeader;
+        public const int IPPROTO_PGM = 113;
+        public const int IPPROTO_L2TP = 115;
+        public const int IPPROTO_SCTP = 132;
         public const int IPPROTO_TCP = (int)ProtocolType.Tcp;
         public const int IPPROTO_UDP = (int)ProtocolType.Udp;
         public const int IPV6_CHECKSUM = 26;

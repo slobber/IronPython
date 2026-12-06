@@ -21,7 +21,10 @@ using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
 namespace IronPython.Runtime {
-    public static class LiteralParser {
+    public static partial class LiteralParser {
+        [ThreadStatic]
+        private static int _fStringParseDepth;
+
         internal delegate IReadOnlyList<char> ParseStringErrorHandler<T>(in ReadOnlySpan<T> data, int start, int end, string reason);
 
         internal static string ParseString(in ReadOnlySpan<char> text, bool isRaw)
@@ -47,7 +50,16 @@ namespace IronPython.Runtime {
 
         private delegate void HandleUnicodeError<T>(in ReadOnlySpan<T> data, int start, int end, string reason);
 
-        private static void HandleEscape<T>(ReadOnlySpan<T> data, ref int i, StringBuilder buf, bool isRaw, bool isUniEscape, bool isFormatted, bool normalizeLineEndings, HandleUnicodeError<T> handleError) where T : unmanaged, IConvertible {
+        private static void HandleEscape<T>(
+            ReadOnlySpan<T> data,
+            ref int i,
+            StringBuilder buf,
+            bool isRaw,
+            bool isUniEscape,
+            bool isFormatted,
+            bool normalizeLineEndings,
+            bool isCodecDecode,
+            HandleUnicodeError<T> handleError) where T : unmanaged, IConvertible {
             var length = data.Length;
             int val;
 
@@ -131,7 +143,10 @@ namespace IronPython.Runtime {
                                 if (TryFetchUnicode(namebuf.ToString(), out string uval)) {
                                     buf.Append(uval);
                                 } else {
-                                    handleError(data, i - 4 - namebuf.Length, // 4 for \N{}
+                                    handleError(data,
+                                                isCodecDecode
+                                                    ? i - 4 - namebuf.Length
+                                                    : i - 5 - namebuf.Length, // 5 for \N{}
                                                 i,
                                                 "unknown Unicode character name");
                                 }
@@ -140,7 +155,13 @@ namespace IronPython.Runtime {
                         break;
                     case 'x': //hex
                         if (!TryParseInt(data, i, 2, 16, out val, out int consumed)) {
-                            handleError(data, i - 2, i + consumed, @"truncated \xXX escape");
+                            handleError(
+                                data,
+                                i - 2,
+                                isCodecDecode
+                                    ? Math.Min(data.Length, i + consumed)
+                                    : Math.Min(data.Length, i + 2),
+                                @"truncated \xXX escape");
                         } else {
                             buf.Append((char)val);
                         }
@@ -186,7 +207,7 @@ namespace IronPython.Runtime {
                 char ch = data[i++].ToChar(null);
                 if ((!isRaw || isUniEscape) && ch == '\\') {
                     StringBuilderInit(ref buf, data, i - 1);
-                    HandleEscape(data, ref i, buf, isRaw, isUniEscape, isFormatted: false, normalizeLineEndings, handleError);
+                    HandleEscape(data, ref i, buf, isRaw, isUniEscape, isFormatted: false, normalizeLineEndings, isCodecDecode: errorHandler != null, handleError);
                 } else if (ch == '\r' && normalizeLineEndings) {
                     StringBuilderInit(ref buf, data, i - 1);
 
@@ -203,11 +224,11 @@ namespace IronPython.Runtime {
 
             void handleError(in ReadOnlySpan<T> data, int start, int end, string reason) {
                 if (errorHandler == null) {
-                    Bytes bytesData = null;
-                    if (typeof(T) == typeof(byte)) {
-                        bytesData = Bytes.Make(data.ToArray() as byte[]);
-                    }
-                    throw PythonExceptions.CreateThrowable(PythonExceptions.UnicodeDecodeError, isRaw ? "rawunicodeescape" : "unicodeescape", bytesData, start, end, reason);
+                    string codec = isRaw
+                        ? "rawunicodeescape"
+                        : "unicodeescape";
+                    throw new SyntaxErrorException(
+                        $"(unicode error) '{codec}' codec can't decode bytes in position {start}-{end}: {reason}");
                 }
                 var substitute = errorHandler(data, start, end, reason);
                 if (substitute != null) {
@@ -218,26 +239,387 @@ namespace IronPython.Runtime {
 
 #nullable enable
 
-        private static bool TryParseExpression(Parser parser, ReadOnlySpan<char> data, [NotNullWhen(true)] out Expression? expression, [NotNullWhen(false)] out string? error) {
-            if (data.TrimStart(" \t\f\r\n").Length == 0) {
+        private static bool TryParseExpression(
+            Parser parser,
+            ReadOnlySpan<char> data,
+            [NotNullWhen(true)] out Expression? expression,
+            [NotNullWhen(false)] out string? error,
+            bool isTemplate = false,
+            char terminator = '}') {
+            ReadOnlySpan<char> trimmedData =
+                data.TrimStart(" \t\f\r\n");
+            if (trimmedData.Length == 0) {
                 expression = null;
-                error = "f-string: empty expression not allowed";
+                error = isTemplate
+                    ? "t-string: valid expression required"
+                    : $"f-string: valid expression required before '{terminator}'";
                 return false;
             }
 
-            if (parser.TryParseExpression("(" + data.ToString() + ")", out expression)) {
+            string expressionWithoutComments = RemoveFStringComments(data);
+            if (expressionWithoutComments.AsSpan().Trim(
+                    " \t\f\r\n").Length == 0) {
+                expression = null;
+                error = isTemplate
+                    ? "t-string: valid expression required"
+                    : $"f-string: valid expression required before '{terminator}'";
+                return false;
+            }
+
+            foreach (char value in expressionWithoutComments) {
+                if (value > '\x7f'
+                    && (char.IsControl(value)
+                        || char.IsSeparator(value)
+                        || char.GetUnicodeCategory(value)
+                            == System.Globalization.UnicodeCategory.Format)) {
+                    expression = null;
+                    error =
+                        $"invalid non-printable character U+{(int)value:X4}";
+                    return false;
+                }
+            }
+
+            char firstCharacter = trimmedData[0];
+            if (firstCharacter is ',' or '/'
+                or ';'
+                || firstCharacter == '.'
+                    && (trimmedData.Length == 1
+                        || !char.IsDigit(trimmedData[1]))
+                || trimmedData.StartsWith(
+                    "**",
+                    StringComparison.Ordinal)
+                || trimmedData.StartsWith(
+                    "+ lambda",
+                    StringComparison.Ordinal)
+                || trimmedData.StartsWith(
+                    "+;",
+                    StringComparison.Ordinal)) {
+                expression = null;
+                error = "f-string: expecting a valid expression after '{'";
+                return false;
+            }
+            if (trimmedData.IndexOf('$') >= 0) {
+                expression = null;
+                error = firstCharacter is >= '0' and <= '9'
+                    ? "invalid syntax"
+                    : "f-string: expecting '=', or '!', or ':', or '}'";
+                return false;
+            }
+            if (trimmedData.IndexOf(';') >= 0) {
+                expression = null;
+                error =
+                    "f-string: expecting '=', or '!', or ':', or '}'";
+                return false;
+            }
+
+            if (!isTemplate && HasTopLevelLambda(trimmedData)) {
+                expression = null;
+                error =
+                    "f-string: lambda expressions are not allowed without parentheses";
+                return false;
+            }
+
+            if (isTemplate) {
+                if (trimmedData[0] == '=') {
+                    expression = null;
+                    error =
+                        "t-string: valid expression required before '='";
+                    return false;
+                }
+                if (trimmedData.StartsWith(
+                        "lambda",
+                        StringComparison.Ordinal)) {
+                    expression = null;
+                    error =
+                        "t-string: lambda expressions are not allowed without parentheses";
+                    return false;
+                }
+                if (trimmedData.IndexOf(';') >= 0) {
+                    expression = null;
+                    error =
+                        "t-string: expecting '=', or '!', or ':', or '}'";
+                    return false;
+                }
+                if (HasTopLevelAssignment(trimmedData)) {
+                    expression = null;
+                    error = "t-string: expecting '!', or ':', or '}'";
+                    return false;
+                }
+            }
+
+            string source = RemoveFStringLineContinuations(data);
+            if (parser.TryParseExpression("(" + source + ")", out expression)) {
                 error = default;
                 return true;
             }
 
-            error = "f-string: invalid syntax";
+            if (trimmedData.IndexOf(';') >= 0
+                || trimmedData.IndexOf('$') >= 0) {
+                expression = null;
+                if (trimmedData[0] is >= '0' and <= '9') {
+                    error = "invalid syntax";
+                    return false;
+                }
+                error = HasTopLevelAssignment(trimmedData)
+                    ? "f-string: expecting '!', or ':', or '}'"
+                    : "f-string: expecting '=', or '!', or ':', or '}'";
+                return false;
+            }
+            if (HasTopLevelAssignment(trimmedData)) {
+                expression = null;
+                error = "f-string: expecting '!', or ':', or '}'";
+                return false;
+            }
+            if (trimmedData[0] is >= '0' and <= '9') {
+                expression = null;
+                error = "invalid syntax";
+                return false;
+            }
+
+            error = "f-string: expecting a valid expression after '{'";
             return false;
         }
 
-        private static bool TryReadFStringValue(Parser parser, ReadOnlySpan<char> data, out int consumed, [NotNullWhen(true)] out Expression? value, [NotNullWhen(false)] out string? error) {
+        private static bool HasTopLevelAssignment(
+            ReadOnlySpan<char> data) {
+            int nesting = 0;
+            for (int i = 0; i < data.Length; i++) {
+                char ch = data[i];
+                if (ch is '(' or '[' or '{') {
+                    nesting++;
+                } else if (ch is ')' or ']' or '}') {
+                    nesting--;
+                } else if (ch == '=' && nesting == 0) {
+                    char previous = i > 0 ? data[i - 1] : default;
+                    char next = i + 1 < data.Length
+                        ? data[i + 1]
+                        : default;
+                    if (previous is not '<' and not '>' and not '!'
+                        and not '='
+                        && next != '=') {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool HasTopLevelLambda(
+            ReadOnlySpan<char> data) {
+            int nesting = 0;
+            bool expectingExpression = true;
+            bool inString = false;
+            bool isTriple = false;
+            char quote = default;
+
+            for (int i = 0; i < data.Length; i++) {
+                char ch = data[i];
+                if (inString) {
+                    if (ch == '\\' && i + 1 < data.Length) {
+                        i++;
+                    } else if (ch == quote) {
+                        if (!isTriple) {
+                            inString = false;
+                        } else if (i + 2 < data.Length
+                            && data[i + 1] == quote
+                            && data[i + 2] == quote) {
+                            i += 2;
+                            inString = false;
+                            isTriple = false;
+                        }
+                    }
+                    continue;
+                }
+
+                if (ch is '\'' or '"') {
+                    inString = true;
+                    quote = ch;
+                    if (i + 2 < data.Length
+                        && data[i + 1] == ch
+                        && data[i + 2] == ch) {
+                        i += 2;
+                        isTriple = true;
+                    }
+                    expectingExpression = false;
+                    continue;
+                }
+
+                if (ch == '#') {
+                    while (i + 1 < data.Length
+                        && data[i + 1] is not '\r' and not '\n') {
+                        i++;
+                    }
+                    continue;
+                }
+
+                if (ch is '(' or '[' or '{') {
+                    nesting++;
+                    continue;
+                }
+                if (ch is ')' or ']' or '}') {
+                    nesting--;
+                    continue;
+                }
+                if (char.IsWhiteSpace(ch)) {
+                    continue;
+                }
+
+                if (nesting == 0) {
+                    if (expectingExpression
+                        && ch == 'l'
+                        && data.Slice(i).StartsWith(
+                            "lambda",
+                            StringComparison.Ordinal)
+                        && (i + 6 == data.Length
+                            || !char.IsLetterOrDigit(data[i + 6])
+                                && data[i + 6] != '_')) {
+                        return true;
+                    }
+                    expectingExpression = ch == ',';
+                }
+            }
+
+            return false;
+        }
+
+        private static string RemoveFStringLineContinuations(
+            ReadOnlySpan<char> data) {
+            StringBuilder result = new(data.Length);
+            bool inString = false;
+            bool isTriple = false;
+            char quote = default;
+            for (int i = 0; i < data.Length; i++) {
+                char ch = data[i];
+                if (inString) {
+                    result.Append(ch);
+                    if (ch == '\\' && i + 1 < data.Length) {
+                        result.Append(data[++i]);
+                    } else if (ch == quote) {
+                        if (!isTriple) {
+                            inString = false;
+                        } else if (i + 2 < data.Length
+                            && data[i + 1] == quote
+                            && data[i + 2] == quote) {
+                            result.Append(quote);
+                            result.Append(quote);
+                            i += 2;
+                            inString = false;
+                            isTriple = false;
+                        }
+                    }
+                    continue;
+                }
+
+                if (ch is '\'' or '"') {
+                    inString = true;
+                    quote = ch;
+                    result.Append(ch);
+                    if (i + 2 < data.Length
+                        && data[i + 1] == ch
+                        && data[i + 2] == ch) {
+                        result.Append(ch);
+                        result.Append(ch);
+                        i += 2;
+                        isTriple = true;
+                    }
+                    continue;
+                }
+
+                if (ch == '\\' && i + 1 < data.Length) {
+                    if (data[i + 1] == '\n') {
+                        i++;
+                        continue;
+                    }
+                    if (data[i + 1] == '\r') {
+                        i++;
+                        if (i + 1 < data.Length && data[i + 1] == '\n') {
+                            i++;
+                        }
+                        continue;
+                    }
+                }
+                result.Append(ch);
+            }
+            return result.ToString();
+        }
+
+        private static string RemoveFStringComments(
+            ReadOnlySpan<char> data) {
+            StringBuilder result = new(data.Length);
+            bool inString = false;
+            bool isTriple = false;
+            char quote = default;
+            for (int i = 0; i < data.Length; i++) {
+                char ch = data[i];
+                if (inString) {
+                    result.Append(ch);
+                    if (ch == '\\' && i + 1 < data.Length) {
+                        result.Append(data[++i]);
+                    } else if (ch == quote) {
+                        if (!isTriple) {
+                            inString = false;
+                        } else if (i + 2 < data.Length
+                            && data[i + 1] == quote
+                            && data[i + 2] == quote) {
+                            result.Append(quote);
+                            result.Append(quote);
+                            i += 2;
+                            inString = false;
+                            isTriple = false;
+                        }
+                    }
+                    continue;
+                }
+
+                if (ch is '\'' or '"') {
+                    inString = true;
+                    quote = ch;
+                    result.Append(ch);
+                    if (i + 2 < data.Length
+                        && data[i + 1] == ch
+                        && data[i + 2] == ch) {
+                        result.Append(ch);
+                        result.Append(ch);
+                        i += 2;
+                        isTriple = true;
+                    }
+                    continue;
+                }
+
+                if (ch == '#') {
+                    while (i + 1 < data.Length
+                        && data[i + 1] is not '\r' and not '\n') {
+                        i++;
+                    }
+                    continue;
+                }
+
+                result.Append(ch);
+            }
+            return result.ToString();
+        }
+
+        private static bool TryReadFStringValue(
+            Parser parser,
+            ReadOnlySpan<char> data,
+            int expressionStartOffset,
+            out int consumed,
+            [NotNullWhen(true)] out Expression? value,
+            out string? debugText,
+            [NotNullWhen(false)] out string? error,
+            bool isTemplate = false) {
             consumed = default;
             value = default;
+            debugText = default;
             error = default;
+
+            if (data.Length > 1
+                && data[0] == '{'
+                && data[1] is '>' or '/' or '+' or '*'
+                    or ';' or ',') {
+                error = "f-string: expecting a valid expression after '{'";
+                return false;
+            }
 
             bool inString = false;
             bool isTriple = false;
@@ -247,13 +629,15 @@ namespace IronPython.Runtime {
             int i = 0;
             while (i < data.Length) {
                 char ch = data[i++];
-                if (ch == '\\') {
-                    error = "f-string expression part cannot include a backslash";
-                    return false;
-                }
 
                 // read until to end of string
                 if (inString) {
+                    if (ch == '\\') {
+                        if (i < data.Length) {
+                            i++;
+                        }
+                        continue;
+                    }
                     if (ch == quote) {
                         if (isTriple) {
                             if (i + 1 < data.Length && data[i] == ch && data[i + 1] == ch) {
@@ -279,12 +663,30 @@ namespace IronPython.Runtime {
                         i += 2;
                         isTriple = true;
                     }
+                } else if (ch == '\\' && parentheses.Length == 0) {
+                    if (i < data.Length
+                        && data[i] is '\r' or '\n') {
+                        if (data[i] == '\r'
+                            && i + 1 < data.Length
+                            && data[i + 1] == '\n') {
+                            i++;
+                        }
+                        i++;
+                        continue;
+                    }
+                    error =
+                        "unexpected character after line continuation";
+                    return false;
                 } else if (ch == '}' || ch == ']' || ch == ')') {
                     // closing parenthesis
                     if (parentheses.Length == 0) {
                         if (ch == '}') {
                             // parse expression
-                            if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error)) {
+                            if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error, isTemplate)) {
+                                ShiftExpressionLocations(
+                                    parser,
+                                    value,
+                                    expressionStartOffset);
                                 consumed = i - 1;
                                 return true;
                             }
@@ -314,28 +716,140 @@ namespace IronPython.Runtime {
                     }
 
                     // parse expression
-                    if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error)) {
+                    if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error, isTemplate, terminator: '!')) {
+                        ShiftExpressionLocations(
+                            parser,
+                            value,
+                            expressionStartOffset);
                         consumed = i - 1;
                         return true;
                     }
                     return false;
                 } else if (ch == ':' && parentheses.Length == 0) {
                     // parse expression
-                    if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error)) {
+                    if (TryParseExpression(parser, data.Slice(0, i - 1), out value, out error, isTemplate, terminator: ':')) {
+                        ShiftExpressionLocations(
+                            parser,
+                            value,
+                            expressionStartOffset);
                         consumed = i - 1;
                         return true;
                     }
                     return false;
+                } else if (ch == '=' && parentheses.Length == 0) {
+                    if (i < data.Length && data[i] == '=') {
+                        i++;
+                        continue;
+                    }
+
+                    int debugEnd = i;
+                    while (debugEnd < data.Length) {
+                        if (data[debugEnd] is ' ' or '\t' or '\f' or '\r' or '\n') {
+                            debugEnd++;
+                            continue;
+                        }
+                        if (data[debugEnd] == '\\'
+                            && debugEnd + 1 < data.Length
+                            && data[debugEnd + 1] is '\r' or '\n') {
+                            debugEnd += 2;
+                            if (data[debugEnd - 1] == '\r'
+                                && debugEnd < data.Length
+                                && data[debugEnd] == '\n') {
+                                debugEnd++;
+                            }
+                            continue;
+                        }
+                        if (data[debugEnd] == '#') {
+                            while (debugEnd < data.Length
+                                && data[debugEnd] is not '\r' and not '\n') {
+                                debugEnd++;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    if (data.Slice(0, i - 1).Trim(
+                            " \t\f\r\n").Length == 0) {
+                        error =
+                            "f-string: valid expression required before '='";
+                        return false;
+                    }
+                    if (debugEnd < data.Length
+                        && data[debugEnd] is '}' or '!' or ':') {
+                        if (TryParseExpression(
+                            parser,
+                            data.Slice(0, i - 1),
+                            out value,
+                            out error,
+                            isTemplate,
+                            terminator: '=')) {
+                            ShiftExpressionLocations(
+                                parser,
+                                value,
+                                expressionStartOffset);
+                            debugText = RemoveFStringComments(
+                                    data.Slice(0, debugEnd))
+                                .Replace("\r\n", "\n")
+                                .Replace('\r', '\n');
+                            consumed = debugEnd;
+                            return true;
+                        }
+                        return false;
+                    }
                 } else if (ch == '#') {
-                    error = "f-string expression part cannot include '#'";
-                    return false;
+                    while (i < data.Length
+                        && data[i] is not '\r' and not '\n') {
+                        i++;
+                    }
                 }
             }
 
             if (inString) {
-                error = "f-string: unterminated string";
+                error = ContainsAdjacentFormattedString(data)
+                    ? "f-string: expecting '}'"
+                    : "f-string: unterminated string";
             } else {
+                ReadOnlySpan<char> trimmed =
+                    data.Trim(" \t\f\r\n");
+                if (trimmed.IndexOf(';') >= 0
+                    || trimmed.IndexOf('$') >= 0) {
+                    char first = trimmed.Length > 0
+                        ? trimmed[0]
+                        : default;
+                    error = first is ';' or '+'
+                        or '-' or '/' or '*' or '.'
+                        or ','
+                        ? "f-string: expecting a valid expression after '{'"
+                        : "f-string: expecting '=', or '!', or ':', or '}'";
+                    return false;
+                }
                 error = "f-string: expecting '}'";
+            }
+            return false;
+        }
+
+        private static bool ContainsAdjacentFormattedString(
+            ReadOnlySpan<char> data) {
+            for (int i = 0; i < data.Length; i++) {
+                if (data[i] is not ('\'' or '"')) {
+                    continue;
+                }
+                int current = i + 1;
+                while (current < data.Length
+                    && char.IsWhiteSpace(data[current])) {
+                    current++;
+                }
+                int prefixStart = current;
+                while (current < data.Length
+                    && data[current] is 'f' or 'F' or 'r' or 'R'
+                        or 't' or 'T') {
+                    current++;
+                }
+                if (current > prefixStart
+                    && current < data.Length
+                    && data[current] is '\'' or '"') {
+                    return true;
+                }
             }
             return false;
         }
@@ -352,6 +866,11 @@ namespace IronPython.Runtime {
             }
 
             var ch = data[0];
+            if (ch is ' ' or '\t' or '\f' or '\r' or '\n') {
+                error = "f-string: conversion type must come right after the exclamation mark";
+                return false;
+            }
+
             if (ch == 's' || ch == 'r' || ch == 'a') {
                 conversion = ch;
 
@@ -361,21 +880,54 @@ namespace IronPython.Runtime {
                     return false;
                 }
 
-                ch = data[1];
-                if (ch == ':' || ch == '}') {
-                    consumed = 1;
+                int end = 1;
+                while (end < data.Length
+                    && data[end] is ' ' or '\t' or '\r' or '\n') {
+                    end++;
+                }
+                if (end < data.Length && data[end] is ':' or '}') {
+                    consumed = end;
                     return true;
-                } else {
+                }
+                if (end < data.Length && data[end] is '\'' or '"') {
                     error = "f-string: expecting '}'";
                     return false;
                 }
-            } else {
-                error = "f-string: invalid conversion character: expected 's', 'r', or 'a'";
+                if (end < data.Length && data[end] == '{') {
+                    error = "f-string: expecting ':' or '}'";
+                    return false;
+                }
+            }
+
+            if (ch is '\'' or '"') {
+                error = "f-string: expecting '}'";
                 return false;
             }
+
+            int invalidEnd = 0;
+            while (invalidEnd < data.Length
+                && data[invalidEnd] is not ':' and not '}'
+                && data[invalidEnd] is not ' ' and not '\t'
+                && data[invalidEnd] is not '\r' and not '\n') {
+                invalidEnd++;
+            }
+            string invalid = data.Slice(0, invalidEnd).ToString();
+            error = invalid.Length == 0
+                ? "f-string: missing conversion character"
+                : $"f-string: invalid conversion character '{invalid}': expected 's', 'r', or 'a'";
+            return false;
         }
 
-        private static bool TryParseFString(Parser parser, ReadOnlySpan<char> data, bool isRaw, int depth, out int consumed, [NotNullWhen(true)] out JoinedStringExpression? joinedStringExpression, [NotNullWhen(false)] out string? error) {
+        private static bool TryParseFString(
+            Parser parser,
+            ReadOnlySpan<char> data,
+            bool isRaw,
+            int depth,
+            int baseOffset,
+            bool allowNewlines,
+            out int consumed,
+            [NotNullWhen(true)] out JoinedStringExpression? joinedStringExpression,
+            [NotNullWhen(false)] out string? error) {
             string str;
 
             var expressions = new List<Expression>();
@@ -385,7 +937,16 @@ namespace IronPython.Runtime {
             joinedStringExpression = default;
             error = default;
 
+            if (depth > 0
+                && !allowNewlines
+                && data.IndexOfAny('\r', '\n') >= 0) {
+                error =
+                    "f-string: newlines are not allowed in format specifiers";
+                return false;
+            }
+
             int i = 0;
+            int literalStart = 0;
             while (i < data.Length) {
                 char ch = data[i++];
                 if (ch == '{') {
@@ -394,19 +955,34 @@ namespace IronPython.Runtime {
                         buf.Append(ch);
                         continue;
                     }
-                    if (depth == 2) {
+                    if (depth == 3) {
                         error = "f-string: expressions nested too deeply";
                         return false;
                     }
 
                     str = buf.ToString();
                     if (!string.IsNullOrEmpty(str)) {
-                        expressions.Add(new ConstantExpression(str));
+                        ConstantExpression constant = new(str);
+                        parser.AttachExpression(
+                            constant,
+                            baseOffset + literalStart,
+                            baseOffset + i - 1);
+                        expressions.Add(constant);
                         buf.Clear();
                     }
 
-                    if (!TryReadFStringValue(parser, data.Slice(i), out consumed, out Expression? expression, out error)) return false;
+                    int fieldStart = baseOffset + i - 1;
+                    int valueOffset = baseOffset + i;
+                    if (!TryReadFStringValue(
+                        parser,
+                        data.Slice(i),
+                        baseOffset + i,
+                        out consumed,
+                        out Expression? expression,
+                        out string? debugText,
+                        out error)) return false;
                     i += consumed;
+                    int valueEndOffset = baseOffset + i;
                     ch = data[i++];
 
                     char conversion = default;
@@ -417,8 +993,21 @@ namespace IronPython.Runtime {
                     }
 
                     JoinedStringExpression? formatSpecExpression = default;
+                    int formatOffset = -1;
+                    int formatEndOffset = -1;
                     if (ch == ':') {
-                        if (!TryParseFString(parser, data.Slice(i), isRaw, depth: depth + 1, out consumed, out formatSpecExpression, out error)) return false;
+                        formatOffset = baseOffset + i;
+                        if (!TryParseFString(
+                            parser,
+                            data.Slice(i),
+                            isRaw,
+                            depth: depth + 1,
+                            baseOffset: baseOffset + i,
+                            allowNewlines,
+                            out consumed,
+                            out formatSpecExpression,
+                            out error)) return false;
+                        formatEndOffset = formatOffset + consumed - 1;
                         i += consumed - 1;
                         ch = data[i++];
                     }
@@ -428,10 +1017,45 @@ namespace IronPython.Runtime {
                         return false;
                     }
 
-                    expressions.Add(new FormattedValueExpression(expression, conversion == default ? null : conversion, formatSpecExpression));
+                    if (debugText is not null) {
+                        ConstantExpression debug = new(debugText);
+                        parser.AttachExpression(
+                            debug,
+                            fieldStart,
+                            baseOffset + i);
+                        expressions.Add(debug);
+                        if (conversion == default
+                            && formatSpecExpression is null) {
+                            conversion = 'r';
+                        }
+                    }
+                    FormattedValueExpression formattedValue = new(
+                        expression,
+                        conversion == default ? null : conversion,
+                        formatSpecExpression,
+                        valueOffset,
+                        valueEndOffset,
+                        formatOffset,
+                        formatEndOffset,
+                        debugText);
+                    parser.AttachExpression(
+                        formattedValue,
+                        fieldStart,
+                        baseOffset + i);
+                    expressions.Add(formattedValue);
+                    literalStart = i;
                     continue;
                 } else if (ch == '}') {
                     if (depth != 0) {
+                        str = buf.ToString();
+                        if (!string.IsNullOrEmpty(str)) {
+                            ConstantExpression constant = new(str);
+                            parser.AttachExpression(
+                                constant,
+                                baseOffset + literalStart,
+                                baseOffset + i - 1);
+                            expressions.Add(constant);
+                        }
                         break;
                     }
                     if (i < data.Length && data[i] == '}') {
@@ -445,7 +1069,7 @@ namespace IronPython.Runtime {
                     if (isRaw) {
                         buf.Append(ch);
                     } else {
-                        HandleEscape(data, ref i, buf, isRaw, isUniEscape: !isRaw, isFormatted: true, normalizeLineEndings: true, handleUnicodeError);
+                        HandleEscape(data, ref i, buf, isRaw, isUniEscape: !isRaw, isFormatted: true, normalizeLineEndings: true, isCodecDecode: false, handleUnicodeError);
                     }
                 } else if (ch == '\r') {
                     // normalize line endings
@@ -459,26 +1083,84 @@ namespace IronPython.Runtime {
             }
 
             str = buf.ToString();
-            if (!string.IsNullOrEmpty(str)) {
-                expressions.Add(new ConstantExpression(str));
+            if (!string.IsNullOrEmpty(str) && depth == 0) {
+                ConstantExpression constant = new(str);
+                parser.AttachExpression(
+                    constant,
+                    baseOffset + literalStart,
+                    baseOffset + i);
+                expressions.Add(constant);
             }
 
             consumed = i;
             joinedStringExpression = new JoinedStringExpression(expressions);
+            parser.AttachExpression(joinedStringExpression);
             return true;
 
             void handleUnicodeError(in ReadOnlySpan<char> data, int start, int end, string reason) {
-                throw new SyntaxErrorException($"(unicode error) {reason}");
+                string message =
+                    $"(unicode error) 'unicodeescape' codec can't decode bytes in position {start}-{end}: {reason}";
+                int errorStart = allowNewlines
+                    ? baseOffset
+                    : baseOffset + start;
+                int errorEnd = baseOffset + end;
+                if (allowNewlines
+                    && start == 0
+                    && data.Slice(end).IndexOfAny('\r', '\n') >= 0) {
+                    errorEnd = baseOffset + data.Length;
+                }
+                throw parser.SyntaxErrorAt(
+                    message,
+                    errorStart,
+                    errorEnd,
+                    ErrorCodes.SyntaxError | ErrorCodes.NoCaret);
             }
         }
 
-        internal static JoinedStringExpression DoParseFString(this Parser parser, ReadOnlySpan<char> data, bool isRaw) {
-            if (TryParseFString(parser, data, isRaw, depth: 0, out int consumed, out JoinedStringExpression? joinedStringExpression, out string? error)) {
-                Debug.Assert(consumed == data.Length);
-                return joinedStringExpression;
-            } else {
-                throw new SyntaxErrorException(error);
+        internal static JoinedStringExpression DoParseFString(
+            this Parser parser,
+            ReadOnlySpan<char> data,
+            bool isRaw,
+            int baseOffset = 0,
+            bool allowNewlines = true) {
+            if (_fStringParseDepth >= 100) {
+                throw new SyntaxErrorException(
+                    "f-string: expressions nested too deeply");
             }
+
+            _fStringParseDepth++;
+            try {
+                if (TryParseFString(
+                    parser,
+                    data,
+                    isRaw,
+                    depth: 0,
+                    baseOffset,
+                    allowNewlines,
+                    out int consumed,
+                    out JoinedStringExpression? joinedStringExpression,
+                    out string? error)) {
+                    Debug.Assert(consumed == data.Length);
+                    return joinedStringExpression;
+                } else {
+                    throw parser.SyntaxErrorAt(
+                        error,
+                        baseOffset,
+                        baseOffset + data.Length);
+                }
+            } finally {
+                _fStringParseDepth--;
+            }
+        }
+
+        private static void ShiftExpressionLocations(
+            Parser parser,
+            Expression expression,
+            int absoluteStart) {
+            ExpressionLocationFixer.Apply(
+                parser.GlobalParent,
+                expression,
+                absoluteStart - 2);
         }
 
 #nullable restore
@@ -576,7 +1258,7 @@ namespace IronPython.Runtime {
                             continue;
                         default:
                             if (isAscii && ch >= 0x80) {
-                                throw PythonOps.SyntaxError("bytes can only contain ASCII literal characters.");
+                                throw PythonOps.SyntaxError("bytes can only contain ASCII literal characters");
                             }
                             buf.Add((byte)'\\');
                             buf.Add((byte)ch);
@@ -589,7 +1271,7 @@ namespace IronPython.Runtime {
                     }
                     buf.Add((byte)'\n');
                 } else if (isAscii && ch >= 0x80) {
-                    throw PythonOps.SyntaxError("bytes can only contain ASCII literal characters.");
+                    throw PythonOps.SyntaxError("bytes can only contain ASCII literal characters");
                 } else {
                     buf.Add((byte)ch);
                 }
@@ -871,6 +1553,7 @@ namespace IronPython.Runtime {
 
         private static double ParseFloatNoCatch(string text, bool replaceUnicode = true) {
             string s = replaceUnicode ? ReplaceUnicodeCharacters(text) : text;
+            s = RemoveNumericUnderscores(s);
             switch (s.ToLowerAsciiTriggered().lstrip()) {
                 case "nan":
                 case "+nan":
@@ -885,7 +1568,6 @@ namespace IronPython.Runtime {
                 case "-infinity":
                     return double.NegativeInfinity;
                 default:
-                    s = RemoveFloatUnderscores(s);
                     // pass NumberStyles to disallow ,'s in float strings.
                     double res;
                     try {
@@ -897,26 +1579,37 @@ namespace IronPython.Runtime {
             }
         }
 
-        private static string RemoveFloatUnderscores(string text) {
-            if (!text.Contains('_')) {
+        private static string RemoveNumericUnderscores(string text) {
+            int underscore = text.IndexOf('_');
+            if (underscore < 0) {
                 return text;
             }
-            var result = new StringBuilder(text.Length);
+
+            string trimmed = text.Trim();
+            bool isHex = trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("+0x", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("-0x", StringComparison.OrdinalIgnoreCase);
+            var result = new StringBuilder(text.Length - 1);
             for (int i = 0; i < text.Length; i++) {
-                char current = text[i];
-                if (current != '_') {
-                    result.Append(current);
+                if (text[i] != '_') {
+                    result.Append(text[i]);
                     continue;
                 }
+
                 if (i == 0
-                    || i + 1 == text.Length
-                    || !char.IsAsciiDigit(text[i - 1])
-                    || !char.IsAsciiDigit(text[i + 1])) {
-                    throw new FormatException("invalid underscore placement in float literal");
+                    || i + 1 >= text.Length
+                    || !IsFloatDigit(text[i - 1], isHex)
+                    || !IsFloatDigit(text[i + 1], isHex)) {
+                    throw new FormatException();
                 }
             }
             return result.ToString();
         }
+
+        private static bool IsFloatDigit(char value, bool allowHex)
+            => char.IsDigit(value)
+                || allowHex
+                    && (value is >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
         private static string ReplaceUnicodeCharacters(string text) {
             StringBuilder replacement = null;
@@ -998,10 +1691,8 @@ namespace IronPython.Runtime {
 
         public static Complex ParseImaginary(string text) {
             try {
-                return MathUtils.MakeImaginary(double.Parse(
-                    text.Substring(0, text.Length - 1),
-                    System.Globalization.CultureInfo.InvariantCulture.NumberFormat
-                    ));
+                return MathUtils.MakeImaginary(ParseFloatNoCatch(
+                    text.Substring(0, text.Length - 1)));
             } catch (OverflowException) {
                 return new Complex(0, double.PositiveInfinity);
             }

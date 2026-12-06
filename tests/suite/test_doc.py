@@ -205,6 +205,8 @@ class DocTest(IronPythonTestCase):
             e.__doc__
 
     def test_module_doc_cp21360(self):
+        import importlib.metadata
+
         temp_filename_empty = "cp21360_empty.py"
         temp_filename = "cp21360.py"
         try:

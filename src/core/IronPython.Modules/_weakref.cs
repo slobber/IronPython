@@ -805,12 +805,18 @@ namespace IronPython.Modules {
 
         [SpecialName]
         public object Call(CodeContext context, [NotNone] params object[] args) {
+            if (name == "__repr__" && args.Length == 0) {
+                return PythonOps.Repr(context, target.Target);
+            }
             return PythonOps.Invoke(context, target.Target, name, args);
         }
 
 
         [SpecialName]
         public object Call(CodeContext context, [ParamDictionary]IDictionary<object, object> dict, [NotNone] params object[] args) {
+            if (name == "__repr__" && args.Length == 0 && dict.Count == 0) {
+                return PythonOps.Repr(context, target.Target);
+            }
             object targetMethod;
             if (!DynamicHelpers.GetPythonType(target.Target).TryGetBoundMember(context, target.Target, name, out targetMethod))
                 throw PythonOps.AttributeError("type {0} has no attribute {1}",

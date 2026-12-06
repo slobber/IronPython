@@ -399,7 +399,15 @@ namespace IronPython.Runtime.Binding {
                                         _bindingInfo.Self
                                     )
                                 ),
-                                _binder.Throw(Ast.Call(typeof(PythonOps).GetMethod(nameof(PythonOps.UnreadableProperty))), typeof(object))
+                                _binder.Throw(
+                                    Ast.Call(
+                                        typeof(PythonOps).GetMethod(
+                                            nameof(PythonOps.UnreadableProperty),
+                                            new[] { typeof(CodeContext), typeof(PythonProperty), typeof(object) }),
+                                        Ast.Constant(PythonContext.GetPythonContext(_bindingInfo.Action).SharedContext),
+                                        Ast.Convert(AstUtils.WeakConstant(dts), typeof(PythonProperty)),
+                                        AstUtils.Convert(_bindingInfo.Self, typeof(object))),
+                                    typeof(object))
                             )
                         )
                     );
@@ -1063,7 +1071,20 @@ namespace IronPython.Runtime.Binding {
                     return _target._baseMetaObject.BindSetMember(action, value);
                 } else if (action is PythonSetMemberBinder) {
                     return new DynamicMetaObject(
-                        MakeTypeError(action, action.Name, Instance.PythonType.Name),
+                        action.Throw(
+                            Ast.Call(
+                                typeof(PythonOps).GetMethod(
+                                    nameof(PythonOps.AttributeErrorForSetMissingAttribute),
+                                    new[] {
+                                        typeof(string),
+                                        typeof(string),
+                                        typeof(bool)
+                                    }),
+                                AstUtils.Constant(Instance.PythonType.Name),
+                                AstUtils.Constant(action.Name),
+                                AstUtils.Constant(Instance.PythonType.HasDictionary)
+                            ),
+                            typeof(object)),
                         BindingRestrictions.Empty
                     );
                 }
@@ -1078,25 +1099,38 @@ namespace IronPython.Runtime.Binding {
             return bmd.Template.Targets[0].DeclaringType == typeof(ObjectOps);
         }
 
-        private static void MakeSlotsDeleteTarget(MemberBindingInfo/*!*/ info, ReflectedSlotProperty/*!*/ rsp) {
-            MakeSlotsSetTargetHelper(info, rsp, Ast.Field(null, typeof(Uninitialized).GetField(nameof(Uninitialized.Instance))));
+        private static void MakeSlotsDeleteTarget(DeleteBindingInfo/*!*/ info, ReflectedSlotProperty/*!*/ rsp) {
+            MakeSlotsSetTargetHelper(
+                info,
+                rsp,
+                Ast.Field(null, typeof(Uninitialized).GetField(nameof(Uninitialized.Instance))),
+                info.Action.Name);
         }
 
-        private static void MakeSlotsSetTargetHelper(MemberBindingInfo/*!*/ info, ReflectedSlotProperty/*!*/ rsp, Expression/*!*/ value) {
+        private static void MakeSlotsSetTargetHelper(
+            MemberBindingInfo/*!*/ info,
+            ReflectedSlotProperty/*!*/ rsp,
+            Expression/*!*/ value,
+            string initializedName = null) {
             // type has __slots__ defined for this member, call the setter directly
             ParameterExpression tmp = Ast.Variable(typeof(object), "res");
             info.Body.AddVariable(tmp);
 
+            Expression slot = Ast.ArrayAccess(GetSlots(info.Args[0]), AstUtils.Constant(rsp.Index));
             info.Body.FinishCondition(
                 Ast.Block(
+                    initializedName is null
+                        ? AstUtils.Empty()
+                        : Ast.Call(
+                            typeof(PythonOps).GetMethod(nameof(PythonOps.CheckInitializedAttribute)),
+                            slot,
+                            AstUtils.Convert(info.Args[0].Expression, typeof(object)),
+                            AstUtils.Constant(initializedName)),
                     Ast.Assign(
                         tmp,
                         Ast.Convert(
                             Ast.Assign(
-                                Ast.ArrayAccess(
-                                    GetSlots(info.Args[0]),
-                                    AstUtils.Constant(rsp.Index)
-                                ),
+                                slot,
                                 AstUtils.Convert(value, typeof(object))
                             ),
                             tmp.Type
@@ -1146,7 +1180,15 @@ namespace IronPython.Runtime.Binding {
                                     typeof(object)
                                 )
                             ),
-                            info.Action.Throw(Ast.Call(typeof(PythonOps).GetMethod(nameof(PythonOps.UnsetableProperty))), typeof(object))
+                            info.Action.Throw(
+                                Ast.Call(
+                                    typeof(PythonOps).GetMethod(
+                                        nameof(PythonOps.UnsetableProperty),
+                                        new[] { typeof(CodeContext), typeof(PythonProperty), typeof(object) }),
+                                    Ast.Constant(PythonContext.GetPythonContext(info.Action).SharedContext),
+                                    Ast.Convert(AstUtils.WeakConstant(dts), typeof(PythonProperty)),
+                                    AstUtils.Convert(info.Args[0].Expression, typeof(object))),
+                                typeof(object))
                         )
                     )
                 );
@@ -1276,7 +1318,15 @@ namespace IronPython.Runtime.Binding {
                                 tmpDeleter,
                                 info.Args[0].Expression
                             ),
-                            info.Action.Throw(Ast.Call(typeof(PythonOps).GetMethod(nameof(PythonOps.UndeletableProperty))), typeof(object))
+                            info.Action.Throw(
+                                Ast.Call(
+                                    typeof(PythonOps).GetMethod(
+                                        nameof(PythonOps.UndeletableProperty),
+                                        new[] { typeof(CodeContext), typeof(PythonProperty), typeof(object) }),
+                                    Ast.Constant(PythonContext.GetPythonContext(info.Action).SharedContext),
+                                    Ast.Convert(AstUtils.WeakConstant(dts), typeof(PythonProperty)),
+                                    AstUtils.Convert(info.Args[0].Expression, typeof(object))),
+                                typeof(object))
                         )
                     )
                 );
@@ -1436,6 +1486,21 @@ namespace IronPython.Runtime.Binding {
                     BindingRestrictions.Empty
                 );
             } else if (action is PythonGetMemberBinder) {
+                if (Value is PythonType pythonType) {
+                    return new DynamicMetaObject(
+                        action.Throw(
+                            Ast.Call(
+                                typeof(PythonOps).GetMethod(
+                                    nameof(PythonOps.AttributeErrorForMissingTypeAttribute),
+                                    new[] {
+                                        typeof(string),
+                                        typeof(string)
+                                    }),
+                                AstUtils.Constant(pythonType.Name),
+                                AstUtils.Constant(GetGetMemberName(action))),
+                            typeof(object)),
+                        BindingRestrictions.Empty);
+                }
                 return new DynamicMetaObject(
                     MakeTypeError(action, GetGetMemberName(action), GetPythonTypeName(this)),
                     BindingRestrictions.Empty
@@ -1453,6 +1518,25 @@ namespace IronPython.Runtime.Binding {
             if (_baseMetaObject != null) {
                 return _baseMetaObject.BindDeleteMember(action);
             } else if (action is PythonDeleteMemberBinder) {
+                if (Value.PythonType.TryResolveSlot(
+                        PythonContext.GetPythonContext(action).SharedContext,
+                        action.Name,
+                        out _)) {
+                    return new DynamicMetaObject(
+                        action.Throw(
+                            Ast.Call(
+                                typeof(PythonOps).GetMethod(
+                                    nameof(PythonOps.AttributeErrorForReadonlyAttribute),
+                                    new[] {
+                                        typeof(string),
+                                        typeof(string)
+                                    }),
+                                AstUtils.Constant(
+                                    Value.PythonType.Name),
+                                AstUtils.Constant(action.Name)),
+                            typeof(object)),
+                        BindingRestrictions.Empty);
+                }
                 return new DynamicMetaObject(
                     MakeTypeError(action, action.Name, MetaPythonObject.GetPythonTypeName(args[0])),
                     BindingRestrictions.Empty

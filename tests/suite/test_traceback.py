@@ -7,6 +7,7 @@ import sys
 import unittest
 
 from iptest import IronPythonTestCase, is_cli, run_test, skipUnlessIronPython
+from test.support import requires_subprocess
 
 try:
     from test.support.script_helper import assert_python_failure
@@ -139,6 +140,19 @@ class TracebackTest(IronPythonTestCase):
                 _raise_exception()
             except:
                 self.assert_traceback([(lineno + 4, 0, FILE, 'C2'), _retb])
+
+    def test_throw_in_default_value(self):
+        lineno = getlineno(lambda _: None)
+
+        def f():
+            x = 1
+            def g(a=_raise_exception()): pass
+
+        try:
+            f()
+        except:
+            self.assert_traceback([(lineno + 7, 0, FILE, 'test_throw_in_default_value'),
+                                (lineno + 4, 0, FILE, 'f'), _retb])
 
     def test_throw_when_defining_class_directly(self):
         lineno = getlineno(lambda _: None)
@@ -520,7 +534,7 @@ def f():
             with ctx_mgr():
                 h()
         except:
-            self.assert_traceback([(line_num + 12, 30, FILE, 'test_with_traceback_exit_throws'),
+            self.assert_traceback([(line_num + 11, 30, FILE, 'test_with_traceback_exit_throws'),
                               (line_num + 5, 3, FILE, '__exit__')])
 
     def test_with_traceback_ctor_throws(self):
@@ -568,6 +582,7 @@ def f():
                             (line_num + 3, 3, FILE, 'a'),
                             (line_num + 9, 3, FILE, 'f')])
 
+    @requires_subprocess()
     def test_cp11923_second(self):
         try:
             #Test setup

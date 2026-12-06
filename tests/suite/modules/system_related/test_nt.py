@@ -555,29 +555,26 @@ class NtTest(IronPythonTestCase):
         self.assertEqual(x.st_mtime, 42)
         self.assertEqual(x.st_ctime, 2342)
 
-        # positional values take precedence over dict values
-        x = nt.stat_result(range(13), {'st_atime': 23, 'st_mtime':42, 'st_ctime':2342})
-        self.assertEqual(x.st_atime, 10)
-        self.assertEqual(x.st_mtime, 11)
-        self.assertEqual(x.st_ctime, 12)
+        # CPython 3.15 rejects mapping keys that duplicate sequence fields.
+        self.assertRaisesMessage(
+            TypeError,
+            "os.stat_result() got duplicate or unexpected field name(s)",
+            nt.stat_result,
+            range(13),
+            {'st_atime': 23, 'st_mtime': 42, 'st_ctime': 2342})
 
         x = nt.stat_result(range(13))
         self.assertEqual(x.st_atime, 10)
         self.assertEqual(x.st_mtime, 11)
         self.assertEqual(x.st_ctime, 12)
 
-        # other values are ignored...
-        x = nt.stat_result(range(13), {'st_dev': 42, 'st_gid': 42, 'st_ino': 42, 'st_mode': 42, 'st_nlink': 42, 'st_size':42, 'st_uid':42})
-        self.assertEqual(x.st_mode, 0)
-        self.assertEqual(x.st_ino, 1)
-        self.assertEqual(x.st_dev, 2)
-        self.assertEqual(x.st_nlink, 3)
-        self.assertEqual(x.st_uid, 4)
-        self.assertEqual(x.st_gid, 5)
-        self.assertEqual(x.st_size, 6)
-        self.assertEqual(x.st_atime, 10)
-        self.assertEqual(x.st_mtime, 11)
-        self.assertEqual(x.st_ctime, 12)
+        self.assertRaisesMessage(
+            TypeError,
+            "os.stat_result() got duplicate or unexpected field name(s)",
+            nt.stat_result,
+            range(13),
+            {'st_dev': 42, 'st_gid': 42, 'st_ino': 42, 'st_mode': 42,
+             'st_nlink': 42, 'st_size': 42, 'st_uid': 42})
 
         self.assertTrue(isinstance(x, tuple))
 

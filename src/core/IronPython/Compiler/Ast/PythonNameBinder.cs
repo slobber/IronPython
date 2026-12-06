@@ -52,10 +52,7 @@ namespace IronPython.Compiler.Ast {
             _binder = binder;
         }
         public override bool Walk(NameExpression node) {
-            var variable = _binder.DefineName(node.Name);
-            if (node.IsCompilerGenerated) {
-                variable.IsCompilerGenerated = true;
-            }
+            _binder.DefineName(node.Name);
             return false;
         }
         public override bool Walk(ParenthesisExpression node) {
@@ -65,6 +62,9 @@ namespace IronPython.Compiler.Ast {
             return true;
         }
         public override bool Walk(ListExpression node) {
+            return true;
+        }
+        public override bool Walk(StarredExpression node) {
             return true;
         }
     }
@@ -77,6 +77,9 @@ namespace IronPython.Compiler.Ast {
         public override bool Walk(NameExpression node) {
             _binder.DefineDeleted(node.Name);
             return false;
+        }
+        public override bool Walk(StarredExpression node) {
+            return true;
         }
     }
 
@@ -196,15 +199,6 @@ namespace IronPython.Compiler.Ast {
             return variable;
         }
 
-        internal bool IsAnnotationReference(
-            FunctionDefinition function,
-            PythonReference reference) {
-            return _functionAnnotationReferences.TryGetValue(
-                function,
-                out List<PythonReference> references)
-                && references.Contains(reference);
-        }
-
         internal void ReportSyntaxWarning(string message, Node node) {
             Context.Errors.Add(Context.SourceUnit, message, node.Span, ErrorCodes.SyntaxError, Severity.Warning);
         }
@@ -228,7 +222,8 @@ namespace IronPython.Compiler.Ast {
         public override bool Walk(AnnotatedAssignStatement node) {
             node.Parent = _currentScope;
             node.Target.Walk(_define);
-            node.Annotation.Walk(new AnnotationReferenceCollector(this, _currentScope));
+            node.Annotation.Walk(
+                new AnnotationReferenceCollector(this, _currentScope));
             return true;
         }
 
@@ -261,19 +256,22 @@ namespace IronPython.Compiler.Ast {
                 }
             }
 
-            node.TypeParameters?.Walk(this);
-
             PushScope(node);
 
             node.ModuleNameVariable = _globalScope.EnsureGlobalVariable("__name__");
+
+            foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                typeParameter.Parent = _currentScope;
+                typeParameter.PythonVariable = DefineName(typeParameter.Name);
+                typeParameter.Bound?.Walk(this);
+                typeParameter.DefaultValue?.Walk(this);
+            }
 
             // define the __doc__ and the __module__
             if (node.Body.Documentation != null) {
                 node.DocVariable = DefineName("__doc__");
             }
             node.ModVariable = DefineName("__module__");
-
-            node.DefineTypeParameterVariables();
 
             // Walk the body
             node.Body.Walk(this);
@@ -284,6 +282,34 @@ namespace IronPython.Compiler.Ast {
         public override void PostWalk(ClassDefinition node) {
             Debug.Assert(node == _currentScope);
             PopScope();
+        }
+
+        // MatchStatement
+        public override bool Walk(MatchStatement node) {
+            node.Parent = _currentScope;
+            node.Subject.Walk(this);
+
+            foreach (MatchCase matchCase in node.Cases) {
+                matchCase.Parent = _currentScope;
+                matchCase.Pattern.Parent = _currentScope;
+
+                List<NameExpression> captures = new List<NameExpression>();
+                matchCase.Pattern.CollectCaptures(captures);
+                foreach (NameExpression capture in captures) {
+                    capture.Parent = _currentScope;
+                    _define.Walk(capture);
+                    capture.Reference = Reference(capture.Name);
+                    if (capture.Reference.PythonVariable?.Kind
+                        == VariableKind.Global) {
+                        _currentScope.NeedsLocalsDictionary = true;
+                    }
+                }
+
+                matchCase.Pattern.WalkValueExpressions(this);
+                matchCase.Guard?.Walk(this);
+                matchCase.Body.Walk(this);
+            }
+            return false;
         }
 
         // DelStatement
@@ -304,6 +330,8 @@ namespace IronPython.Compiler.Ast {
             // Special walk case: first (outermost) "for" iterator
             // See also: PythonAst.LookupVisitor.VisitComprehension(...)
             var outermostFor = (ComprehensionFor)node.Iterators[0];
+            outermostFor.List.Parent = _currentScope;
+            _currentScope.AddTracebackSpan(outermostFor.List.Span);
             outermostFor.List.Walk(this);
             PushScope(node.Scope);
             Walk(outermostFor);
@@ -348,8 +376,8 @@ namespace IronPython.Compiler.Ast {
 
         public override bool Walk(DictionaryComprehension node) {
             WalkComprehensionIterators(node);
-            node.Key.Walk(this);
-            node.Value.Walk(this);
+            node.Key?.Walk(this);
+            node.Value?.Walk(this);
             return false;
         }
 
@@ -396,8 +424,7 @@ namespace IronPython.Compiler.Ast {
                 // TODO: figure out how to determine if this is a genexpr
                 // ReportSyntaxError("'yield' inside generator expression", node);
             } else {
-                // TODO: 'yield from' on Python 3.12
-                ReportSyntaxError(Resources.MisplacedYield, node);
+                ReportSyntaxError("'yield from' outside function", node);
             }
             return base.Walk(node);
         }
@@ -410,7 +437,9 @@ namespace IronPython.Compiler.Ast {
             var scope = currentScope;
             while (IsComprehension(scope)) {
                 if (scope.TryGetVariable(name, out _)) {
-                    ReportSyntaxError($"assignment expression cannot rebind comprehension iteration variable '{name}'", node);
+                    ReportSyntaxError(
+                        $"assignment expression cannot rebind comprehension iteration variable '{GetDiagnosticName(name)}'",
+                        node);
                 }
                 scope = scope.Parent;
             }
@@ -428,16 +457,39 @@ namespace IronPython.Compiler.Ast {
 
             _currentScope = scope;
             try {
-                var variable = DefineName(name);
-                if (node.Target.IsCompilerGenerated) {
-                    variable.IsCompilerGenerated = true;
-                }
+                DefineName(name);
             } finally {
                 _currentScope = currentScope;
             }
             node.Target.Walk(this);
             node.Value.Walk(this);
             return false;
+        }
+
+        // TemplateStringExpression
+        public override bool Walk(TemplateStringExpression node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+
+        // TypeAliasStatement
+        public override bool Walk(TypeAliasStatement node) {
+            node.Parent = _currentScope;
+            node.PythonVariable = DefineName(node.Name);
+            foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                typeParameter.Parent = _currentScope;
+                typeParameter.PythonVariable = DefineName(typeParameter.Name);
+                typeParameter.Bound?.Walk(this);
+                typeParameter.DefaultValue?.Walk(this);
+            }
+            node.Value.Walk(this);
+            return false;
+        }
+
+        // TypeParameterExpression
+        public override bool Walk(TypeParameterExpression node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
         }
 
         // This is generated by the scripts\generate_walker.py script.
@@ -514,16 +566,6 @@ namespace IronPython.Compiler.Ast {
             node.Parent = _currentScope;
             return base.Walk(node);
         }
-        // FormattedValueExpression
-        public override bool Walk(FormattedValueExpression node) {
-            node.Parent = _currentScope;
-            return base.Walk(node);
-        }
-        // TemplateStringExpression
-        public override bool Walk(TemplateStringExpression node) {
-            node.Parent = _currentScope;
-            return base.Walk(node);
-        }
         // GeneratorExpression
         public override bool Walk(GeneratorExpression node) {
             node.Parent = _currentScope;
@@ -561,6 +603,51 @@ namespace IronPython.Compiler.Ast {
         }
         // ListExpression
         public override bool Walk(ListExpression node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchAs
+        public override bool Walk(MatchAs node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchCase
+        public override bool Walk(MatchCase node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchClass
+        public override bool Walk(MatchClass node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchMapping
+        public override bool Walk(MatchMapping node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchOr
+        public override bool Walk(MatchOr node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchSequence
+        public override bool Walk(MatchSequence node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchSingleton
+        public override bool Walk(MatchSingleton node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchStar
+        public override bool Walk(MatchStar node) {
+            node.Parent = _currentScope;
+            return base.Walk(node);
+        }
+        // MatchValue
+        public override bool Walk(MatchValue node) {
             node.Parent = _currentScope;
             return base.Walk(node);
         }
@@ -634,6 +721,14 @@ namespace IronPython.Compiler.Ast {
 
         #endregion
 
+        public override bool Walk(FormattedValueExpression node) {
+            node.Parent = _currentScope;
+            if (node.Value is StarredExpression starred) {
+                starred.InFormattedValue = true;
+            }
+            return base.Walk(node);
+        }
+
         public override bool Walk(RaiseStatement node) {
             node.Parent = _currentScope;
             node.InFinally = _finallyCount[_finallyCount.Count - 1] != 0;
@@ -659,6 +754,8 @@ namespace IronPython.Compiler.Ast {
             // so we need to walk the for statement ourselves
             node.Left.Walk(_define);
 
+            node.List.Parent = _currentScope;
+            _currentScope.AddTracebackSpan(node.List.Span);
             node.Left?.Walk(this);
             node.List?.Walk(this);
 
@@ -763,19 +860,23 @@ namespace IronPython.Compiler.Ast {
         // FunctionDefinition
         public override bool Walk(FunctionDefinition node) {
             node._nameVariable = _globalScope.EnsureGlobalVariable("__name__");
-            bool hasTypeParameters = node.TypeParameterNames.Count != 0;
 
             // Name is defined in the enclosing context
             if (!node.IsLambda) {
                 node.PythonVariable = DefineName(node.Name);
             }
 
+            foreach (TypeParameterExpression typeParameter in node.TypeParameters) {
+                typeParameter.Parent = _currentScope;
+                typeParameter.PythonVariable = DefineName(typeParameter.Name);
+                typeParameter.Bound?.Walk(this);
+                typeParameter.DefaultValue?.Walk(this);
+            }
+
             // process the default arg values in the outer context
             foreach (Parameter p in node.Parameters) {
                 p.DefaultValue?.Walk(this);
-                if (!hasTypeParameters) {
-                    WalkAnnotation(p.Annotation, node);
-                }
+                WalkAnnotation(p.Annotation, node);
             }
             // process the decorators in the outer context
             if (node.Decorators != null) {
@@ -784,25 +885,13 @@ namespace IronPython.Compiler.Ast {
                 }
             }
 
-            node.TypeParameters?.Walk(this);
-            if (!hasTypeParameters) {
-                WalkAnnotation(node.ReturnAnnotation, node);
-            }
+            WalkAnnotation(node.ReturnAnnotation, node);
 
             PushScope(node);
 
             foreach (Parameter p in node.Parameters) {
                 p.Parent = _currentScope;
                 p.PythonVariable = DefineParameter(p.Name);
-            }
-
-            node.DefineTypeParameterVariables();
-
-            if (hasTypeParameters) {
-                foreach (Parameter p in node.Parameters) {
-                    WalkAnnotation(p.Annotation, node);
-                }
-                WalkAnnotation(node.ReturnAnnotation, node);
             }
 
             node.Body.Walk(this);
@@ -821,36 +910,6 @@ namespace IronPython.Compiler.Ast {
 
             foreach (string n in node.Names) {
                 PythonVariable conflict;
-                bool typeParameterBinding = false;
-                for (ScopeStatement scope = _currentScope.Parent;
-                    scope is not null && !scope.IsGlobal;
-                    scope = scope.Parent) {
-                    if (scope is FunctionDefinition function) {
-                        foreach (string typeParameterName in function.TypeParameterNames) {
-                            if (string.Equals(typeParameterName, n, StringComparison.Ordinal)) {
-                                typeParameterBinding = true;
-                                break;
-                            }
-                        }
-                        if (typeParameterBinding) break;
-                    }
-                }
-                if (!typeParameterBinding) {
-                    foreach (ScopeStatement scope in _scopes) {
-                        if (scope is FunctionDefinition function) {
-                            foreach (string typeParameterName in function.TypeParameterNames) {
-                                if (string.Equals(typeParameterName, n, StringComparison.Ordinal)) {
-                                    typeParameterBinding = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (typeParameterBinding) break;
-                    }
-                }
-                if (typeParameterBinding) {
-                    ReportSyntaxError($"no binding for nonlocal '{n}' found", node);
-                }
                 // Check current scope for conflicting variable
                 bool assignedGlobal = false;
                 if (_currentScope.TryGetVariable(n, out conflict)) {
@@ -900,7 +959,9 @@ namespace IronPython.Compiler.Ast {
                             _annotationTarget,
                             out List<PythonReference> references)) {
                         references = new List<PythonReference>();
-                        _functionAnnotationReferences.Add(_annotationTarget, references);
+                        _functionAnnotationReferences.Add(
+                            _annotationTarget,
+                            references);
                     }
                     references.Add(node.Reference);
                 }
@@ -908,16 +969,18 @@ namespace IronPython.Compiler.Ast {
             return true;
         }
 
-        private void WalkAnnotation(Expression annotation, FunctionDefinition target) {
+        private void WalkAnnotation(
+            Expression annotation,
+            FunctionDefinition target) {
             if (annotation is null) return;
-            bool previous = _walkingAnnotation;
+            bool previousWalking = _walkingAnnotation;
             FunctionDefinition previousTarget = _annotationTarget;
             _walkingAnnotation = true;
             _annotationTarget = target;
             try {
                 annotation.Walk(this);
             } finally {
-                _walkingAnnotation = previous;
+                _walkingAnnotation = previousWalking;
                 _annotationTarget = previousTarget;
             }
         }
@@ -1092,6 +1155,28 @@ namespace IronPython.Compiler.Ast {
                 }
                 return false;
             }
+
+            public override bool Walk(StarredExpression node) {
+                node.Value.Walk(this);
+                return false;
+            }
+        }
+
+        private string GetDiagnosticName(string name) {
+            HashSet<ScopeStatement> visited = new();
+            for (ScopeStatement scope = _currentScope;
+                scope is not null && visited.Add(scope);
+                scope = scope.Parent) {
+                if (scope is ClassDefinition classDefinition) {
+                    string prefix = "_" + classDefinition.Name;
+                    if (name.StartsWith(prefix, StringComparison.Ordinal)
+                        && name.Length > prefix.Length) {
+                        return name[prefix.Length..];
+                    }
+                    break;
+                }
+            }
+            return name;
         }
 
         // CallExpression

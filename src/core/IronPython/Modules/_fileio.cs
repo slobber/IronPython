@@ -9,6 +9,7 @@ using System.Dynamic;
 using System.IO;
 using System.Linq.Expressions;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -52,10 +53,17 @@ namespace IronPython.Modules {
 
             private readonly StreamBox _streams;
             private bool _closed, _closefd;
+            private bool _append;
+            private bool _isFinalizing;
             private WeakRefTracker? _tracker;
             private readonly PythonContext _context;
 
-            public object? name;
+            private object? _name;
+
+            public object? name {
+                get => _name;
+                set => _name = value;
+            }
 
 
             internal FileIO(CodeContext/*!*/ context, Stream stream)
@@ -65,16 +73,19 @@ namespace IronPython.Modules {
 
             internal FileIO(CodeContext/*!*/ context, StreamBox streams)
                 : base(context) {
+                _usePythonFinalizer = false;
                 _context = context.LanguageContext;
 
                 this.mode = streams.WriteStream.CanWrite ? streams.ReadStream.CanRead ? "w+" : "w" : "r";
                 _streams = streams;
                 _closefd = !streams.IsConsoleStream();
+                InitializePythonFinalization(context);
             }
 
 
             public FileIO(CodeContext/*!*/ context, int fd, [NotNone] string mode = "r", bool closefd = true, object? opener = null)
                 : base(context) {
+                _usePythonFinalizer = false;
                 if (fd < 0) {
                     throw PythonOps.ValueError("fd must be >= 0");
                 }
@@ -84,14 +95,53 @@ namespace IronPython.Modules {
 
                 _streams = _context.FileManager.GetStreams(fd); // OSError here if no such fd
 
-                name = fd;
+                PythonOps.SetAttr(context, this, "name", fd);
 
                 _closefd = closefd && !_streams.IsConsoleStream();
+                InitializePythonFinalization(context);
+            }
+
+            public FileIO(
+                CodeContext/*!*/ context,
+                [NotNone] object file,
+                [NotNone] string mode = "r",
+                bool closefd = true,
+                object? opener = null)
+                : this(
+                    context,
+                    ConvertFileDescriptorArgument(context, file),
+                    mode,
+                    closefd,
+                    opener) {
+            }
+
+            public FileIO(
+                CodeContext/*!*/ context,
+                bool fd,
+                [NotNone] string mode = "r",
+                bool closefd = true,
+                object? opener = null)
+                : this(context, fd ? 1 : 0, mode, closefd, opener) {
+                PythonOps.WarnWithStackLevel(
+                    context,
+                    PythonExceptions.RuntimeWarning,
+                    1,
+                    "bool is used as a file descriptor");
+            }
+
+            public FileIO(
+                CodeContext/*!*/ context,
+                [NotNone] Bytes path,
+                [NotNone] string mode = "r",
+                bool closefd = true,
+                object? opener = null)
+                : this(context, PythonOps.FsPathDecoded(context, path), mode, closefd, opener) {
             }
 
 
             public FileIO(CodeContext/*!*/ context, [NotNone] string name, [NotNone] string mode = "r", bool closefd = true, object? opener = null)
                 : base(context) {
+                _usePythonFinalizer = false;
                 if (name.Contains('\0')) {
                     throw PythonOps.ValueError("embedded null character");
                 }
@@ -99,18 +149,22 @@ namespace IronPython.Modules {
                     throw PythonOps.ValueError("Cannot use closefd=False with file name");
                 }
 
-                this.name = name;
+                _name = name;
                 PlatformAdaptationLayer pal = context.LanguageContext.DomainManager.Platform;
 
                 _context = context.LanguageContext;
                 this.mode = NormalizeMode(mode, out int flags);
+                _append = mode.Contains('a');
 
                 if (opener is null) {
                     if (Directory.Exists(name)) {
-                        throw PythonOps.OSError(
-                            PythonErrno.EISDIR,
-                            "Is a directory",
-                            name);
+                        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
+                            throw PythonOps.OSError(
+                                PythonErrno.EACCES,
+                                "Permission denied",
+                                name);
+                        }
+                        throw PythonOps.OSError(PythonErrno.EISDIR, "Is a directory", name);
                     }
                     if ((RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) && !ClrModule.IsMono) {
                         // Use PosixFileStream to operate on fd directly
@@ -133,7 +187,7 @@ namespace IronPython.Modules {
                                 _streams = new(OpenFile(context, pal, name, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite));
                                 break;
                             case "ab":
-                                _streams = new(OpenFile(context, pal, name, FileMode.Append, FileAccess.Write, FileShare.ReadWrite));
+                                _streams = new(OpenFile(context, pal, name, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite));
                                 _streams.WriteStream.Seek(0L, SeekOrigin.End);
                                 break;
                             case "rb+":
@@ -147,7 +201,7 @@ namespace IronPython.Modules {
                                 break;
                             case "ab+":
                                 // Opening writeStream before readStream will create the file if it does not exist
-                                var writeStream = OpenFile(context, pal, name, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                                var writeStream = OpenFile(context, pal, name, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
                                 var readStream = OpenFile(context, pal, name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                                 readStream.Seek(0L, SeekOrigin.End);
                                 writeStream.Seek(0L, SeekOrigin.End);
@@ -194,6 +248,18 @@ namespace IronPython.Modules {
                 }
 
                 _closefd = true;
+                InitializePythonFinalization(context);
+            }
+
+            private void InitializePythonFinalization(
+                CodeContext/*!*/ context) {
+                if (DynamicHelpers.GetPythonType(this).Name == "FileIO") {
+                    return;
+                }
+                IWeakReferenceable weakReferenceable = this;
+                if (weakReferenceable.GetWeakRef() is null) {
+                    PythonOps.InitializeForFinalization(context, this);
+                }
             }
 
 
@@ -308,26 +374,65 @@ namespace IronPython.Modules {
                 if (_closed) {
                     return;
                 }
-
                 try {
-                    flush(context);
-                } catch (IOException) { /* ignore */ } catch (OSException) { /* ignore */ }
-                // flushing can fail, esp. if the other half of a pipe is closed
-                // ignore it because we're closing anyway
-
-                _closed = true;
-
-                if (_closefd) {
-                    _streams.CloseStreams(_context.RawFileManager);
+                    EnsureDescriptorOpen();
+                } catch (Exception) {
+                    _closed = true;
+                    if (!_closefd) {
+                        return;
+                    }
+                    throw;
                 }
+
+                CloseBuffered(
+                    () => InvokeFlush(context),
+                    () => {
+                        _closed = true;
+                        if (_closefd) {
+                            _streams.CloseStreams(_context.RawFileManager);
+                        }
+                    });
             }
 
 
             [Documentation("True if the file is closed")]
             public override bool closed => _closed;
 
+            ~FileIO() {
+                if (_closed) {
+                    return;
+                }
+
+                try {
+                    _closed = true;
+                    if (_closefd) {
+                        _streams.CloseStreams(_context.RawFileManager);
+                    }
+                } catch {
+                }
+            }
+
 
             public bool closefd => _closefd;
+
+#pragma warning disable IPY01
+            public object _finalizing {
+                get => _isFinalizing;
+                set {
+                    if (value is null) {
+                        throw PythonOps.TypeError(
+                            "attribute value type must be bool");
+                    }
+                    if (value is not bool finalizing) {
+                        throw PythonOps.TypeError(
+                            "attribute value type must be bool");
+                    }
+                    _isFinalizing = finalizing;
+                }
+            }
+#pragma warning restore IPY01
+
+            public int _blksize => DEFAULT_BUFFER_SIZE;
 
 
             [Documentation("Return underlying file descriptor if one exists.")]
@@ -430,7 +535,7 @@ namespace IronPython.Modules {
 
 
             [Documentation("readinto() -> Same as RawIOBase.readinto().")]
-            public BigInteger readinto([NotNone] IBufferProtocol buffer) {
+            private BigInteger ReadIntoBuffer([NotNone] IBufferProtocol buffer) {
                 EnsureReadable();
 
                 using var pythonBuffer = buffer.GetBufferNoThrow(BufferFlags.Writable)
@@ -444,7 +549,7 @@ namespace IronPython.Modules {
 
             public override BigInteger readinto(CodeContext/*!*/ context, [NotNone] object buf) {
                 var bufferProtocol = Converter.Convert<IBufferProtocol>(buf);
-                return readinto(bufferProtocol);
+                return ReadIntoBuffer(bufferProtocol);
             }
 
 
@@ -466,6 +571,7 @@ namespace IronPython.Modules {
                 """)]
             public override BigInteger seek(CodeContext/*!*/ context, BigInteger offset, [Optional, NotNone] object whence) {
                 _checkClosed();
+                EnsureDescriptorOpen();
 
                 var origin = (SeekOrigin)GetInt(whence);
                 if (origin < SeekOrigin.Begin || origin > SeekOrigin.End)
@@ -495,6 +601,7 @@ namespace IronPython.Modules {
             [Documentation("tell() -> int\n\nCurrent file position.")]
             public override BigInteger tell(CodeContext/*!*/ context) {
                 _checkClosed();
+                EnsureDescriptorOpen();
 
                 return _streams.ReadStream.Position;
             }
@@ -550,6 +657,9 @@ namespace IronPython.Modules {
                 using var buffer = bufferProtocol.GetBuffer();
 
                 EnsureWritable();
+                if (_append || mode[0] == 'a') {
+                    _streams.WriteStream.Seek(0L, SeekOrigin.End);
+                }
                 return _streams.Write(buffer);
             }
 
@@ -557,8 +667,68 @@ namespace IronPython.Modules {
 
             #region ICodeFormattable Members
 
+            public object __reduce_ex__(
+                CodeContext/*!*/ context,
+                int protocol) {
+                throw ThrowCannotPickle();
+            }
+
+            public object __reduce__(CodeContext/*!*/ context) {
+                throw ThrowCannotPickle();
+            }
+
+            private Exception ThrowCannotPickle() {
+                return PythonOps.TypeError(
+                    "cannot pickle '{0}' object",
+                    PythonOps.GetPythonTypeName(this));
+            }
+
             public string __repr__(CodeContext/*!*/ context) {
-                return string.Format("<_io.FileIO name={0} mode='{1}'>", PythonOps.Repr(context, name), mode);
+                var infinite = PythonOps.GetAndCheckInfinite(this);
+                if (infinite is null) {
+                    throw PythonOps.RuntimeError(
+                        "maximum recursion depth exceeded");
+                }
+                int index = infinite.Count;
+                infinite.Add(this);
+                try {
+                    string typeName = PythonOps.GetPythonTypeName(this);
+                    if (typeName == "FileIO") {
+                        typeName = "_io.FileIO";
+                    }
+                    if (_closed) {
+                        return $"<{typeName} [closed]>";
+                    }
+                    string name = _name is null
+                        ? $"fd={fileno(context)}"
+                        : $"name={PythonOps.Repr(context, _name)}";
+                    return string.Format(
+                        "<{0} {1} mode='{2}' closefd={3}>",
+                        typeName,
+                        name,
+                        mode,
+                        _closefd ? "True" : "False");
+                } finally {
+                    infinite.RemoveAt(index);
+                }
+            }
+
+            [SpecialName]
+            public void DeleteMember(
+                CodeContext/*!*/ context,
+                [NotNone] string member) {
+                if (member == nameof(name)) {
+                    _name = null;
+                    return;
+                }
+                if (member == "_finalizing") {
+                    throw PythonOps.TypeError(
+                        "can't delete numeric/char attribute");
+                }
+                throw PythonOps.AttributeError(
+                    "'{0}' object has no attribute '{1}'",
+                    PythonOps.GetPythonTypeName(this),
+                    member);
             }
 
             #endregion
@@ -601,6 +771,23 @@ namespace IronPython.Modules {
                 PythonOps.SetAttr(context, pyExcep, "filename", name);
             }
 
+            private static int ConvertFileDescriptorArgument(
+                CodeContext context,
+                object file) {
+                if (file is bool value) {
+                    PythonOps.WarnWithStackLevel(
+                        context,
+                        PythonExceptions.RuntimeWarning,
+                        1,
+                        "bool is used as a file descriptor");
+                    return value ? 1 : 0;
+                }
+
+                throw PythonOps.TypeError(
+                    "FileIO() argument 1 must be a file descriptor, not {0}",
+                    PythonOps.GetPythonTypeName(file));
+            }
+
 
             private static Stream OpenFile(CodeContext/*!*/ context, PlatformAdaptationLayer pal, string name, FileMode fileMode, FileAccess fileAccess, FileShare fileShare) {
                 if (string.IsNullOrWhiteSpace(name)) throw PythonOps.OSError(PythonErrno.ENOENT, "No such file or directory", filename: name);
@@ -617,14 +804,34 @@ namespace IronPython.Modules {
             }
 
             private void EnsureReadable() {
+                if (_isFinalizing) {
+                    throw PythonOps.TypeError(
+                        "I/O operation on closed file");
+                }
                 _checkClosed();
+                EnsureDescriptorOpen();
                 _checkReadable("File not open for reading");
             }
 
 
             private void EnsureWritable() {
+                if (_isFinalizing) {
+                    throw PythonOps.TypeError(
+                        "I/O operation on closed file");
+                }
                 _checkClosed();
+                EnsureDescriptorOpen();
                 _checkWritable("File not open for writing");
+            }
+
+            private void EnsureDescriptorOpen() {
+                if (_streams.Id >= 0
+                    && (!_context.FileManager.TryGetStreams(_streams.Id, out StreamBox? current)
+                        || !ReferenceEquals(current, _streams))) {
+                    throw PythonOps.OSError(
+                        PythonErrno.EBADF,
+                        "Bad file descriptor");
+                }
             }
 
             #endregion

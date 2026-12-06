@@ -244,9 +244,7 @@ namespace IronPython.Runtime.Exceptions {
                 var rest = new List<object>();
                 SplitChildren(context, condition, matching, rest);
                 if (matching.Count == 0) return null;
-                if (matching.Count == _exceptions.Count
-                    && condition is not PythonType
-                    && condition is not PythonTuple) {
+                if (rest.Count == 0) {
                     return this;
                 }
                 return InvokeDerive(context, this, PythonTuple.Make(matching));
@@ -256,7 +254,14 @@ namespace IronPython.Runtime.Exceptions {
                 CodeContext context,
                 object condition,
                 List<object> matching,
-                List<object> rest) {
+                List<object> rest,
+                int depth = 1) {
+                if (depth >= Math.Min(
+                        context.LanguageContext.RecursionLimit,
+                        1000)) {
+                    throw PythonOps.RecursionError(
+                        "maximum recursion depth exceeded");
+                }
                 foreach (object exception in _exceptions) {
                     if (exception is _BaseExceptionGroup nested) {
                         if (Matches(context, condition, nested)) {
@@ -268,7 +273,8 @@ namespace IronPython.Runtime.Exceptions {
                                 context,
                                 condition,
                                 nestedMatching,
-                                nestedRest);
+                                nestedRest,
+                                depth + 1);
                             if (nestedMatching.Count != 0) {
                                 matching.Add(InvokeDerive(
                                     context,

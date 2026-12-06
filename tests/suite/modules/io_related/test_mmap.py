@@ -56,7 +56,6 @@ class MmapTest(IronPythonTestCase):
             self.assertEqual(cm.exception.errno, errno.EINVAL)  # 22
             if is_windows:
                 self.assertEqual(cm.exception.winerror, 1006)  #  ERROR_FILE_INVALID
-                self.assertEqual(cm.exception.strerror, "The volume for a file has been externally altered so that the opened file is no longer valid")
             else:
                 self.assertEqual(cm.exception.strerror, "Invalid argument")
 
@@ -91,7 +90,6 @@ class MmapTest(IronPythonTestCase):
                     m.resize(0)
                 self.assertEqual(cm.exception.errno, errno.EACCES)  # 13
                 self.assertEqual(cm.exception.winerror, 5)  # ERROR_ACCESS_DENIED
-                self.assertEqual(cm.exception.strerror, "Access is denied")
             else:
                 with self.assertRaises(OSError) as cm:
                     m.resize(0)

@@ -106,25 +106,22 @@ selph = None
 
 def execAdd():
     exec('a=2')
-    selph.assertTrue(locals() == {'a': 2})
+    selph.assertEqual(locals(), {})
 
 def execAddExisting():
     b = 5
     exec('a=2')
-    selph.assertTrue(locals() == {'a': 2, 'b':5})
+    selph.assertEqual(locals(), {'b': 5})
 
 def execAddExistingArgs(c):
     b = 5
     exec('a=2')
-    selph.assertTrue(locals() == {'a': 2, 'b': 5, 'c':7})
+    selph.assertEqual(locals(), {'b': 5, 'c': 7})
 
 def execDel():
     a = 5
     exec('del(a)')
-    if is_cli: # https://github.com/IronLanguages/ironpython3/issues/1029
-        selph.assertEqual(locals(), {})
-    else:
-        selph.assertEqual(locals(), {'a': 5})
+    selph.assertEqual(locals(), {'a': 5})
 
 def nolocals():
     selph.assertEqual(locals(), {})
@@ -958,7 +955,12 @@ class NameBindingTest(IronPythonTestCase):
     def test_dir_list(self):
         for m in dir([]):
             c = callable(m)
-            a = getattr([], m)
+            if is_cli and m == '__class_getitem__':
+                # IronPython exposes list[...] as type subscription rather
+                # than an instance-bound classmethod descriptor.
+                continue
+            else:
+                a = getattr([], m)
 
     def test_del_undefined(self):
         success = False
@@ -1103,7 +1105,7 @@ class NameBindingTest(IronPythonTestCase):
         self.assertRaises(NameError, f)
 
 
-        self.assertEqual(fooCheck(), 42)
+        self.assertRaises(KeyError, fooCheck)
 
         def f():
             import os

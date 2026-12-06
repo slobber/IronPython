@@ -148,7 +148,10 @@ namespace IronPython.Runtime {
         private static int _builtinProfileScopeDepth;
         private Debugging.TracePipeline _tracePipeline;
         private readonly Microsoft.Scripting.Utils.ThreadLocal<PythonTracebackListener> _tracebackListeners = new Microsoft.Scripting.Utils.ThreadLocal<PythonTracebackListener>();
+        private object _allThreadsTrace;
+        private object _allThreadsProfile;
         private int _tracebackListenersCount;
+        private static int _isFinalizing;
 
         internal FunctionCode.CodeList _allCodes;
         internal readonly object _codeCleanupLock = new object();
@@ -195,6 +198,7 @@ namespace IronPython.Runtime {
             }
 
             InitializeBuiltins();
+            IronPython.Runtime.Operations.PythonOps.InitializeTemplateTypes();
             InitializeSystemState();
             SystemState.__dict__["lazy_modules"] = SysModule.GetLazyModules(this);
 
@@ -203,6 +207,14 @@ namespace IronPython.Runtime {
                 new PythonList(new object[] { string.Empty }) :
                 new PythonList(PythonOptions.Arguments)
             );
+            string[] commandLine = Environment.GetCommandLineArgs();
+            var originalArguments = new PythonList {
+                Environment.ProcessPath ?? commandLine[0]
+            };
+            for (int i = 1; i < commandLine.Length; i++) {
+                originalArguments.Add(commandLine[i]);
+            }
+            SetSystemStateValue("orig_argv", originalArguments);
 
             if (PythonOptions.WarningFilters.Count > 0) {
                 SystemState.__dict__["warnoptions"] = new PythonList(PythonOptions.WarningFilters);
@@ -284,6 +296,19 @@ namespace IronPython.Runtime {
             } catch (SecurityException) { }
 #endif
 
+            string runtimeDirectory = Path.GetDirectoryName(
+                typeof(PythonContext).Assembly.Location);
+            if (!string.IsNullOrEmpty(runtimeDirectory)) {
+                string runtimeLib = Path.Combine(runtimeDirectory, "lib");
+                if (Directory.Exists(runtimeLib) && !path.Contains(runtimeLib)) {
+                    path.append(runtimeLib);
+                }
+                string runtimeDlls = Path.Combine(runtimeDirectory, "DLLs");
+                if (Directory.Exists(runtimeDlls) && !path.Contains(runtimeDlls)) {
+                    path.append(runtimeDlls);
+                }
+            }
+
             SystemState.__dict__["path"] = path;
 
             RecursionLimit = PythonOptions.RecursionLimit;
@@ -318,6 +343,7 @@ namespace IronPython.Runtime {
             _mainThreadFunctionStack = PythonOps.GetFunctionStack();
 
             BootstrapImportLib();
+            IsInitialized = true;
 
             void BootstrapImportLib() {
                 if (PythonOptions.NoImportLib) return;
@@ -411,6 +437,8 @@ namespace IronPython.Runtime {
             }
         }
 
+        internal bool IsInitialized { get; private set; }
+
         internal TopNamespaceTracker TopNamespace { get; }
 
 #if FEATURE_THREAD
@@ -499,7 +527,10 @@ namespace IronPython.Runtime {
 
         private int DoubleHasherImpl(object o, ref HashDelegate dlg) {
             if (o != null && o.GetType() == typeof(double)) {
-                return DoubleOps.__hash__((double)o);
+                double value = (double)o;
+                return double.IsNaN(value)
+                    ? o.GetHashCode()
+                    : DoubleOps.__hash__(value);
             }
 
             dlg = FallbackHasher;
@@ -805,7 +836,9 @@ namespace IronPython.Runtime {
             };
             flags.quiet = PythonOptions.Quiet ? 1 : 0;
             flags.isolated = PythonOptions.Isolated ? 1 : 0;
+            flags.dev_mode = PythonOptions.DevMode;
             flags.utf8_mode = PythonOptions.Utf8Mode ? 1 : 0;
+            flags.warn_default_encoding = PythonOptions.WarnDefaultEncoding ? 1 : 0;
         }
 
         internal bool ShouldInterpret(PyAst.PythonAst ast) {
@@ -829,13 +862,18 @@ namespace IronPython.Runtime {
             return PythonOptions.NoAdaptiveCompilation && (filter == null || source.HasPath && filter.IsMatch(source.Path));
         }
 
-        private static PyAst.PythonAst ParseAndBindAst(CompilerContext context) {
+        private static PyAst.PythonAst ParseAndBindAst(
+            CompilerContext context,
+            string sourceCode = null) {
             ScriptCodeParseResult properties = ScriptCodeParseResult.Complete;
             bool propertiesSet = false;
             int errorCode = 0;
 
             PyAst.PythonAst ast;
-            using (Parser parser = Parser.CreateParser(context, PythonContext.GetPythonOptions(null))) {
+            using (Parser parser = Parser.CreateParser(
+                context,
+                PythonContext.GetPythonOptions(null),
+                sourceCode)) {
                 switch (context.SourceUnit.Kind) {
                     case SourceCodeKind.InteractiveCode:
                         ast = parser.ParseInteractiveCode(out properties);
@@ -881,7 +919,11 @@ namespace IronPython.Runtime {
             return ast;
         }
 
-        internal static ScriptCode CompilePythonCode(SourceUnit/*!*/ sourceUnit, CompilerOptions/*!*/ options, ErrorSink/*!*/ errorSink) {
+        internal static ScriptCode CompilePythonCode(
+            SourceUnit/*!*/ sourceUnit,
+            CompilerOptions/*!*/ options,
+            ErrorSink/*!*/ errorSink,
+            string sourceCode = null) {
             var pythonOptions = (PythonCompilerOptions)options;
 
             if (sourceUnit.Kind == SourceCodeKind.File) {
@@ -890,9 +932,27 @@ namespace IronPython.Runtime {
 
             CompilerContext context = new CompilerContext(sourceUnit, options, errorSink);
 
-            PyAst.PythonAst ast = ParseAndBindAst(context);
+            PyAst.PythonAst ast = ParseAndBindAst(
+                context,
+                sourceCode);
             if (ast == null) {
                 return null;
+            }
+
+            if (((PythonContext)sourceUnit.LanguageContext).IsInitialized) {
+                string source = sourceCode
+                    ?? sourceUnit.GetCode();
+                string warningModule = pythonOptions.ModuleName;
+                if (warningModule is null) {
+                    warningModule = sourceUnit.Path is { } path
+                        && System.IO.File.Exists(path)
+                            ? null
+                            : sourceUnit.Path ?? "<unknown>";
+                }
+                IronPython.Modules._ast.WarnSyntaxWarnings(
+                    sourceUnit,
+                    source,
+                    warningModule);
             }
 
             return ast.ToScriptCode();
@@ -951,7 +1011,7 @@ namespace IronPython.Runtime {
 
             // read the magic comments (PEP-263)
             string line;
-            int maxMagicLineLen = 512;
+            int maxMagicLineLen = 1024 * 1024;
             line = ReadOneLine(stream, maxMagicLineLen);
             linesRead++;
 
@@ -1397,8 +1457,12 @@ namespace IronPython.Runtime {
             SetSystemStateValue("path", new PythonList(SharedContext, paths));
         }
 
+        internal static bool IsFinalizing
+            => Volatile.Read(ref _isFinalizing) != 0;
+
         public override void Shutdown() {
             object callable;
+            Interlocked.Exchange(ref _isFinalizing, 1);
 
 #if FEATURE_ASSEMBLY_RESOLVE && FEATURE_FILESYSTEM
             UnhookAssemblyResolve();
@@ -2325,7 +2389,18 @@ namespace IronPython.Runtime {
                 }
             }
 
-            site.Target(site, o);
+            try {
+                site.Target(site, o);
+            } catch (AttributeErrorException error)
+                when (o is not PythonType
+                    && error.Message.StartsWith(
+                        "type object '",
+                        StringComparison.Ordinal)) {
+                throw new AttributeErrorException(
+                    $"'{PythonOps.GetPythonTypeName(o)}' object has no attribute '{name}'",
+                    name,
+                    o);
+            }
         }
 
         internal CallSite<Func<CallSite, CodeContext, object, string, PythonTuple, object, PythonDictionary, object>> MetaClassCallSite {
@@ -2887,7 +2962,12 @@ namespace IronPython.Runtime {
                 switch (o.GetType().GetTypeCode()) {
                     case TypeCode.Int32: return Int32Ops.__hash__((int)o);
                     case TypeCode.String: return ((string)o).GetHashCode();
-                    case TypeCode.Double: return DoubleOps.__hash__((double)o);
+                    case TypeCode.Double: {
+                        double value = (double)o;
+                        return double.IsNaN(value)
+                            ? o.GetHashCode()
+                            : DoubleOps.__hash__(value);
+                    }
                     case TypeCode.Int16: return Int16Ops.__hash__((short)o);
                     case TypeCode.Int64: return Int64Ops.__hash__((long)o);
                     case TypeCode.SByte: return SByteOps.__hash__((sbyte)o);
@@ -2986,7 +3066,7 @@ namespace IronPython.Runtime {
                 return ret;
             }
 
-            throw PythonOps.TypeErrorForBinaryOp("divmod", x, y);
+            throw PythonOps.TypeErrorForBinaryOp("divmod()", x, y);
 
         }
 
@@ -4003,6 +4083,11 @@ namespace IronPython.Runtime {
             }
         }
 
+        internal void SetTraceAllThreads(object o) {
+            _allThreadsTrace = o;
+            SetTrace(o);
+        }
+
         internal void SetProfile(object o) {
             if (o == null && _debugContext == null) {
                 _builtinProfileScopeDepth = 0;
@@ -4051,9 +4136,15 @@ namespace IronPython.Runtime {
             }
         }
 
+        internal void SetProfileAllThreads(object o) {
+            _allThreadsProfile = o;
+            SetProfile(o);
+        }
+
         internal object GetProfile() {
             return _debugContext != null
                 ? _tracebackListeners.Value?.ProfileObject
+                    ?? _allThreadsProfile
                 : null;
         }
 
@@ -4105,7 +4196,7 @@ namespace IronPython.Runtime {
 
             var listener = _tracebackListeners.Value;
 
-            return listener?.TraceObject;
+            return listener?.TraceObject ?? _allThreadsTrace;
         }
 
         #endregion

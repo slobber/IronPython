@@ -55,7 +55,7 @@ namespace IronPythonTest {
             var current = System.Reflection.Assembly.GetExecutingAssembly().Location;
             var found = false;
             while (!found && !string.IsNullOrEmpty(current)) {
-                var test = Path.Combine(current, "src", "core", "IronPython");
+                var test = Path.Combine(current, "src", "core", "IronPython.StdLib", "lib");
                 if (Directory.Exists(test)) {
                     return current;
                 }
@@ -1958,8 +1958,8 @@ f.foo = 3
             ncinstnames.Sort();
             fnames.Sort();
 
-            Assert.That(new[] { "__class__", "__delattr__", "__dict__", "__doc__", "__eq__", "__format__", "__ge__", "__getattribute__", "__gt__", "__hash__", "__init__", "__init_subclass__", "__le__", "__lt__", "__module__", "__ne__", "__new__", "__reduce__", "__reduce_ex__", "__repr__", "__setattr__", "__sizeof__", "__str__", "__subclasshook__", "__weakref__", "abc", "classmethod", "foo", "staticfunc" }, Is.EqualTo(ncnames.ToArray()));
-            Assert.That(new[] { "__class__", "__delattr__", "__dict__", "__doc__", "__eq__", "__format__", "__ge__", "__getattribute__", "__gt__", "__hash__", "__init__", "__init_subclass__", "__le__", "__lt__", "__module__", "__ne__", "__new__", "__reduce__", "__reduce_ex__", "__repr__", "__setattr__", "__sizeof__", "__str__", "__subclasshook__", "__weakref__", "abc", "baz", "classmethod", "foo", "staticfunc" }, Is.EqualTo(ncinstnames.ToArray()));
+            Assert.That(new[] { "__class__", "__delattr__", "__dict__", "__dir__", "__doc__", "__eq__", "__format__", "__ge__", "__getattribute__", "__getstate__", "__gt__", "__hash__", "__init__", "__init_subclass__", "__le__", "__lt__", "__module__", "__ne__", "__new__", "__reduce__", "__reduce_ex__", "__repr__", "__setattr__", "__sizeof__", "__str__", "__subclasshook__", "__weakref__", "abc", "classmethod", "foo", "staticfunc" }, Is.EqualTo(ncnames.ToArray()));
+            Assert.That(new[] { "__class__", "__delattr__", "__dict__", "__dir__", "__doc__", "__eq__", "__format__", "__ge__", "__getattribute__", "__getstate__", "__gt__", "__hash__", "__init__", "__init_subclass__", "__le__", "__lt__", "__module__", "__ne__", "__new__", "__reduce__", "__reduce_ex__", "__repr__", "__setattr__", "__sizeof__", "__str__", "__subclasshook__", "__weakref__", "abc", "baz", "classmethod", "foo", "staticfunc" }, Is.EqualTo(ncinstnames.ToArray()));
 
             Assert.That(new[] { "foo" }, Is.EqualTo(fnames.ToArray()));
         }
@@ -2130,6 +2130,7 @@ instOC = TestOC()
         public void ScenarioAddToPath() { // runs first to avoid path-order issues
             //pe.InitializeModules(ipc_path, ipc_path + "\\ipy.exe", pe.VersionString);
             string tempFile1 = Path.GetTempFileName();
+            var originalPaths = new List<string>(_pe.GetSearchPaths());
 
             try {
                 File.WriteAllText(tempFile1, "from testpkg1.does_not_exist import *");
@@ -2146,6 +2147,7 @@ instOC = TestOC()
                 _pe.CreateScriptSourceFromFile(tempFile1).Execute(scope);
                 _pe.CreateScriptSourceFromString("give_back(eval('2 + 3'))", SourceCodeKind.Statements).Execute(scope);
             } finally {
+                _pe.SetSearchPaths(originalPaths);
                 File.Delete(tempFile1);
             }
         }

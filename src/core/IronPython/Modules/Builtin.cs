@@ -12,6 +12,7 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.Tasks;
 
 using IronPython.Compiler;
 using IronPython.Compiler.Ast;
@@ -45,358 +46,6 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         public static Ellipsis Ellipsis => Ellipsis.Value;
 
         public static NotImplementedType NotImplemented => NotImplementedType.Value;
-
-        public static object __build_type_alias__(
-            CodeContext context,
-            [NotNone] string name,
-            object? thunk,
-            [NotNone] PythonTuple typeParameters,
-            string? qualname = null,
-            object? module = null,
-            string? source = null,
-            bool useSource = false,
-            PythonTuple? enclosingTypeParameters = null,
-            bool includeClassScope = true,
-            bool cacheValue = true,
-            bool evaluateThunk = true) {
-            PythonTuple enclosingParameters = enclosingTypeParameters ?? PythonTuple.EMPTY;
-            string resolvedQualname = qualname ?? name;
-            if (module is null
-                && context.GlobalDict.TryGetValue("__name__", out object? moduleName)) {
-                module = moduleName;
-            }
-            return new TypeAliasObject(
-                name,
-                resolvedQualname,
-                module,
-                thunk,
-                typeParameters,
-                context,
-                source,
-                useSource,
-                enclosingParameters,
-                includeClassScope,
-                cacheValue,
-                evaluateThunk);
-        }
-
-        public static object __build_generic_base__(
-            CodeContext context,
-            [NotNone] PythonTuple typeParameters) {
-            object typing = Importer.ImportModule(context, null, "typing", false, 0);
-            object generic = PythonOps.GetBoundAttr(context, typing, "Generic");
-            object makeUnpack = null!;
-            var normalized = new object[typeParameters.Count];
-            for (int i = 0; i < normalized.Length; i++) {
-                object parameter = typeParameters[i]!;
-                if (parameter is PythonTuple tuple
-                    && tuple.Count == 1) {
-                    parameter = tuple[0]!;
-                }
-                if (DynamicHelpers.GetPythonType(parameter).Name == "TypeVarTuple") {
-                    if (makeUnpack is null) {
-                        makeUnpack = PythonOps.GetBoundAttr(
-                            context,
-                            typing,
-                            "_make_unpack_for_type_parameter");
-                    }
-                    parameter = PythonCalls.Call(
-                        context,
-                        makeUnpack,
-                        parameter)!;
-                }
-                normalized[i] = parameter;
-            }
-            object item = normalized.Length == 1
-                ? normalized[0]
-                : PythonTuple.MakeTuple(normalized);
-            return PythonOps.GetIndex(context, generic, item)!;
-        }
-
-        [Documentation("")]
-        public static object __build_type_parameter__(
-            CodeContext context,
-            [NotNone] string kind,
-            [NotNone] string name) {
-            return BuildTypeParameter(context, kind, name, false, null);
-        }
-
-        [Documentation("")]
-        public static object __build_type_parameter__(
-            CodeContext context,
-            [NotNone] string kind,
-            [NotNone] string name,
-            [NotNone] object defaultValue) {
-            return BuildTypeParameter(context, kind, name, true, defaultValue);
-        }
-
-        public static object __build_type_parameter__(
-            CodeContext context,
-            [NotNone] string kind,
-            [NotNone] string name,
-            object? constraintsThunk,
-            object? boundThunk,
-            object? defaultThunk,
-            bool hasConstraints,
-            bool hasBound,
-            bool hasDefault,
-            string? boundSource = null,
-            string? defaultSource = null) {
-            object typeParameters = Importer.ImportModule(
-                context,
-                null,
-                "_typing",
-                false,
-                0);
-            object constructor = PythonOps.GetBoundAttr(context, typeParameters, kind);
-            var args = new List<object?> { name };
-            var names = new List<string>();
-            if (hasConstraints
-                && kind == "TypeVar"
-                && constraintsThunk is not null
-                && boundSource is null) {
-                object constraints = PythonCalls.Call(context, constraintsThunk)!;
-                if (constraints is not PythonTuple tuple) {
-                    throw PythonOps.TypeError("type parameter constraints must be a tuple");
-                }
-                args.AddRange(tuple);
-            }
-            if (hasBound) {
-                object? effectiveBoundThunk = boundSource is null
-                    ? boundThunk
-                    : new TypeParameterExpression(context, boundSource, boundThunk);
-                names.Add("bound");
-                args.Add(null);
-                names.Add("_bound_thunk");
-                args.Add(effectiveBoundThunk);
-            }
-            if (hasDefault) {
-                object? effectiveDefaultThunk = defaultSource is null
-                    ? defaultThunk
-                    : new TypeParameterExpression(context, defaultSource, defaultThunk);
-                names.Add("default");
-                args.Add(null);
-                names.Add("_default_thunk");
-                args.Add(effectiveDefaultThunk);
-            }
-            if (hasConstraints) {
-                object? effectiveConstraintsThunk = boundSource is null
-                    ? constraintsThunk
-                    : new TypeParameterExpression(
-                        context,
-                        boundSource,
-                        constraintsThunk);
-                names.Add("_constraints_thunk");
-                args.Add(effectiveConstraintsThunk);
-            }
-            if (kind is "TypeVar" or "ParamSpec") {
-                names.Add("infer_variance");
-                args.Add(true);
-            }
-            return PythonCalls.CallWithKeywordArgs(
-                context,
-                constructor,
-                args.ToArray(),
-                names.ToArray())!;
-        }
-
-        private static object BuildTypeParameter(
-            CodeContext context,
-            string kind,
-            string name,
-            bool hasDefault,
-            object? defaultValue) {
-            object typeParameters = Importer.ImportModule(
-                context,
-                null,
-                "_typing",
-                false,
-                0);
-            object constructor = PythonOps.GetBoundAttr(context, typeParameters, kind);
-            return hasDefault
-                ? PythonCalls.CallWithKeywordArgs(
-                    context,
-                    constructor,
-                    new object?[] { name, defaultValue },
-                    new[] { "default" })!
-                : PythonCalls.Call(context, constructor, name)!;
-        }
-
-        /// <summary>
-        /// Resolves the attributes consumed by a class pattern. This mirrors the
-        /// CPython MATCH_CLASS operation, including its lazy failure behavior for
-        /// missing attributes and its diagnostics for malformed match metadata.
-        /// </summary>
-        [Documentation("")]
-        public static PythonTuple? __match_class__(
-            CodeContext context,
-            [NotNone] object subject,
-            [NotNone] object type,
-            int positionalCount,
-            [NotNone] string keywordNames) {
-            string[] keywordNameList = string.IsNullOrEmpty(keywordNames)
-                ? Array.Empty<string>()
-                : keywordNames.Split('\0');
-            var attributes = new object?[positionalCount + keywordNameList.Length];
-            var seenAttributes = new HashSet<string>(StringComparer.Ordinal);
-
-            if (positionalCount != 0) {
-                bool hasMatchArgs = PythonOps.TryGetBoundAttr(
-                    context,
-                    type,
-                    "__match_args__",
-                    out object? matchArgs);
-                bool matchSelf = !hasMatchArgs && IsMatchSelfType(type);
-
-                if (hasMatchArgs && matchArgs is not PythonTuple) {
-                    throw PythonOps.TypeError(
-                        "{0}.__match_args__ must be a tuple (got {1})",
-                        PythonOps.GetPythonTypeName(type),
-                        PythonOps.GetPythonTypeName(matchArgs));
-                }
-
-                int allowed = matchSelf ? 1 : ((PythonTuple?)matchArgs)?.Count ?? 0;
-                if (allowed < positionalCount) {
-                    throw PythonOps.TypeError(
-                        "{0}() accepts {1} positional sub-pattern{2} ({3} given)",
-                        PythonOps.GetPythonTypeName(type),
-                        allowed,
-                        allowed == 1 ? string.Empty : "s",
-                        positionalCount);
-                }
-
-                if (matchSelf) {
-                    attributes[0] = subject;
-                } else {
-                    var names = (PythonTuple)matchArgs!;
-                    for (int i = 0; i < positionalCount; i++) {
-                        string name = names[i] as string
-                            ?? throw PythonOps.TypeError(
-                                "__match_args__ elements must be strings (got {0})",
-                                PythonOps.GetPythonTypeName(names[i]));
-                        if (!seenAttributes.Add(name)) {
-                            throw PythonOps.TypeError(
-                                "{0}() got multiple sub-patterns for attribute '{1}'",
-                                PythonOps.GetPythonTypeName(type),
-                                name);
-                        }
-                        if (!PythonOps.TryGetBoundAttr(context, subject, name, out object? value)) {
-                            return null;
-                        }
-                        attributes[i] = value;
-                    }
-                }
-            }
-
-            for (int i = 0; i < keywordNameList.Length; i++) {
-                string name = keywordNameList[i];
-                if (!seenAttributes.Add(name)) {
-                    throw PythonOps.TypeError(
-                        "{0}() got multiple sub-patterns for attribute '{1}'",
-                        PythonOps.GetPythonTypeName(type),
-                        name);
-                }
-                if (!PythonOps.TryGetBoundAttr(context, subject, name, out object? value)) {
-                    return null;
-                }
-                attributes[positionalCount + i] = value;
-            }
-
-            return PythonTuple.MakeTuple(attributes);
-        }
-
-        private static bool IsMatchSelfType(object type) {
-            if (type is not PythonType pythonType) {
-                return false;
-            }
-
-            return pythonType == TypeCache.Array
-                || pythonType == TypeCache.Boolean
-                || pythonType == TypeCache.BigInteger
-                || pythonType == TypeCache.ByteArray
-                || pythonType == TypeCache.Bytes
-                || pythonType == TypeCache.Complex
-                || pythonType == TypeCache.Dict
-                || pythonType == TypeCache.Double
-                || pythonType == TypeCache.FrozenDict
-                || pythonType == TypeCache.FrozenSet
-                || pythonType == TypeCache.Int32
-                || pythonType == TypeCache.PythonList
-                || pythonType == TypeCache.PythonTuple
-                || pythonType == TypeCache.Set
-                || pythonType == TypeCache.Single
-                || pythonType == TypeCache.String;
-        }
-
-        /// <summary>
-        /// Checks mapping-pattern keys with Python equality semantics before
-        /// attempting any captures. CPython requires this to raise ValueError
-        /// for duplicate keys even when a key is an attribute lookup.
-        /// </summary>
-        [Documentation("")]
-        public static object __match_mapping_keys__(
-            CodeContext context,
-            [NotNone] params object?[] keys) {
-            for (int i = 0; i < keys.Length; i++) {
-                for (int j = i + 1; j < keys.Length; j++) {
-                    if (PythonOps.EqualRetBool(context, keys[i], keys[j])) {
-                        throw PythonOps.ValueError(
-                            "mapping pattern checks duplicate key ({0})",
-                            PythonOps.Repr(context, keys[j]));
-                    }
-                }
-            }
-            return ScriptingRuntimeHelpers.True;
-        }
-
-        [Documentation("")]
-        public static string? __match_kind__(
-            CodeContext context,
-            [NotNone] object subject) {
-            if (subject is string || subject is Bytes || subject is ByteArray) {
-                return null;
-            }
-
-            PythonType subjectType = DynamicHelpers.GetPythonType(subject);
-            foreach (PythonType type in subjectType.ResolutionOrder) {
-                switch (type.Name) {
-                    case "dict":
-                    case "UserDict":
-                    case "Mapping":
-                    case "MutableMapping":
-                        return "map";
-                    case "list":
-                    case "tuple":
-                    case "UserList":
-                    case "array":
-                    case "memoryview":
-                    case "Sequence":
-                    case "MutableSequence":
-                        return "seq";
-                }
-            }
-
-            object abcModule = Importer.ImportModule(
-                context,
-                null,
-                "collections",
-                false,
-                0);
-            abcModule = PythonOps.GetBoundAttr(context, abcModule, "abc");
-            PythonType sequence = (PythonType)PythonOps.GetBoundAttr(
-                context,
-                abcModule,
-                "Sequence");
-            PythonType mapping = (PythonType)PythonOps.GetBoundAttr(
-                context,
-                abcModule,
-                "Mapping");
-            bool isSequence = PythonOps.IsInstance(context, subject, sequence);
-            bool isMapping = PythonOps.IsInstance(context, subject, mapping);
-            if (isSequence && !isMapping) return "seq";
-            if (isMapping) return "map";
-            return null;
-        }
 
         [Documentation("__import__(name, globals, locals, fromlist, level) -> module\n\nImport a module.")]
         [LightThrowing]
@@ -460,67 +109,6 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             }
         }
 
-        [Documentation("__lazy_import__(name, globals=None, locals=None, fromlist=(), level=0) -> lazy module")]
-        public static object __lazy_import__(
-            CodeContext context,
-            [NotNone] object name,
-            object? globals = null,
-            object? locals = null,
-            object? fromlist = null,
-            int level = 0) {
-            if (name is not string moduleName) {
-                throw PythonOps.TypeError(
-                    "__lazy_import__() argument 1 must be str, not {0}",
-                    PythonOps.GetPythonTypeName(name));
-            }
-            if (level < 0) {
-                throw PythonOps.ValueError("level must be >= 0");
-            }
-            if (globals is not null && globals is not PythonDictionary) {
-                throw PythonOps.TypeError(
-                    "globals must be a dict");
-            }
-            if (locals is not null && locals is not PythonDictionary) {
-                throw PythonOps.TypeError(
-                    "locals must be a dict");
-            }
-            if (fromlist is not null) {
-                IEnumerable items = fromlist is string
-                    ? new object[] { fromlist }
-                    : fromlist as IEnumerable
-                        ?? throw PythonOps.TypeError("fromlist must be a sequence");
-                foreach (object? item in items) {
-                    if (item is not string) {
-                        throw PythonOps.TypeError(
-                            "Item in ``from list'' must be str, not {0}",
-                            PythonOps.GetPythonTypeName(item));
-                    }
-                }
-            }
-
-            if (!SysModule.ShouldUseExplicitLazyImport(context, moduleName, fromlist)) {
-                return __import__(context, moduleName, globals, locals, fromlist, level);
-            }
-            var fromNames = new List<object>();
-            if (fromlist is not null) {
-                IEnumerable items = fromlist is string
-                    ? new object[] { fromlist }
-                    : (IEnumerable)fromlist;
-                foreach (object item in items) {
-                    fromNames.Add(item);
-                }
-            }
-            PythonDictionary importGlobals =
-                globals as PythonDictionary ?? context.GlobalDict;
-            SysModule.TrackLazyModule(context, moduleName);
-            return new LazyImport(
-                moduleName,
-                null,
-                level,
-                importGlobals,
-                fromList: PythonTuple.MakeTuple(fromNames.ToArray()));
-        }
-
         [Documentation("abs(number) -> number\n\nReturn the absolute value of the argument.")]
         public static object abs(CodeContext/*!*/ context, object? o) {
             if (o is int i32) return Int32Ops.Abs(i32);
@@ -575,6 +163,53 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
         public static PythonType bytearray => TypeCache.ByteArray;
 
+        public static object __build_class__(
+            CodeContext context,
+            [NotNone] object function,
+            [NotNone] string name,
+            [ParamDictionary] IDictionary<object, object> keywordArguments,
+            [NotNone] params object[] bases) {
+            var classDictionary = new PythonDictionary();
+            PythonCalls.Call(context, function, classDictionary);
+            object metaclass = TypeCache.PythonType;
+            if (keywordArguments.TryGetValue(
+                    "metaclass",
+                    out object? configuredMetaclass)) {
+                metaclass = configuredMetaclass!;
+                keywordArguments.Remove("metaclass");
+            }
+            return PythonCalls.CallWithKeywordArgs(
+                context,
+                metaclass,
+                new object[] {
+                    name,
+                    PythonTuple.MakeTuple(bases),
+                    classDictionary
+                },
+                keywordArguments)!;
+        }
+
+        public static object? breakpoint(
+            CodeContext context,
+            [ParamDictionary] IDictionary<object, object> keywordArguments,
+            [NotNone] params object[] args) {
+            object sys = Importer.ImportModule(context, null, "sys", false, 0);
+            if (!PythonOps.TryGetBoundAttr(
+                    context,
+                    sys,
+                    "breakpointhook",
+                    out object? hook)
+                || hook is null) {
+                throw PythonOps.RuntimeError(
+                    "lost sys.breakpointhook");
+            }
+            return PythonCalls.CallWithKeywordArgs(
+                context,
+                hook,
+                args,
+                keywordArguments);
+        }
+
         [Documentation("callable(object) -> bool\n\nReturn whether the object is callable (i.e., some kind of function).")]
         public static bool callable(CodeContext/*!*/ context, object? o) {
             return PythonOps.IsCallable(context, o);
@@ -582,13 +217,16 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
         [Documentation("chr(i) -> character\n\nReturn a Unicode string of one character with ordinal i; 0 <= i <= 0x10ffff.")]
         [LightThrowing]
-        public static object chr(int value) {
-            if (value < 0 || value > 0x10ffff) {
+        public static object chr([NotNone] object value) {
+            object index = PythonOps.Index(value)!;
+            BigInteger ordinal = Converter.ConvertToBigInteger(index);
+            if (ordinal < 0 || ordinal > 0x10ffff) {
                 return LightExceptions.Throw(PythonOps.ValueError("chr() arg not in range(0x110000)"));
             }
 
-            if (value > char.MaxValue) return char.ConvertFromUtf32(value); // not technically correct, but better than truncating
-            return ScriptingRuntimeHelpers.CharToString((char)value);
+            int scalar = (int)ordinal;
+            if (scalar > char.MaxValue) return char.ConvertFromUtf32(scalar); // IronPython strings use UTF-16
+            return ScriptingRuntimeHelpers.CharToString((char)scalar);
         }
 
         public static PythonType classmethod => DynamicHelpers.GetPythonTypeFromType(typeof(classmethod));
@@ -600,42 +238,44 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             "eval compiles the code as if were an expression\n" +
             "single compiles a single statement\n\n" +
             "source can either be a string, bytes or an AST object")]
-        public static object compile(CodeContext/*!*/ context, [NotNone] _ast.AST source, [NotNone] object filename, [NotNone] string mode, object? flags = null, bool dont_inherit = false, object? optimize = null, object? module = null, int _feature_version = -1) {
+        public static object compile(
+            CodeContext/*!*/ context,
+            [NotNone] _ast.AST source,
+            [NotNone] object filename,
+            [NotNone] string mode,
+            object? flags = null,
+            bool dont_inherit = false,
+            object? optimize = null,
+            object? module = null,
+            int _feature_version = -1) {
             // TODO: implement optimize
 
             string sfilename = PythonOps.FsPathDecoded(context, filename);
             ValidateCompileMode(mode);
-            string? moduleName = GetCompileModuleName(module);
 
-            bool astOnly = flags != null && (ConvertCompileFlags(flags) & _ast.PyCF_ONLY_AST) != 0;
+            if (source is not _ast.mod) {
+                throw PythonOps.TypeError(
+                    "compile() arg 1 must be a string, bytes or AST object");
+            }
 
+            int astFlags = flags != null
+                ? Converter.ConvertToIndex(flags)
+                : 0;
+            int optimizeValue = optimize is null
+                ? -1
+                : Converter.ConvertToIndex(optimize);
+            bool astOnly = (astFlags & _ast.PyCF_ONLY_AST) != 0;
+            bool optimizedAst =
+                (astFlags & _ast.PyCF_OPTIMIZED_AST) == _ast.PyCF_OPTIMIZED_AST;
+
+            source = _ast.OptimizeAst(
+                source,
+                optimizeValue,
+                optimizedAst);
             if (astOnly) {
-                bool validAstForMode = mode switch {
-                    "exec" => source is _ast.Module,
-                    "eval" => source is _ast.Expression,
-                    "single" => source is _ast.Interactive,
-                    "func_type" => source is _ast.FunctionType,
-                    _ => false
-                };
-                if (!validAstForMode) {
-                    throw PythonOps.TypeError(
-                        "invalid AST for compile mode '{0}'",
-                        mode);
-                }
-                if (optimize is not null) {
-                    int optimizeLevel = Converter.ConvertToInt32(
-                        PythonOps.Index(optimize));
-                    if (optimizeLevel > 0) {
-                        _ast.OptimizeAst(source, optimizeLevel);
-                    }
-                }
                 return source;
             } else {
-                PythonAst ast = _ast.ConvertToPythonAst(
-                    context,
-                    (_ast.AST)source,
-                    sfilename,
-                    moduleName);
+                PythonAst ast = _ast.ConvertToPythonAst(context, (_ast.AST)source, sfilename);
                 ast.Bind();
                 ScriptCode code = ast.ToScriptCode();
                 return ((RunnableScriptCode)code).GetFunctionCode(true);
@@ -643,7 +283,16 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         }
 
         [Documentation("")] // provided by first overload
-        public static object compile(CodeContext/*!*/ context, [NotNone] IBufferProtocol source, [NotNone] object filename, [NotNone] string mode, object? flags = null, bool dont_inherit = false, object? optimize = null, object? module = null, int _feature_version = -1) {
+        public static object compile(
+            CodeContext/*!*/ context,
+            [NotNone] IBufferProtocol source,
+            [NotNone] object filename,
+            [NotNone] string mode,
+            object? flags = null,
+            bool dont_inherit = false,
+            object? optimize = null,
+            object? module = null,
+            int _feature_version = -1) {
             // TODO: implement optimize
 
             string sfilename = PythonOps.FsPathDecoded(context, filename);
@@ -660,15 +309,22 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 mode,
                 flags,
                 dont_inherit,
-                module,
-                optimize is null
-                    ? -1
-                    : Converter.ConvertToInt32(PythonOps.Index(optimize)),
-                _feature_version);
+                _feature_version,
+                optimize,
+                module);
         }
 
         [Documentation("")] // provided by first overload
-        public static object compile(CodeContext/*!*/ context, [NotNone] string source, [NotNone] object filename, [NotNone] string mode, object? flags = null, bool dont_inherit = false, object? optimize = null, object? module = null, int _feature_version = -1) {
+        public static object compile(
+            CodeContext/*!*/ context,
+            [NotNone] string source,
+            [NotNone] object filename,
+            [NotNone] string mode,
+            object? flags = null,
+            bool dont_inherit = false,
+            object? optimize = null,
+            object? module = null,
+            int _feature_version = -1) {
             // TODO: implement optimize
 
             string sfilename = PythonOps.FsPathDecoded(context, filename);
@@ -678,6 +334,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 throw PythonOps.SyntaxError(
                     "source code string cannot contain null bytes");
             }
+            bool sourceIsAscii = Ascii.IsValid(source);
+            ValidateSourceString(source, sourceIsAscii);
 
             var sourceUnit = context.LanguageContext.CreateSnippet(source, sfilename, sourceCodeKind);
 
@@ -687,20 +345,11 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 mode,
                 flags,
                 dont_inherit,
+                _feature_version,
+                optimize,
                 module,
-                optimize is null
-                    ? -1
-                    : Converter.ConvertToInt32(PythonOps.Index(optimize)),
-                _feature_version);
-        }
-
-        private static int ConvertCompileFlags(object flags) {
-            object indexed = PythonOps.Index(flags);
-            try {
-                return Converter.ConvertToInt32(indexed);
-            } catch (OverflowException) {
-                throw PythonOps.OverflowError("compile() flags are too large");
-            }
+                source,
+                sourceIsAscii);
         }
 
         private static SourceCodeKind ValidateCompileMode(string mode) {
@@ -708,9 +357,48 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 case "exec": return SourceCodeKind.Statements;
                 case "eval": return SourceCodeKind.Expression;
                 case "single": return SourceCodeKind.InteractiveCode;
-                case "func_type": return SourceCodeKind.Expression;
                 default:
                     throw PythonOps.ValueError("compile() arg 3 must be 'exec' or 'eval' or 'single'");
+            }
+        }
+
+        private static void ValidateSourceString(
+            string source,
+            bool? sourceIsAscii = null) {
+            if (sourceIsAscii == true) {
+                return;
+            }
+            int index = 0;
+            while (index < source.Length) {
+                int relative = source.AsSpan(index)
+                    .IndexOfAnyInRange('\uD800', '\uDFFF');
+                if (relative < 0) {
+                    return;
+                }
+                index += relative;
+                char current = source[index];
+                if (char.IsHighSurrogate(current)) {
+                    if (index + 1 < source.Length
+                        && char.IsLowSurrogate(source[index + 1])) {
+                        index++;
+                        continue;
+                    }
+                    throw PythonOps.UnicodeEncodeError(
+                        "utf-8",
+                        source,
+                        index,
+                        index + 1,
+                        "surrogates not allowed");
+                }
+                if (char.IsLowSurrogate(current)) {
+                    throw PythonOps.UnicodeEncodeError(
+                        "utf-8",
+                        source,
+                        index,
+                        index + 1,
+                        "surrogates not allowed");
+                }
+                index++;
             }
         }
 
@@ -720,31 +408,64 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             string mode,
             object? flags,
             bool dont_inherit,
+            int featureVersion,
+            object? optimize,
             object? module,
-            int optimizeLevel,
-            int featureVersion) {
+            string? sourceCode = null,
+            bool? sourceIsAscii = null) {
+            sourceCode ??= sourceUnit.GetCode();
             bool astOnly = false;
-            int iflags = flags != null ? ConvertCompileFlags(flags) : 0;
-            bool typeComments =
-                (iflags & _ast.PyCF_TYPE_COMMENTS) != 0;
-            bool allowIncompleteInput =
-                (iflags & _ast.PyCF_ALLOW_INCOMPLETE_INPUT) != 0;
+            int iflags = flags != null
+                ? Converter.ConvertToIndex(flags)
+                : 0;
+            int optimizeValue = optimize is null
+                ? -1
+                : Converter.ConvertToIndex(optimize);
+            bool optimizedAst =
+                (iflags & _ast.PyCF_OPTIMIZED_AST) == _ast.PyCF_OPTIMIZED_AST;
             if ((iflags & _ast.PyCF_ONLY_AST) != 0) {
                 astOnly = true;
-                iflags &= ~_ast.PyCF_ONLY_AST;
+                iflags &= ~(
+                    _ast.PyCF_ONLY_AST
+                    | (_ast.PyCF_OPTIMIZED_AST
+                        & ~_ast.PyCF_ONLY_AST));
             }
-            iflags &= ~(
-                _ast.PyCF_IGNORE_COOKIE
-                | _ast.PyCF_TYPE_COMMENTS
-                | _ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
-                | _ast.PyCF_ALLOW_INCOMPLETE_INPUT
-                | _ast.PyCF_OPTIMIZED_AST);
+            if ((iflags & _ast.PyCF_TYPE_COMMENTS) != 0
+                && ContainsBareStarTypeComment(
+                    sourceCode)) {
+                throw PythonOps.SyntaxError(
+                    "bare * has associated type comment");
+            }
+            if (mode == "single"
+                && TryGetTopLevelIndent(
+                    sourceCode,
+                    out int indent,
+                    out int indentLine,
+                    out int indentColumn)) {
+                var start = new SourceLocation(
+                    indent,
+                    indentLine,
+                    indentColumn);
+                throw PythonOps.SyntaxError(
+                    "unexpected indent",
+                    sourceUnit,
+                    new SourceSpan(start, new SourceLocation(
+                        indent + 1,
+                        indentLine,
+                        indentColumn + 1)),
+                    ErrorCodes.IndentationError
+                        | ErrorCodes.NoCaret);
+            }
 
             bool inheritContext = GetCompilerInheritance(dont_inherit);
             CompileFlags cflags = GetCompilerFlags(iflags);
             PythonCompilerOptions opts = GetRuntimeGeneratedCodeCompilerOptions(context, inheritContext, cflags);
-            opts.ModuleName = GetCompileModuleName(module);
-            opts.AllowIncompleteInput = allowIncompleteInput;
+            opts.ModuleName =
+                module as string
+                ?? GetWarningModuleName(context, null);
+            opts.FeatureVersion = featureVersion;
+            opts.AllowTopLevelAwait =
+                (cflags & (CompileFlags)_ast.PyCF_ALLOW_TOP_LEVEL_AWAIT) != 0;
             if ((cflags & CompileFlags.CO_DONT_IMPLY_DEDENT) != 0) {
                 opts.DontImplyDedent = true;
             }
@@ -754,37 +475,125 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 opts.Interpreted = false;
             }
 
+            if (!astOnly
+                && !System.IO.File.Exists(sourceUnit.Path)) {
+                WarnCodeGeneration(
+                    context,
+                    sourceUnit,
+                    sourceCode,
+                    null);
+            }
+
             return !astOnly ?
-                (object)FunctionCode.FromSourceUnit(sourceUnit, opts, true) :
+                (object)FunctionCode.FromSourceUnit(
+                    sourceUnit,
+                    opts,
+                    true,
+                    sourceCode) :
                 (object)_ast.BuildAst(
                     context,
                     sourceUnit,
+                    sourceCode,
                     opts,
                     mode,
-                    optimizeLevel,
-                    featureVersion,
-                    typeComments);
+                    (iflags & _ast.PyCF_TYPE_COMMENTS) != 0,
+                optimizeValue,
+                    module as string,
+                    optimizedAst,
+                    sourceIsAscii);
         }
 
-        private static string? GetCompileModuleName(object? module) {
-            return module switch {
-                null => null,
-                string name => name,
-                _ => throw PythonOps.TypeError("compile() module must be a string")
-            };
+        private static bool TryGetTopLevelIndent(
+            string source,
+            out int indent,
+            out int line,
+            out int column) {
+            indent = 0;
+            line = 1;
+            column = 1;
+            for (int lineStart = 0;
+                lineStart < source.Length;
+                line++) {
+                int lineEnd = source.IndexOfAny(
+                    new[] { '\r', '\n' },
+                    lineStart);
+                if (lineEnd < 0) lineEnd = source.Length;
+                int content = lineStart;
+                while (content < lineEnd
+                    && source[content] is ' ' or '\t') {
+                    content++;
+                }
+                if (content < lineEnd) {
+                    if (content == lineStart) {
+                        return false;
+                    }
+                    indent = content;
+                    column = content - lineStart + 1;
+                    return true;
+                }
+                lineStart = lineEnd;
+                if (lineStart < source.Length
+                    && source[lineStart] == '\r') {
+                    lineStart++;
+                }
+                if (lineStart < source.Length
+                    && source[lineStart] == '\n') {
+                    lineStart++;
+                }
+            }
+            return false;
+        }
+
+        private static void WarnCodeGeneration(
+            CodeContext context,
+            SourceUnit sourceUnit,
+            string source,
+            object? globals) {
+            _ast.WarnCodeGenerationWarnings(
+                sourceUnit,
+                source,
+                GetWarningModuleName(context, globals));
+        }
+
+        private static string? GetWarningModuleName(
+            CodeContext context,
+            object? globals) {
+            PythonDictionary warningGlobals = globals is null
+                ? context.GlobalDict
+                : GetGlobals(context, globals);
+            return warningGlobals.TryGetValue(
+                "__name__",
+                out object? configuredName)
+                ? configuredName as string
+                : null;
+        }
+
+        private static bool ContainsBareStarTypeComment(
+            string source) {
+            string[] lines = source.Split('\n');
+            foreach (string sourceLine in lines) {
+                string line = sourceLine.Trim();
+                int comment = line.IndexOf(
+                    "# type:",
+                    StringComparison.Ordinal);
+                if (comment > 0
+                    && line.Substring(0, comment)
+                        .TrimEnd()
+                        .TrimEnd(',')
+                        .EndsWith('*')) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public static PythonType complex => TypeCache.Complex;
 
-        public static void delattr(CodeContext/*!*/ context, object? o, [NotNone] string name) {
-            PythonOps.DeleteAttr(context, o, name);
+        public static void delattr(CodeContext/*!*/ context, object? o, object? name) {
+            PythonOps.DeleteAttr(context, o, GetAttributeName(name));
         }
 
         public static PythonType dict => TypeCache.Dict;
-
-        public static PythonType frozendict => TypeCache.FrozenDict;
-
-        public static PythonType sentinel => TypeCache.Sentinel;
 
         public static PythonList dir(CodeContext/*!*/ context) {
             PythonList res = new PythonList(context, context.Dict.Keys);
@@ -823,25 +632,22 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             "The expression can be either be a string, bytes\n" +
             "or a code object returned by compile()")]
         [LightThrowing]
-        public static object eval(CodeContext/*!*/ context, [NotNone] FunctionCode code, PythonDictionary? globals = null, object? locals = null) {
-            CodeContext evalContext = GetExecEvalScopeOptional(context, globals, locals, copyModule: false);
-            if (context.LanguageContext.PythonOptions.Frames) {
-                List<FunctionStack> stack = PythonOps.PushFrame(evalContext, code);
-                try {
-                    return code.Call(evalContext);
-                } finally {
-                    PythonOps.PopFrame(evalContext, code, stack);
-                }
-            }
-            return code.Call(evalContext);
+        public static object eval(CodeContext/*!*/ context, [NotNone] FunctionCode code, object? globals = null, object? locals = null) {
+            PythonDictionary? globalDict = globals is null ? null : GetGlobals(context, globals);
+            return code.Call(GetExecEvalScopeOptional(
+                context,
+                globalDict,
+                locals,
+                copyModule: false));
         }
 
         [Documentation("")] // provided by first overload
         [LightThrowing]
-        public static object eval(CodeContext/*!*/ context, [NotNone] IBufferProtocol expression, PythonDictionary? globals = null, object? locals = null) {
+        public static object eval(CodeContext/*!*/ context, [NotNone] IBufferProtocol expression, object? globals = null, object? locals = null) {
             if (locals != null && !PythonOps.IsMappingType(context, locals)) {
                 throw PythonOps.TypeError("locals must be mapping");
             }
+            PrepareGlobalsForCompilation(context, globals);
 
             using var buffer = expression.GetBuffer();
             byte[] bytes = buffer.AsUnsafeArray() ?? buffer.ToArray();
@@ -852,29 +658,62 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             // Whitespace after a BOM is not skipped (CPython behavior).
             int skip = 0;
             while (skip < bytes.Length && (bytes[skip] == (byte)' ' || bytes[skip] == (byte)'\t')) skip++;
+            if (skip + 3 <= bytes.Length
+                && bytes[skip] == 0xEF
+                && bytes[skip + 1] == 0xBB
+                && bytes[skip + 2] == 0xBF) {
+                skip += 3;
+            }
 
             var sourceUnit = context.LanguageContext.CreateSourceUnit(
                 new MemoryStreamContentProvider(context.LanguageContext, bytes, skip, bytes.Length - skip, "<string>"),
                 "<string>",
                 SourceCodeKind.Expression);
-            PythonCompilerOptions compilerOptions = GetRuntimeGeneratedCodeCompilerOptions(context, inheritContext: true, cflags: 0);
-            compilerOptions.Module |= ModuleOptions.LightThrow;
-            compilerOptions.Module &= ~ModuleOptions.ModuleBuiltins;
-            var code = FunctionCode.FromSourceUnit(sourceUnit, compilerOptions, register: false);
+            FunctionCode code;
+            try {
+                WarnCodeGeneration(
+                    context,
+                    sourceUnit,
+                    sourceUnit.GetCode(),
+                    globals);
+                PythonCompilerOptions compilerOptions =
+                    GetRuntimeGeneratedCodeCompilerOptions(
+                        context,
+                        inheritContext: true,
+                        cflags: 0);
+                compilerOptions.ModuleName =
+                    GetWarningModuleName(context, globals);
+                compilerOptions.Module |= ModuleOptions.LightThrow;
+                compilerOptions.Module &= ~ModuleOptions.ModuleBuiltins;
+                code = FunctionCode.FromSourceUnit(
+                    sourceUnit,
+                    compilerOptions,
+                    register: false);
+            } catch (Exception ex) when (
+                ex is DecoderFallbackException
+                || ex.GetPythonException()
+                    is PythonExceptions._UnicodeDecodeError) {
+                throw PythonOps.SyntaxError(ex.Message);
+            }
 
             return eval(context, code, globals, locals);
         }
 
         [LightThrowing]
-        public static object eval(CodeContext/*!*/ context, [NotNone] string expression, PythonDictionary? globals = null, object? locals = null) {
+        public static object eval(CodeContext/*!*/ context, [NotNone] string expression, object? globals = null, object? locals = null) {
             if (locals != null && !PythonOps.IsMappingType(context, locals)) {
                 throw PythonOps.TypeError("locals must be mapping");
             }
+            PrepareGlobalsForCompilation(context, globals);
 
             expression = expression.TrimStart(' ', '\t'); // CPython does whitespace trimming, but does not remove BOM
+            ValidateSourceString(expression);
 
             var sourceUnit = context.LanguageContext.CreateSnippet(expression, "<string>", SourceCodeKind.Expression);
+            WarnCodeGeneration(context, sourceUnit, expression, globals);
             var compilerOptions = GetRuntimeGeneratedCodeCompilerOptions(context, inheritContext: true, cflags: 0);
+            compilerOptions.ModuleName =
+                GetWarningModuleName(context, globals);
             compilerOptions.Module |= ModuleOptions.LightThrow;
             compilerOptions.Module &= ~ModuleOptions.ModuleBuiltins;
             var code = FunctionCode.FromSourceUnit(sourceUnit, compilerOptions, register: false);
@@ -885,56 +724,113 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         [Documentation("exec(object[, globals[, locals]])\n\n" +
             "Read and execute code from an object, which can be a string, bytes or a code object.\n" +
             "The globals and locals are dictionaries providing the context.")]
-        public static void exec(CodeContext/*!*/ context, [NotNone] FunctionCode code, PythonDictionary? globals = null, object? locals = null) {
-            if (locals == null) locals = globals;
-            if (globals == null) globals = context.GlobalDict;
+        public static void exec(
+            CodeContext/*!*/ context,
+            [NotNone] FunctionCode code,
+            object? globals = null,
+            object? locals = null,
+            object? closure = null) {
+            if (closure is not null) {
+                if (closure is not PythonTuple closureTuple) {
+                    throw PythonOps.TypeError(
+                        "closure must be a tuple, not {0}",
+                        PythonOps.GetPythonTypeName(closure));
+                }
+                PythonTuple freeVariables = code.co_freevars;
+                if (freeVariables.Count != closureTuple.Count) {
+                    throw PythonOps.TypeError(
+                        "{0}() requires a closure of exactly length {1}",
+                        code.co_name,
+                        freeVariables.Count);
+                }
+                foreach (object cell in closureTuple) {
+                    if (cell is not ClosureCell) {
+                        throw PythonOps.TypeError(
+                            "closure must be a tuple of cell objects");
+                    }
+                }
+                PythonDictionary functionGlobals = GetGlobals(context, globals);
+                var internalClosure = new List<object>(closureTuple.Count + 1);
+                foreach (object cell in closureTuple) {
+                    internalClosure.Add(cell);
+                }
+                while (internalClosure.Count < 4) {
+                    internalClosure.Add(
+                        new ClosureCell(Uninitialized.Instance));
+                }
+                var function = new PythonFunction(
+                    context,
+                    code,
+                    functionGlobals,
+                    code.co_name,
+                    argdefs: null,
+                    closure: PythonTuple.MakeTuple(
+                        internalClosure.ToArray()),
+                    kwdefaults: null);
+                code.Call(
+                    function.Context,
+                    allowFreeVariables: true);
+                return;
+            }
+
+            PythonDictionary? execGlobals = globals is null
+                ? null
+                : GetGlobals(context, globals);
 
             if (locals != null && !PythonOps.IsMappingType(context, locals)) {
                 throw PythonOps.TypeError($"locals must be mapping or None, not {PythonOps.GetPythonTypeName(locals)}");
             }
 
-            CodeContext execContext = Builtin.GetExecEvalScope(context, globals, Builtin.GetAttrLocals(context, locals), true, false);
-            if (context.LanguageContext.PythonOptions.Frames) {
-                List<FunctionStack> stack = PythonOps.PushFrame(execContext, code);
-                try {
-                    code.Call(execContext);
-                } finally {
-                    PythonOps.PopFrame(execContext, code, stack);
-                }
-            } else {
-                code.Call(execContext);
-            }
+            CodeContext execContext = Builtin.GetExecEvalScopeOptional(
+                context,
+                execGlobals,
+                locals,
+                copyModule: true);
+            code.Call(execContext);
         }
 
         [Documentation("")] // provided by first overload
-        public static void exec(CodeContext/*!*/ context, [NotNone] string code, PythonDictionary? globals = null, object? locals = null) {
+        public static void exec(
+            CodeContext/*!*/ context,
+            [NotNone] string code,
+            object? globals = null,
+            object? locals = null,
+            object? closure = null) {
+            PrepareGlobalsForCompilation(context, globals);
+            ValidateSourceString(code);
             SourceUnit source = context.LanguageContext.CreateSnippet(code, "<string>", SourceCodeKind.Statements);
-            PythonCompilerOptions compilerOptions = Builtin.GetRuntimeGeneratedCodeCompilerOptions(context, true, 0);
-            object effectiveGlobals = globals ?? context.GlobalDict;
-            object effectiveLocals = locals ?? (globals is null ? context.Dict : globals);
-            compilerOptions.AllowLazyImportsInExec =
-                ReferenceEquals(effectiveGlobals, effectiveLocals);
+            WarnCodeGeneration(context, source, code, globals);
+            PythonCompilerOptions compilerOptions =
+                GetRuntimeGeneratedCodeCompilerOptions(context, true, 0);
+            compilerOptions.ModuleName =
+                GetWarningModuleName(context, globals);
             var funcCode = FunctionCode.FromSourceUnit(source, compilerOptions, false);
 
-            exec(context, funcCode, globals, locals);
+            exec(context, funcCode, globals, locals, closure);
         }
 
         [Documentation("")] // provided by first overload
-        public static void exec(CodeContext/*!*/ context, [NotNone] IBufferProtocol code, PythonDictionary? globals = null, object? locals = null) {
+        public static void exec(
+            CodeContext/*!*/ context,
+            [NotNone] IBufferProtocol code,
+            object? globals = null,
+            object? locals = null,
+            object? closure = null) {
+            PrepareGlobalsForCompilation(context, globals);
             using var buffer = code.GetBuffer();
             byte[] bytes = buffer.AsUnsafeArray() ?? buffer.ToArray();
             SourceUnit source = context.LanguageContext.CreateSourceUnit(
                 new MemoryStreamContentProvider(context.LanguageContext, bytes, "<string>"),
                 "<string>",
                 SourceCodeKind.Statements);
-            PythonCompilerOptions compilerOptions = Builtin.GetRuntimeGeneratedCodeCompilerOptions(context, true, 0);
-            object effectiveGlobals = globals ?? context.GlobalDict;
-            object effectiveLocals = locals ?? (globals is null ? context.Dict : globals);
-            compilerOptions.AllowLazyImportsInExec =
-                ReferenceEquals(effectiveGlobals, effectiveLocals);
+            WarnCodeGeneration(context, source, source.GetCode(), globals);
+            PythonCompilerOptions compilerOptions =
+                GetRuntimeGeneratedCodeCompilerOptions(context, true, 0);
+            compilerOptions.ModuleName =
+                GetWarningModuleName(context, globals);
             var funcCode = FunctionCode.FromSourceUnit(source, compilerOptions, false);
 
-            exec(context, funcCode, globals, locals);
+            exec(context, funcCode, globals, locals, closure);
         }
 
         public static PythonType filter => DynamicHelpers.GetPythonTypeFromType(typeof(Filter));
@@ -946,20 +842,26 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
         public static PythonType frozenset => TypeCache.FrozenSet;
 
-        public static object? getattr(CodeContext/*!*/ context, object? o, [NotNone] string name) {
-            return PythonOps.GetBoundAttr(context, o, name);
+        public static object? getattr(CodeContext/*!*/ context, object? o, object? name) {
+            return PythonOps.GetBoundAttr(context, o, GetAttributeName(name));
         }
 
-        public static object? getattr(CodeContext/*!*/ context, object? o, [NotNone] string name, object? def) {
-            return PythonOps.TryGetBoundAttr(context, o, name, out object? ret) ? ret : def;
+        public static object? getattr(CodeContext/*!*/ context, object? o, object? name, object? def) {
+            return PythonOps.TryGetBoundAttr(
+                context,
+                o,
+                GetAttributeName(name),
+                out object? ret)
+                ? ret
+                : def;
         }
 
         public static PythonDictionary globals(CodeContext/*!*/ context) {
             return context.ModuleContext.Globals;
         }
 
-        public static bool hasattr(CodeContext/*!*/ context, object? o, [NotNone] string name) {
-            return PythonOps.HasAttr(context, o, name);
+        public static bool hasattr(CodeContext/*!*/ context, object? o, object? name) {
+            return PythonOps.HasAttr(context, o, GetAttributeName(name));
         }
 
         public static int hash(CodeContext/*!*/ context, object? o) {
@@ -994,10 +896,6 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
         public static int hash(CodeContext/*!*/ context, [NotNone] Extensible<BigInteger> o) {
             return PythonContext.Hash(o);
-        }
-
-        public static int hash(CodeContext/*!*/ context, double o) {
-            return DoubleOps.__hash__(o);
         }
 
         public static void help(CodeContext/*!*/ context, object? o) {
@@ -1216,12 +1114,29 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
 
         [LightThrowing]
         public static object issubclass(CodeContext/*!*/ context, object? o, object? typeinfo) {
+            return IssubclassWorker(
+                context,
+                o,
+                typeinfo,
+                new HashSet<object>(
+                    ReferenceEqualityComparer<object>.Instance));
+        }
+
+        private static object IssubclassWorker(
+            CodeContext context,
+            object? o,
+            object? typeinfo,
+            HashSet<object> active) {
             if (typeinfo is PythonTuple pt) {
                 // Recursively inspect nested tuple(s)
                 foreach (object? subTypeInfo in pt) {
                     try {
                         PythonOps.FunctionPushFrame(context.LanguageContext);
-                        var res = issubclass(context, o, subTypeInfo);
+                        var res = IssubclassWorker(
+                            context,
+                            o,
+                            subTypeInfo,
+                            active);
                         if (res == ScriptingRuntimeHelpers.True) {
                             return ScriptingRuntimeHelpers.True;
                         } else if (LightExceptions.IsLightException(res)) {
@@ -1234,13 +1149,34 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 return ScriptingRuntimeHelpers.False;
             }
 
+            if (o is not PythonType
+                && o is not IPythonObject
+                && o is not Type) {
+                return LightExceptions.Throw(
+                    PythonOps.TypeError(
+                        "issubclass() arg 1 must be a class"));
+            }
+
             if (typeinfo is not PythonType
                 && PythonOps.TryGetBoundAttr(
-                    context,
                     typeinfo,
                     "__subclasscheck__",
-                    out object? subclassCheck)) {
-                return PythonCalls.Call(context, subclassCheck, o)!;
+                    out object? subclassCheck)
+                && PythonOps.IsCallable(context, subclassCheck)) {
+                object? result = PythonCalls.Call(
+                    context,
+                    subclassCheck,
+                    o);
+                if (result is bool isSubclass) {
+                    return isSubclass
+                        ? ScriptingRuntimeHelpers.True
+                        : ScriptingRuntimeHelpers.False;
+                }
+                if (result != NotImplementedType.Value) {
+                    return LightExceptions.Throw(
+                        PythonOps.TypeError(
+                            "__subclasscheck__() must return a bool or NotImplemented"));
+                }
             }
 
             if (!PythonOps.TryGetBoundAttr(o, "__bases__", out object? bases) || !(bases is PythonTuple tupleBases)) {
@@ -1250,20 +1186,52 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             if (o == typeinfo) {
                 return ScriptingRuntimeHelpers.True;
             }
-            foreach (object? baseCls in tupleBases) {
-                if (baseCls == typeinfo) {
-                    return ScriptingRuntimeHelpers.True;
-                } else if (baseCls is PythonType pyType) {
-                    if (issubclass(context, pyType, typeinfo)) {
+            if (o is not null && !active.Add(o)) {
+                throw PythonOps.RecursionError(
+                    "maximum recursion depth exceeded");
+            }
+            try {
+                foreach (object? baseCls in tupleBases) {
+                    if (baseCls == typeinfo) {
                         return ScriptingRuntimeHelpers.True;
+                    } else if (baseCls is PythonType pyType) {
+                        bool result;
+                        try {
+                            PythonOps.FunctionPushFrame(
+                                context.LanguageContext);
+                            result = issubclass(
+                                context,
+                                pyType,
+                                typeinfo);
+                        } finally {
+                            PythonOps.FunctionPopFrame();
+                        }
+                        if (result) {
+                            return ScriptingRuntimeHelpers.True;
+                        }
+                    } else if (hasattr(context, baseCls, "__bases__")) {
+                        object? res;
+                        try {
+                            PythonOps.FunctionPushFrame(
+                                context.LanguageContext);
+                            res = IssubclassWorker(
+                                context,
+                                baseCls,
+                                typeinfo,
+                                active);
+                        } finally {
+                            PythonOps.FunctionPopFrame();
+                        }
+                        if (res == ScriptingRuntimeHelpers.True) {
+                            return ScriptingRuntimeHelpers.True;
+                        } else if (LightExceptions.IsLightException(res)) {
+                            return res;
+                        }
                     }
-                } else if (hasattr(context, baseCls, "__bases__")) {
-                    var res = issubclass(context, baseCls, typeinfo);
-                    if (res == ScriptingRuntimeHelpers.True) {
-                        return ScriptingRuntimeHelpers.True;
-                    } else if (LightExceptions.IsLightException(res)) {
-                        return res;
-                    }
+                }
+            } finally {
+                if (o is not null) {
+                    active.Remove(o);
                 }
             }
 
@@ -1321,15 +1289,11 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 return adapter.Backing;
             }
 
-            if (dict._storage is RuntimeVariablesDictionaryStorage) {
-                if (((RuntimeVariablesDictionaryStorage)dict._storage).IsClassNamespace) {
-                    return dict;
-                }
-                // Function locals are exposed as a snapshot. The compiler may
-                // predeclare later assignment targets in the backing tuple.
-                return dict.copy(context);
+            if (dict._storage is RuntimeVariablesDictionaryStorage {
+                    IsClassNamespace: false
+                }) {
+                return new PythonDictionary(dict);
             }
-
             return context.Dict;
         }
 
@@ -1343,7 +1307,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             IEnumerator i = PythonOps.GetEnumerator(context, x);
             if (!i.MoveNext()) {
                 if (def != UndefinedKeywordArgument) return def;
-                throw PythonOps.ValueError("max() arg is an empty sequence");
+                throw PythonOps.ValueError("max() iterable argument is empty");
             }
             object? ret = i.Current;
             PythonContext pc = context.LanguageContext;
@@ -1374,7 +1338,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 }
                 return ret;
             } else {
-                throw PythonOps.TypeError("max expected 1 arguments, got 0");
+                throw PythonOps.TypeError("max expected at least 1 argument, got 0");
             }
 
         }
@@ -1415,7 +1379,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         }
 
         public static object? max(CodeContext/*!*/ context, [ParamDictionary] IDictionary<string, object?> dict, [NotNone] params object?[] args) {
-            if (args.Length == 0) throw PythonOps.TypeError("max expected 1 arguments, got 0");
+            if (args.Length == 0) throw PythonOps.TypeError("max expected at least 1 argument, got 0");
 
             VerifyKeysNoDefault(nameof(max), dict, out object? method);
 
@@ -1439,7 +1403,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             IEnumerator i = PythonOps.GetEnumerator(context, x);
             if (!i.MoveNext()) {
                 if (def != UndefinedKeywordArgument) return def;
-                throw PythonOps.ValueError("min() arg is an empty sequence");
+                throw PythonOps.ValueError("min() iterable argument is empty");
             }
             object? ret = i.Current;
             PythonContext pc = context.LanguageContext;
@@ -1468,7 +1432,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 }
                 return ret;
             } else {
-                throw PythonOps.TypeError("min expected 1 arguments, got 0");
+                throw PythonOps.TypeError("min expected at least 1 argument, got 0");
             }
         }
 
@@ -1507,7 +1471,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         }
 
         public static object? min(CodeContext/*!*/ context, [ParamDictionary] IDictionary<string, object?> dict, [NotNone] params object?[] args) {
-            if (args.Length == 0) throw PythonOps.TypeError("min expected 1 arguments, got 0");
+            if (args.Length == 0) throw PythonOps.TypeError("min expected at least 1 argument, got 0");
 
             VerifyKeysNoDefault(nameof(min), dict, out object? method);
 
@@ -1589,7 +1553,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         [LightThrowing]
         public static object? next([NotNone] PythonGenerator gen, object? defaultVal) {
             object? res = gen.__next__();
-            Exception exc = LightExceptions.GetLightException(res);
+            Exception? exc = LightExceptions.GetLightException(res);
 
             if (exc != null && exc is StopIterationException) {
                 return defaultVal;
@@ -1613,41 +1577,50 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             }
         }
 
-        /// <summary>
-        /// Returns the next item from an asynchronous iterator by invoking its
-        /// <c>__anext__</c> method. The returned value is awaitable.
-        /// </summary>
-        public static object? anext(CodeContext/*!*/ context, object? asyncIterator) {
-            if (PythonTypeOps.TryInvokeUnaryOperator(
+        public static object aiter(CodeContext/*!*/ context, object? asyncIterable) {
+            if (!PythonTypeOps.TryInvokeUnaryOperator(
+                    context,
+                    asyncIterable,
+                    "__aiter__",
+                    out object? iterator)
+                || !PythonOps.TryGetBoundAttr(context, iterator, "__anext__", out _)) {
+                throw PythonOps.TypeError(
+                    "'{0}' object is not an async iterable",
+                    PythonOps.GetPythonTypeName(asyncIterable));
+            }
+
+            return iterator;
+        }
+
+        public static object anext(CodeContext/*!*/ context, object? asyncIterator) {
+            if (!PythonTypeOps.TryInvokeUnaryOperator(
                     context,
                     asyncIterator,
                     "__anext__",
-                    out object? value)) {
-                return value;
+                    out object? awaitable)) {
+                throw PythonOps.TypeError(
+                    "'{0}' object is not an async iterator",
+                    PythonOps.GetPythonTypeName(asyncIterator));
             }
 
-            throw PythonOps.TypeError(
-                "'{0}' object is not an async iterator",
-                PythonOps.GetPythonTypeName(asyncIterator));
+            return new AsyncNextAwaitable(awaitable, null, false);
         }
 
-        public static object? anext(
+        public static object anext(
             CodeContext/*!*/ context,
             object? asyncIterator,
-            object? defaultVal) {
-            return AwaitAnExtOrDefault(context, asyncIterator, defaultVal);
-        }
-
-        private static async System.Threading.Tasks.Task<object?> AwaitAnExtOrDefault(
-            CodeContext context,
-            object? asyncIterator,
-            object? defaultVal) {
-            try {
-                object? awaitable = anext(context, asyncIterator);
-                return await PythonOps.AsTaskForAwait(awaitable);
-            } catch (StopAsyncIterationException) {
-                return defaultVal;
+            object? defaultValue) {
+            if (!PythonTypeOps.TryInvokeUnaryOperator(
+                    context,
+                    asyncIterator,
+                    "__anext__",
+                    out object? awaitable)) {
+                throw PythonOps.TypeError(
+                    "'{0}' object is not an async iterator",
+                    PythonOps.GetPythonTypeName(asyncIterator));
             }
+
+            return new AsyncNextAwaitable(awaitable, defaultValue, true);
         }
 
         public static PythonType @object => TypeCache.Object;
@@ -1727,13 +1700,13 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             throw PythonOps.TypeError("expected a character, but {0} found", PythonOps.GetPythonTypeName(value));
         }
 
-        public static object pow(CodeContext/*!*/ context, object? x, object? y) {
-            return context.LanguageContext.Operation(PythonOperationKind.Power, x, y);
+        public static object pow(CodeContext/*!*/ context, object? @base, object? exp) {
+            return context.LanguageContext.Operation(PythonOperationKind.Power, @base, exp);
         }
 
-        public static object pow(CodeContext/*!*/ context, object? x, object? y, object? z) {
+        public static object pow(CodeContext/*!*/ context, object? @base, object? exp, object? mod) {
             try {
-                return PythonOps.PowerMod(context, x, y, z);
+                return PythonOps.PowerMod(context, @base, exp, mod);
             } catch (DivideByZeroException) {
                 throw PythonOps.ValueError("3rd argument cannot be 0");
             }
@@ -1942,8 +1915,19 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             throw PythonOps.TypeError("type {0} doesn't define __round__ method", PythonOps.GetPythonTypeName(number));
         }
 
-        public static void setattr(CodeContext/*!*/ context, object? o, [NotNone] string name, object? val) {
-            PythonOps.SetAttr(context, o, name, val);
+        public static void setattr(CodeContext/*!*/ context, object? o, object? name, object? val) {
+            PythonOps.SetAttr(context, o, GetAttributeName(name), val);
+        }
+
+        private static string GetAttributeName(object? name) {
+            if (PythonOps.IsInstance(name, TypeCache.String)
+                && Converter.TryConvertToString(name, out string? converted)) {
+                return converted;
+            }
+
+            throw PythonOps.TypeError(
+                "attribute name must be string, not '{0}'",
+                PythonOps.GetPythonTypeName(name));
         }
 
         public static PythonType slice => DynamicHelpers.GetPythonTypeFromType(typeof(Slice));
@@ -2173,13 +2157,17 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         public static PythonType zip => DynamicHelpers.GetPythonTypeFromType(typeof(Zip));
 
         public static PythonType BaseException => TypeCache.BaseException;
-        public static PythonType BaseExceptionGroup => PythonExceptions.BaseExceptionGroup;
-        public static PythonType ExceptionGroup => PythonExceptions.ExceptionGroup;
-        public static PythonType ImportCycleError => PythonExceptions._ImportError.ImportCycleError;
-        public static PythonType PythonFinalizationError => PythonExceptions.PythonFinalizationError;
-        public static PythonType EncodingWarning => PythonExceptions.EncodingWarning;
+
+        public static PythonType BaseExceptionGroup
+            => PythonExceptions.BaseExceptionGroup;
+
+        public static PythonType ExceptionGroup
+            => PythonExceptions.ExceptionGroup;
+
         public static PythonType __lazy_import_type__ =>
             DynamicHelpers.GetPythonTypeFromType(typeof(LazyImport));
+        public static PythonType frozendict => TypeCache.FrozenDict;
+        public static PythonType sentinel => TypeCache.Sentinel;
 
         // OSError aliases
         public static PythonType EnvironmentError => PythonExceptions.OSError;
@@ -2217,7 +2205,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 langFeat |= ModuleOptions.GeneratorStop;
             }
             if ((cflags & CompileFlags.CO_FUTURE_ANNOTATIONS) != 0) {
-                pco.FutureAnnotations = true;
+                langFeat |= ModuleOptions.FutureAnnotations;
             }
             pco.Module |= langFeat;
 
@@ -2237,10 +2225,16 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
         /// <summary> Returns the default compiler flags or the flags the user specified. </summary>
         private static CompileFlags GetCompilerFlags(int flags) {
             CompileFlags cflags = (CompileFlags)flags;
+            CompileFlags astFlags = (CompileFlags)(
+                _ast.PyCF_SOURCE_IS_UTF8
+                | _ast.PyCF_IGNORE_COOKIE
+                | _ast.PyCF_TYPE_COMMENTS
+                | _ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
+                | _ast.PyCF_ALLOW_INCOMPLETE_INPUT);
             if ((cflags & ~(CompileFlags.CO_NESTED | CompileFlags.CO_GENERATOR_ALLOWED | CompileFlags.CO_FUTURE_DIVISION | CompileFlags.CO_DONT_IMPLY_DEDENT |
                 CompileFlags.CO_FUTURE_ABSOLUTE_IMPORT | CompileFlags.CO_FUTURE_WITH_STATEMENT | CompileFlags.CO_FUTURE_PRINT_FUNCTION |
                 CompileFlags.CO_FUTURE_UNICODE_LITERALS | CompileFlags.CO_FUTURE_BARRY_AS_BDFL | CompileFlags.CO_FUTURE_GENERATOR_STOP |
-                CompileFlags.CO_FUTURE_ANNOTATIONS | CompileFlags.CO_ITERABLE_COROUTINE)) != 0) {
+                CompileFlags.CO_FUTURE_ANNOTATIONS | astFlags)) != 0) {
                 throw PythonOps.ValueError("unrecognized flags");
             }
 
@@ -2260,6 +2254,40 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             return GetExecEvalScope(context, globals, GetAttrLocals(context, localsDict), copyModule, true);
         }
 
+        private static PythonDictionary GetGlobals(
+            CodeContext context,
+            object? globals) {
+            if (globals is null) {
+                return context.GlobalDict;
+            }
+            if (globals is PythonDictionary dictionary) {
+                return dictionary;
+            }
+            if (PythonOps.IsMappingType(context, globals)) {
+                return PythonDictionary.MakeDictFromIAC(context, globals);
+            }
+            throw PythonOps.TypeError(
+                "globals must be a real dict; try eval(expr, {}, mapping, **kwargs)");
+        }
+
+        private static void PrepareGlobalsForCompilation(
+            CodeContext context,
+            object? globals) {
+            if (globals is null) {
+                return;
+            }
+
+            PythonDictionary dictionary = GetGlobals(context, globals);
+            if (!dictionary.ContainsKey("__builtins__")) {
+                GetExecEvalScope(
+                    context,
+                    dictionary,
+                    null,
+                    copyModule: false,
+                    setBuiltinsToModule: false);
+            }
+        }
+
         internal static CodeContext/*!*/ GetExecEvalScope(CodeContext/*!*/ context, PythonDictionary/*!*/ globals,
             PythonDictionary? locals, bool copyModule, bool setBuiltinsToModule) {
 
@@ -2276,10 +2304,18 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             }
 
             if (!globals.ContainsKey("__builtins__")) {
-                if (setBuiltinsToModule) {
-                    globals["__builtins__"] = python.SystemStateModules["builtins"];
-                } else {
-                    globals["__builtins__"] = python.BuiltinModuleDict;
+                try {
+                    if (setBuiltinsToModule) {
+                        globals["__builtins__"] = python.SystemStateModules["builtins"];
+                    } else {
+                        globals["__builtins__"] = python.BuiltinModuleDict;
+                    }
+                } catch (Exception) when (
+                    globals._storage is ObjectAttributesAdapter {
+                        Backing: FrozenPythonDictionary
+                    }) {
+                    throw PythonOps.TypeError(
+                        "cannot assign __builtins__ to frozendict globals");
                 }
             }
             return localContext;

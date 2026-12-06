@@ -305,6 +305,14 @@ namespace IronPython.Hosting {
                     }
                     break;
 
+                case "dev":
+                    LanguageSetup.Options["DevMode"] = ScriptingRuntimeHelpers.True;
+                    break;
+
+                case "warn_default_encoding":
+                    LanguageSetup.Options["WarnDefaultEncoding"] = ScriptingRuntimeHelpers.True;
+                    break;
+
 #if DEBUG
                 case "NoImportLib":
                     LanguageSetup.Options["NoImportLib"] = ScriptingRuntimeHelpers.True;

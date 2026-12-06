@@ -36,6 +36,8 @@ namespace IronPython.Runtime {
         // Whether the entry is on the frame stack of the thread running the body.
         private bool _onStack;
         private readonly AsyncFrameState _traceState = new();
+        private readonly ExceptionState _exceptionState = new();
+        private ExceptionState? _callerExceptionState;
 
         /// <summary>
         ///   Called by the body when it starts, to push its entry on the current thread's frame stack and hand the entry over.
@@ -57,7 +59,10 @@ namespace IronPython.Runtime {
                 code,
                 _traceState);
             var entry = new FunctionStack(frame);
-            PythonOps.GetFunctionStack().Add(entry);
+            var stack = PythonOps.GetFunctionStack();
+            lock (stack) {
+                PythonOps.AddFunctionStackEntry(stack, entry);
+            }
             _entry = entry;
             _onStack = true;
             _traceState.IsActive = true;
@@ -65,20 +70,33 @@ namespace IronPython.Runtime {
 
         void IObserver<AsyncBodyEvent>.OnNext(AsyncBodyEvent value) {
             switch (value.Kind) {
+                case AsyncBodyEventKind.Started:
+                    RestoreCallerExceptionState();
+                    _callerExceptionState = PythonOps.CurrentExceptionState;
+                    _exceptionState.Exception = _callerExceptionState?.Exception;
+                    PythonOps.CurrentExceptionState = _exceptionState;
+                    break;
+
                 case AsyncBodyEventKind.Awaiting:
                 case AsyncBodyEventKind.Yielding:
                     _traceState.IsActive = true;
+                    ClearCachedBack();
                     RemoveEntry();
+                    RestoreCallerExceptionState();
                     break;
 
                 case AsyncBodyEventKind.Returning:
+                    ClearCachedBack();
                     RemoveEntry();
                     _traceState.IsActive = false;
+                    RestoreCallerExceptionState();
                     break;
 
                 case AsyncBodyEventKind.Resumed:
                     _traceState.IsActive = true;
+                    ClearCachedBack();
                     AddEntry();
+                    ResumeExceptionState();
                     break;
             }
         }
@@ -86,19 +104,25 @@ namespace IronPython.Runtime {
         // The body has raised. Also called when the body fails before it starts, or when an interrupt pending at its end fails it,
         // and then the entry isn't on the stack.
         void IObserver<AsyncBodyEvent>.OnError(Exception error) {
+            ClearCachedBack();
             RemoveEntry();
             _traceState.IsActive = false;
+            RestoreCallerExceptionState();
         }
 
         // Comes after Returning, or after Yielding when the consumer abandons an async generator: the entry has been removed already.
         void IObserver<AsyncBodyEvent>.OnCompleted() {
             _traceState.IsActive = false;
+            RestoreCallerExceptionState();
         }
 
 
         private void AddEntry() {
             if (_entry is { } entry && !_onStack) {
-                PythonOps.GetFunctionStack().Add(entry);
+                var stack = PythonOps.GetFunctionStack();
+                lock (stack) {
+                    PythonOps.AddFunctionStackEntry(stack, entry);
+                }
                 _onStack = true;
             }
         }
@@ -108,6 +132,28 @@ namespace IronPython.Runtime {
                 _onStack = false;
                 PythonOps.PopOwnFrame(_entry!.Value);
             }
+        }
+
+        private void ClearCachedBack() {
+            _entry?.Frame?.ClearBack();
+        }
+
+        private void ResumeExceptionState() {
+            if (_callerExceptionState is not null) {
+                return;
+            }
+
+            _callerExceptionState = PythonOps.CurrentExceptionState;
+            PythonOps.CurrentExceptionState = _exceptionState;
+        }
+
+        private void RestoreCallerExceptionState() {
+            if (_callerExceptionState is null) {
+                return;
+            }
+
+            PythonOps.CurrentExceptionState = _callerExceptionState;
+            _callerExceptionState = null;
         }
     }
 }

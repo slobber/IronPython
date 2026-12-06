@@ -13,7 +13,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 
 using IronPython.Runtime;
-using IronPython.Runtime.Operations;
 
 using Microsoft.Scripting;
 using Microsoft.Scripting.Utils;
@@ -29,23 +28,30 @@ namespace IronPython.Compiler.Ast {
         private readonly string _name;
         private readonly Expression[] _bases;
         private readonly Keyword[] _keywords;
+        private readonly TypeParameterExpression[] _typeParameters;
 
         private LightLambdaExpression? _dlrBody;       // the transformed body including all of our initialization, etc...
 
         private static int _classId;
 
         private static readonly MSAst.ParameterExpression _outerContextParam = Ast.Parameter(typeof(CodeContext), "$outerContext");
-        private static readonly MSAst.ParameterExpression _typeParametersParam = Ast.Parameter(typeof(PythonTuple), "$typeParameters");
         private static readonly MSAst.Expression _tupleExpression = MSAst.Expression.Call(AstMethods.GetClosureTupleFromContext, _outerContextParam);
 
-        public ClassDefinition(string name, IReadOnlyList<Expression>? bases, IReadOnlyList<Keyword>? keywords, Statement? body = null) {
+        public ClassDefinition(
+            string name,
+            IReadOnlyList<Expression>? bases,
+            IReadOnlyList<Keyword>? keywords,
+            Statement? body = null,
+            IReadOnlyList<TypeParameterExpression>? typeParameters = null) {
             _name = name;
             _bases = bases?.ToArray() ?? Array.Empty<Expression>();
             _keywords = keywords?.ToArray() ?? Array.Empty<Keyword>();
+            _typeParameters = typeParameters?.ToArray()
+                ?? Array.Empty<TypeParameterExpression>();
             Body = body ?? EmptyStatement.PreCompiledInstance;
         }
 
-        public SourceLocation Header => GlobalParent.IndexToLocation(Math.Max(StartIndex, HeaderIndex));
+        public SourceLocation Header => GlobalParent.IndexToLocation(HeaderIndex);
 
         public int HeaderIndex { get; set; }
 
@@ -57,76 +63,12 @@ namespace IronPython.Compiler.Ast {
 
         public IReadOnlyList<Keyword> Keywords => _keywords;
 
+        public IReadOnlyList<TypeParameterExpression> TypeParameters
+            => _typeParameters;
+
         public Statement Body { get; set; }
 
         public IList<Expression>? Decorators { get; internal set; }
-
-        public Expression? TypeParameters { get; internal set; }
-
-        internal IReadOnlyList<string> TypeParameterNames { get; set; } = Array.Empty<string>();
-        internal bool HasDirectAnnotations { get; set; }
-        internal string? TypeParameterTupleName { get; set; }
-
-        internal PythonVariable[] TypeParameterVariables { get; private set; } = Array.Empty<PythonVariable>();
-        internal PythonVariable[] TypeParameterAliasVariables { get; private set; } = Array.Empty<PythonVariable>();
-        internal int[] TypeParameterAliasIndexes { get; private set; } = Array.Empty<int>();
-        private PythonVariable? TypeParameterTupleVariable { get; set; }
-
-        internal HashSet<string> ExposedLocalNames { get; } = new(StringComparer.Ordinal);
-
-        internal bool IsExposedLocal(PythonVariable variable) =>
-            ExposedLocalNames.Contains(variable.Name)
-            || (variable.Kind is VariableKind.Local or VariableKind.Parameter
-                && TypeParameterNames.Contains(variable.Name, StringComparer.Ordinal));
-
-        internal void DefineTypeParameterVariables() {
-            if (TypeParameterTupleName is not null) {
-                PythonVariable? tupleVariable;
-                if (!TryGetVariable(
-                        TypeParameterTupleName,
-                        out tupleVariable)) {
-                    tupleVariable = CreateVariable(
-                        TypeParameterTupleName,
-                        VariableKind.Local);
-                }
-                TypeParameterTupleVariable = tupleVariable!;
-                ExposedLocalNames.Add(TypeParameterTupleName);
-            }
-            var typeParameterVariables = new List<PythonVariable>();
-            var aliasVariables = new List<PythonVariable>();
-            var aliasIndexes = new List<int>();
-            for (int parameterIndex = 0;
-                parameterIndex < TypeParameterNames.Count;
-                parameterIndex++) {
-                    string name = TypeParameterNames[parameterIndex];
-                    string variableName = GetTypeParameterVariableName(name);
-                    PythonVariable variable = TryGetVariable(
-                            variableName,
-                            out PythonVariable? existing)
-                        ? existing!
-                        : CreateVariable(name, VariableKind.Local, variableName);
-                    ExposedLocalNames.Add(variableName);
-                    typeParameterVariables.Add(variable);
-
-                    if (name.StartsWith('_')) {
-                        PythonVariable alias = TryGetVariable(
-                                name,
-                                out PythonVariable? existingAlias)
-                            ? existingAlias!
-                            : CreateVariable(name, VariableKind.Local);
-                        alias.IsCompilerGenerated = true;
-                        ExposedLocalNames.Add(name);
-                        aliasVariables.Add(alias);
-                        aliasIndexes.Add(parameterIndex);
-                    }
-            }
-            TypeParameterVariables = typeParameterVariables.ToArray();
-            TypeParameterAliasVariables = aliasVariables.ToArray();
-            TypeParameterAliasIndexes = aliasIndexes.ToArray();
-        }
-
-        internal static string GetTypeParameterVariableName(string name)
-            => "$type_param_" + name;
 
         /// <summary>
         /// Variable corresponding to the class name, set during name binding
@@ -157,6 +99,8 @@ namespace IronPython.Compiler.Ast {
         private PythonVariable? ClassCellVariable { get; set; }
         [DisallowNull]
         private PythonVariable? ClassVariable { get; set; }
+        [DisallowNull]
+        private PythonVariable? ClassDictVariable { get; set; }
 
         internal override bool HasLateBoundVariableSets {
             get => true; // If a class or any of its bases uses a metaclass, __prepare__ may insert extra variables into the class namespace
@@ -164,9 +108,8 @@ namespace IronPython.Compiler.Ast {
         }
 
         internal override bool ExposesLocalVariable(PythonVariable variable) {
-            return variable.Name == "__class__"
-                || TypeParameterNames.Contains(variable.Name, StringComparer.Ordinal)
-                || ExposedLocalNames.Contains(variable.Name);
+            Debug.Assert(variable.Name is "__class__" or "__classdict__");
+            return variable.Name is "__class__" or "__classdict__";
         }
 
 
@@ -183,15 +126,19 @@ namespace IronPython.Compiler.Ast {
                 AddCellVariable(variable);
                 return true;
             }
-            if ((TypeParameterNames.Contains(reference.Name, StringComparer.Ordinal)
-                    || ExposedLocalNames.Contains(reference.Name))
-                && TryGetVariable(reference.Name, out variable)) {
-                ContainsNestedFreeVariables = true;
+            if (reference.Name == "__classdict__"
+                && from is FunctionDefinition) {
+                ClassDictVariable ??= CreateVariable(
+                    "__classdict__",
+                    VariableKind.Local,
+                    "$__classdict__");
+                variable = ClassDictVariable;
                 variable.AccessedInNestedScope = true;
                 from.AddFreeVariable(variable, true);
-                for (ScopeStatement? scope = from.Parent; scope != this; scope = scope.Parent) {
+                for (ScopeStatement scope = from.Parent; scope != this; scope = scope.Parent) {
                     scope.AddFreeVariable(variable, false);
                 }
+
                 AddCellVariable(variable);
                 return true;
             }
@@ -209,9 +156,6 @@ namespace IronPython.Compiler.Ast {
                     AddReferencedGlobal(reference.Name);
                     return variable;
                 } else if (variable.Kind is not VariableKind.Nonlocal) {
-                    if (IsExposedLocal(variable)) {
-                        return variable;
-                    }
                     // Fall back on LookupName/SetName in local context dict,
                     // which is slightly faster than LookupGlobalVariable expression used by variables of Attribute kind.
                     return null;
@@ -272,7 +216,7 @@ namespace IronPython.Compiler.Ast {
             );
         }
 
-        private static readonly MSAst.Expression NullLambda = AstUtils.Default(typeof(Func<CodeContext, PythonTuple, CodeContext>));
+        private static readonly MSAst.Expression NullLambda = AstUtils.Default(typeof(Func<CodeContext, CodeContext>));
 
         public override MSAst.Expression Reduce() {
             var codeObj = GetOrMakeFunctionCode();
@@ -280,7 +224,7 @@ namespace IronPython.Compiler.Ast {
             FuncCodeExpr = funcCode;
 
             MSAst.Expression lambda;
-            if (EmitDebugSymbols || TypeParameters is not null) {
+            if (EmitDebugSymbols) {
                 lambda = GetLambda();
             } else {
                 lambda = NullLambda;
@@ -300,10 +244,7 @@ namespace IronPython.Compiler.Ast {
                 AstUtils.Constant(_name),
                 UnpackBasesHelper(_bases),
                 UnpackKeywordsHelper(Parent.LocalContext, _keywords),
-                AstUtils.Constant(FindSelfNames()),
-                TypeParameters is null
-                    ? AstUtils.Constant(null, typeof(PythonTuple))
-                    : AstUtils.Convert(TypeParameters, typeof(PythonTuple))
+                AstUtils.Constant(FindSelfNames())
             );
 
             classDef = AddDecorators(classDef, Decorators);
@@ -312,7 +253,7 @@ namespace IronPython.Compiler.Ast {
                 AssignValue(Parent.GetVariableExpression(PythonVariable!), classDef),
                 new SourceSpan(
                     GlobalParent.IndexToLocation(StartIndex),
-                    GlobalParent.IndexToLocation(Math.Max(StartIndex, HeaderIndex))
+                    GlobalParent.IndexToLocation(HeaderIndex)
                 )
             );
 
@@ -360,7 +301,7 @@ namespace IronPython.Compiler.Ast {
         private MSAst.Expression SetLocalName(string name, MSAst.Expression expression)
             => Ast.Call(AstMethods.SetName, LocalContext, Ast.Constant(name), expression);
 
-        private Microsoft.Scripting.Ast.LightExpression<Func<CodeContext, PythonTuple, CodeContext>> MakeClassBody() {
+        private Microsoft.Scripting.Ast.LightExpression<Func<CodeContext, CodeContext>> MakeClassBody() {
             // we always need to create a nested context for class defs            
 
             var init = new List<MSAst.Expression>();
@@ -375,74 +316,53 @@ namespace IronPython.Compiler.Ast {
 
             CreateVariables(locals, init);
 
-            var createLocal = CreateLocalContext(_outerContextParam, newNamespace: false);
+            var createLocal = CreateLocalContext(
+                _outerContextParam,
+                newNamespace: false,
+                createContextMethod: AstMethods.CreateClassLocalContext);
 
             init.Add(Ast.Assign(LocalCodeContextVariable, createLocal));
-            init.Add(Ast.Call(
-                typeof(PythonOps).GetMethod(
-                    nameof(PythonOps.SetClassAnnotationScope))!,
-                LocalContext,
-                Ast.Call(
-                    typeof(PythonOps).GetMethod(
-                        nameof(PythonOps.MakeClassAnnotationScope))!,
-                    _outerContextParam,
-                    Ast.NewArrayInit(
-                        typeof(string),
-                        GetAnnotationShadowedNames()
-                            .Select(name => Ast.Constant(name, typeof(string)))),
-                    Ast.NewArrayInit(
-                        typeof(string),
-                        GetAnnotationClassBoundNames()
-                            .Select(name => Ast.Constant(name, typeof(string)))))));
-            if (HasDirectAnnotations) {
-                init.Add(Ast.Call(
-                    typeof(PythonOps).GetMethod(
-                        nameof(PythonOps.EnsureAnnotationFunction))!,
-                    LocalContext,
-                    Ast.Constant(GlobalParent.FutureAnnotations)));
+
+            if (ClassDictVariable is not null) {
+                init.Add(
+                    AssignValue(
+                        GetVariableExpression(ClassDictVariable),
+                        Ast.Property(
+                            LocalContext,
+                            nameof(CodeContext.Dict))));
             }
 
-            MSAst.ParameterExpression? typeParameterValues = null;
-            if (TypeParameters is not null) {
-                typeParameterValues = _typeParametersParam;
-                Assert.NotNull(TypeParameterTupleVariable);
-                init.Add(AssignValue(
-                    GetVariableExpression(TypeParameterTupleVariable!),
-                    typeParameterValues));
-                for (int i = 0; i < TypeParameterVariables.Length; i++) {
-                    MSAst.Expression value = Ast.Property(
-                        typeParameterValues,
-                        typeof(PythonTuple).GetProperty(
-                            "Item",
-                            new[] { typeof(int) })!,
-                        Ast.Constant(i));
-                    init.Add(SetLocalName(TypeParameterNames[i], value));
-                    init.Add(AssignValue(GetVariableExpression(TypeParameterVariables[i]), value));
+            MSAst.ParameterExpression[] typeParameterLocals =
+                new MSAst.ParameterExpression[_typeParameters.Length];
+            if (_typeParameters.Length > 0) {
+                for (int i = 0; i < _typeParameters.Length; i++) {
+                    TypeParameterExpression typeParameter = _typeParameters[i];
+                    MSAst.ParameterExpression local =
+                        Ast.Variable(typeof(object), $"$typeParam{i}");
+                    locals.Add(local);
+                    typeParameterLocals[i] = local;
+                    init.Add(
+                        Ast.Assign(
+                            local,
+                            AstUtils.Convert(
+                                typeParameter.Reduce(),
+                                typeof(object))));
+                    init.Add(SetLocalName(typeParameter.Name, local));
                 }
-                for (int i = 0; i < TypeParameterAliasVariables.Length; i++) {
-                    init.Add(AssignValue(
-                        GetVariableExpression(TypeParameterAliasVariables[i]),
-                        Ast.Property(
-                            typeParameterValues,
-                            typeof(PythonTuple).GetProperty(
-                                "Item",
-                                new[] { typeof(int) })!,
-                            Ast.Constant(TypeParameterAliasIndexes[i]))));
-                }
-                init.Add(Ast.Call(
-                    typeof(PythonOps).GetMethod(
-                        nameof(PythonOps.ConfigureTypeParameterExpressions))!,
-                    LocalContext,
-                    typeParameterValues));
-                init.Add(SetLocalName(
-                    "__shadowed_type_params__",
-                    Ast.Call(AstMethods.MakeEmptyDict)));
+                init.Add(
+                    SetLocalName(
+                        "__type_params__",
+                        MakeTypeParameterTuple(typeParameterLocals)));
             }
 
             // __module__ = __name__
             MSAst.Expression modStmt = SetLocalName("__module__", AstUtils.Convert(GetVariableExpression(ModuleNameVariable!), typeof(object)));
 
-            // TODO: set __qualname__
+            MSAst.Expression qualNameStmt = SetLocalName(
+                "__qualname__",
+                Ast.Constant(
+                    string.IsNullOrEmpty(QualName) ? _name : QualName,
+                    typeof(string)));
 
             // __doc__ = """..."""
             MSAst.Expression? docStmt = null;
@@ -467,72 +387,48 @@ namespace IronPython.Compiler.Ast {
                 assignClassCellStmt = AssignValue(GetVariableExpression(ClassCellVariable!), exp.ClosureCell);
             }
 
+            MSAst.Expression typeParameterCleanupStmt = AstUtils.Empty();
+            if (_typeParameters.Length > 0) {
+                var cleanup = new List<MSAst.Expression>(
+                    _typeParameters.Length);
+                for (int i = 0; i < _typeParameters.Length; i++) {
+                    cleanup.Add(
+                        Ast.Call(
+                            AstMethods.RemoveNameIfSame,
+                            LocalContext,
+                            Ast.Constant(_typeParameters[i].Name),
+                            AstUtils.Convert(
+                                typeParameterLocals[i],
+                                typeof(object))));
+                }
+                typeParameterCleanupStmt = Ast.Block(cleanup);
+            }
+
             bodyStmt = WrapScopeStatements(
                 Ast.Block(
                     Ast.Block(init),
                     modStmt,
-                    // __qualname__
-                    SetLocalName(
-                        "__qualname__",
-                        Ast.Constant(
-                            PythonVariable?.Kind is VariableKind.Global
-                                ? _name
-                                : QualName,
-                            typeof(string))),
+                    qualNameStmt,
                     docStmt is not null ? docStmt : AstUtils.Empty(),
                     bodyStmt,
-                    typeParameterValues is null
-                        ? AstUtils.Empty()
-                        : Ast.Block(
-                            TypeParameterVariables.Select((variable, index) =>
-                                (MSAst.Expression)SetLocalName(
-                                    TypeParameterNames[index],
-                                    GetVariableExpression(variable)))),
-                    typeParameterValues is null
-                        ? AstUtils.Empty()
-                        : Ast.Block(
-                            SetLocalName("__type_params__", typeParameterValues),
-                            SetLocalName(
-                                "__class_getitem__",
-                                Ast.Call(
-                                    typeof(PythonOps).GetMethod(
-                                        nameof(PythonOps.MakeClassGetItem))!,
-                                    LocalContext))),
                     assignClassCellStmt is not null ? assignClassCellStmt : AstUtils.Empty(),
+                    typeParameterCleanupStmt,
                     LocalContext
                 ),
                 Body.CanThrow
             );
 
-            var lambda = AstUtils.LightLambda<Func<CodeContext, PythonTuple, CodeContext>>(
+            var lambda = AstUtils.LightLambda<Func<CodeContext, CodeContext>>(
                 typeof(CodeContext),
                 Ast.Block(
                     locals,
                     bodyStmt
                 ),
                 Name + "$" + Interlocked.Increment(ref _classId),
-                new[] { _outerContextParam, _typeParametersParam }
+                new[] { _outerContextParam }
                 );
 
             return lambda;
-        }
-
-        private string[] GetAnnotationShadowedNames() {
-            if (Variables is null) return Array.Empty<string>();
-            return Variables.Values
-                .Where(variable => variable.Kind is not VariableKind.Nonlocal)
-                .Select(variable => variable.Name)
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
-        }
-
-        private string[] GetAnnotationClassBoundNames() {
-            if (Variables is null) return Array.Empty<string>();
-            return Variables.Values
-                .Where(variable => variable.Kind is VariableKind.Attribute)
-                .Select(variable => variable.Name)
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
         }
 
         internal override LightLambdaExpression GetLambda() {
@@ -564,10 +460,24 @@ namespace IronPython.Compiler.Ast {
                 foreach (var b in _keywords) {
                     b.Walk(walker);
                 }
-                TypeParameters?.Walk(walker);
+                foreach (TypeParameterExpression typeParameter in _typeParameters) {
+                    typeParameter.Walk(walker);
+                }
                 Body.Walk(walker);
             }
             walker.PostWalk(this);
+        }
+
+        private static MSAst.Expression MakeTypeParameterTuple(
+            IReadOnlyList<MSAst.Expression> typeParameters) {
+            MSAst.Expression[] values =
+                new MSAst.Expression[typeParameters.Count];
+            for (int i = 0; i < typeParameters.Count; i++) {
+                values[i] = typeParameters[i];
+            }
+            return Ast.Call(
+                AstMethods.MakeTuple,
+                Ast.NewArrayInit(typeof(object), values));
         }
 
         private string FindSelfNames() {

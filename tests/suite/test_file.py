@@ -23,7 +23,7 @@ class FileTest(IronPythonTestCase):
         # The set of read modes we wish to test. Each tuple consists of a human readable
         # name for the mode followed by the corresponding mode string that will be
         # passed to the file constructor.
-        self.read_modes = (("binary", "rb"), ("text", "r"), ("universal", "rU"))
+        self.read_modes = (("binary", "rb"), ("text", "r"), ("universal", "r"))
 
         # Same deal as above but for write modes. Note that writing doesn't support a
         # universal newline mode.
@@ -121,10 +121,10 @@ class FileTest(IronPythonTestCase):
 
     def test_cp10983(self):
         # writing non-unicode characters > 127 should be preserved
-        with open(self.temp_file, 'w') as x:
+        with open(self.temp_file, 'w', encoding='latin-1') as x:
             x.write('\xa33')
 
-        with open(self.temp_file) as x:
+        with open(self.temp_file, encoding='latin-1') as x:
             data = x.read()
 
         self.assertEqual(ord(data[0]), 163)
@@ -303,7 +303,12 @@ class FileTest(IronPythonTestCase):
                         self.assertEqual(data, strings[count - 1])
                         t = f.tell()
                         # looks like a bug in CPython?
-                        self.assertEqual(2 if is_cpython and t == 340282367000166625996085689099021713410 else t, lengths[count-1])
+                        if mode == 0 or t <= sys.maxsize:
+                            self.assertEqual(t, lengths[count-1])
+                        else:
+                            # Text-mode cookies are opaque and may not equal
+                            # their logical decoded position.
+                            self.assertGreater(t, 0)
                     f.close()
                     self.assertTrue(f.closed)
 
@@ -385,7 +390,7 @@ class FileTest(IronPythonTestCase):
 
             # Read file in universal mode line by line and verify we see the expected output at each stage.
             expected = test[1]
-            with open(self.temp_file, "rU") as f:
+            with open(self.temp_file, "r") as f:
                 self.assertTrue(f.newlines is None)
                 count = 0
                 while True:
@@ -479,7 +484,7 @@ class FileTest(IronPythonTestCase):
         with open(self.temp_file, 'rb') as f:
             self.assertEqual(f.read(), b'hello\rworld\ngoodbye\r\n')
 
-        with open(self.temp_file, 'rU') as f:
+        with open(self.temp_file, 'r') as f:
             self.assertEqual(f.read(), 'hello\nworld\ngoodbye\n')
 
     def test_file_manager(self):
@@ -610,12 +615,17 @@ class FileTest(IronPythonTestCase):
         # mode must start with valid value
         self.assertRaisesMessage(ValueError, "invalid mode: 'p'", open, 'abc', 'p')
 
-        # allow anything w/ U but r and w
-        err_msg = "mode U cannot be combined with 'x', 'w', 'a', or '+'" if is_cli or sys.version_info >= (3,7,4) else "mode U cannot be combined with x', 'w', 'a', or '+'" if sys.version_info >= (3,6) else "can't use U and writing mode at once"
-        self.assertRaisesMessage(ValueError, err_msg, open, 'abc', 'Uw')
-        self.assertRaisesMessage(ValueError, err_msg, open, 'abc', 'Ua')
-        self.assertRaisesMessage(ValueError, err_msg, open, 'abc', 'Uw+')
-        self.assertRaisesMessage(ValueError, err_msg, open, 'abc', 'Ua+')
+        if sys.version_info >= (3, 11):
+            self.assertRaisesMessage(ValueError, "invalid mode: 'Uw'", open, 'abc', 'Uw')
+            self.assertRaisesMessage(ValueError, "invalid mode: 'Ua'", open, 'abc', 'Ua')
+            self.assertRaisesMessage(ValueError, "invalid mode: 'Uw+'", open, 'abc', 'Uw+')
+            self.assertRaisesMessage(ValueError, "invalid mode: 'Ua+'", open, 'abc', 'Ua+')
+        else:
+            err_msg = "mode U cannot be combined with 'x', 'w', 'a', or '+'" if is_cli or sys.version_info >= (3,7,4) else "mode U cannot be combined with x', 'w', 'a', or '+'" if sys.version_info >= (3,6) else "can't use U and writing mode at once"
+            self.assertRaisesMessage(ValueError, err_msg, open, 'abc', 'Uw')
+            self.assertRaisesMessage(ValueError, err_msg, open, 'abc', 'Ua')
+            self.assertRaisesMessage(ValueError, err_msg, open, 'abc', 'Uw+')
+            self.assertRaisesMessage(ValueError, err_msg, open, 'abc', 'Ua+')
 
         # check invalid modes
         self.assertRaises(ValueError, open, fname, 'pU')

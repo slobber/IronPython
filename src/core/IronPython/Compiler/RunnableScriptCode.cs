@@ -34,7 +34,6 @@ namespace IronPython.Compiler {
 
         protected static CodeContext/*!*/ CreateTopLevelCodeContext(PythonDictionary/*!*/ dict, LanguageContext/*!*/ context) {
             ModuleContext modContext = new ModuleContext(dict, (PythonContext)context);
-            modContext.InitializeBuiltins(moduleBuiltins: false);
             return modContext.GlobalContext;
         }
 
@@ -84,18 +83,5 @@ namespace IronPython.Compiler {
         }
 
         public abstract FunctionCode GetFunctionCode(bool register);
-                
-        protected void PushFrame(CodeContext context, FunctionCode code) {
-            if (((PythonContext)SourceUnit.LanguageContext).PythonOptions.Frames) {
-                PythonOps.PushFrame(context, code);
-            }
-        }
-
-        protected void PopFrame(CodeContext context, FunctionCode code) {
-            if (((PythonContext)SourceUnit.LanguageContext).PythonOptions.Frames) {
-                List<FunctionStack> stack = PythonOps.GetFunctionStack();
-                PythonOps.PopFrame(context, code, stack);
-            }
-        }
     }
 }

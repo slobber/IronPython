@@ -19,6 +19,8 @@ import os
 import sys
 import unittest
 
+from test.support import requires_subprocess
+
 from iptest import IronPythonTestCase, is_32, is_cli, is_mono, is_netcoreapp, is_netcoreapp21, is_windows, is_posix, run_test, skipUnlessIronPython, stdout_trapper
 
 is_long32bit = is_32 or is_windows
@@ -540,11 +542,11 @@ with open(r"%s", "w") as f:
         def f(a=None):
             pass
 
-        self.assertRaisesRegex(TypeError, "f\(\) got multiple values for argument 'a'",
+        self.assertRaisesRegex(TypeError, ".*f\(\) got multiple values for argument 'a'",
                             lambda: f(1, a=3))
-        self.assertRaisesRegex(TypeError, "f\(\) got multiple values for argument 'a'",
+        self.assertRaisesRegex(TypeError, ".*f\(\) got multiple values for argument 'a'",
                             lambda: f(1, **{"a":3}))
-        self.assertRaisesRegex(TypeError, "f\(\) got multiple values for keyword argument 'a'",
+        self.assertRaisesRegex(TypeError, ".*f\(\) got multiple values for keyword argument 'a'",
                             lambda: f(a=1, **{"a": 3}))
 
 
@@ -1175,7 +1177,7 @@ class C:
         """https://github.com/IronLanguages/ironpython2/issues/463"""
         import plistlib
         x = b'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>A</key><string>B</string></dict></plist>'
-        self.assertEqual(plistlib.readPlistFromBytes(x), {'A': 'B'})
+        self.assertEqual(plistlib.loads(x), {'A': 'B'})
 
     def test_gh483(self):
         """https://github.com/IronLanguages/ironpython2/issues/463"""
@@ -1503,6 +1505,7 @@ class test(object):
         finally:
             os.remove(filename)
 
+    @requires_subprocess()
     def test_ipy3_gh1015(self):
         """https://github.com/IronLanguages/ironpython3/issues/1015"""
         filename = os.path.join(self.temporary_dir, "test_ipy3_gh1015_{}.py".format(os.getpid()))
@@ -1596,6 +1599,7 @@ plistlib.loads(plistlib.dumps({})) # check that this does not fail
                 self.assertRaises(TypeError, op, x, y)
                 self.assertEqual(z, [("__eq__", 1), ("__eq__", 2), (a, 1), (b, 2)])
 
+    @requires_subprocess()
     def test_ipy3_gh1229(self):
         """https://github.com/IronLanguages/ironpython3/issues/1229"""
         self.assertIn("__package__", globals())
@@ -1707,6 +1711,7 @@ plistlib.loads(plistlib.dumps({})) # check that this does not fail
     def test_map_type_int(self):
         self.assertEqual(list(map(type, [0])), [type(0)])
 
+    @requires_subprocess()
     def test_ipy3_gh1135(self):
         # https://github.com/IronLanguages/ironpython3/issues/1135
         import sys

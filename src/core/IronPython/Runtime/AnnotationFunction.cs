@@ -27,12 +27,13 @@ namespace IronPython.Runtime {
         private readonly List<Func<object?>> _evaluators = new();
         private readonly bool _stringOnly;
         private readonly CodeContext? _context;
-        private readonly PythonDictionary? _capturedLocals;
+        private PythonDictionary? _capturedLocals;
         private string[] _typeParameterNames = Array.Empty<string>();
         private PythonTuple _typeParameters = PythonTuple.EMPTY;
         private PythonTuple _enclosingTypeParameters = PythonTuple.EMPTY;
         private object? _owner;
         private object? _classOwner;
+        private bool _classAnnotation;
         private string _qualname = "__annotate__";
         private int _version;
 
@@ -90,6 +91,16 @@ namespace IronPython.Runtime {
             _typeParameters = typeParameters;
         }
 
+        internal void SetClassTypeParameters(
+            string[] names,
+            PythonTuple typeParameters) {
+            _classAnnotation = true;
+            SetTypeParameters(names, typeParameters);
+        }
+
+        internal void MarkClassAnnotation()
+            => _classAnnotation = true;
+
         internal void SetEnclosingTypeParameters(PythonTuple typeParameters) {
             _enclosingTypeParameters = typeParameters;
         }
@@ -99,7 +110,9 @@ namespace IronPython.Runtime {
         }
 
         public PythonDictionary? __captured_locals__ {
-            get => _capturedLocals;
+            // Class namespaces are already available through vars(owner).
+            // Exposing them here makes annotationlib merge into a mappingproxy.
+            get => _classAnnotation ? null : _capturedLocals;
         }
 
         public bool __string_only__ => _stringOnly;
@@ -109,6 +122,9 @@ namespace IronPython.Runtime {
         public void SetOwner([NotNone] object value) => _owner = value;
 
         internal void SetClassOwner(object value) => _classOwner = value;
+
+        internal void SetCapturedLocals(PythonDictionary locals)
+            => _capturedLocals = locals;
 
         public string __qualname__ {
             get => _qualname;
@@ -177,6 +193,7 @@ namespace IronPython.Runtime {
             PythonDictionary annotations = new();
             if (_stringOnly
                 && !forceValues
+                && annotationFormat is 1 or 3 or 4
                 && _typeParameters.Count == 0
                 && _enclosingTypeParameters.Count == 0) {
                 for (int i = 0; i < _names.Count; i++) {
@@ -247,11 +264,6 @@ namespace IronPython.Runtime {
                 }
                 PythonDictionary scopeLocals = _capturedLocals ?? _context.Dict;
                 foreach (object key in scopeLocals.Keys) {
-                    if (annotationScope is not null
-                        && key is string shadowedName
-                        && annotationScope.ShadowedNames.Contains(shadowedName)) {
-                        continue;
-                    }
                     if (scopeLocals.TryGetValueNoMissing(key, out object? value)) {
                         if (value is ClosureCell cell) {
                             if (cell.Value == Uninitialized.Instance) {
@@ -273,18 +285,14 @@ namespace IronPython.Runtime {
                         }
                     }
                 }
-                for (int i = 0; i < _typeParameters.Count; i++) {
-                    object parameter = _typeParameters[i]!;
-                    if (PythonOps.TryGetBoundAttr(
-                            _context,
-                            parameter,
-                            "__name__",
-                            out object? name)
-                        && name is string parameterName) {
-                        locals[parameterName] = parameter;
-                    }
-                    if (i < _typeParameterNames.Length) {
-                        locals[_typeParameterNames[i]] = parameter;
+                AddTypeParametersToLocals(locals);
+                if (_classAnnotation && _capturedLocals is not null) {
+                    foreach (object key in _capturedLocals.Keys) {
+                        if (_capturedLocals.TryGetValueNoMissing(
+                                key,
+                                out object? value)) {
+                            locals[key] = value;
+                        }
                     }
                 }
             }
@@ -292,7 +300,7 @@ namespace IronPython.Runtime {
                 case 1:
                 case 2:
                     for (int i = 0; i < _names.Count; i++) {
-                        object? value = EvaluateAnnotation(i, locals);
+                        object? value = EvaluateAnnotation(i, locals, annotationFormat);
                         if (value is LazyImport lazyImport && _context is not null) {
                             value = lazyImport.resolve(_context);
                         }
@@ -304,7 +312,7 @@ namespace IronPython.Runtime {
                 case 3:
                     for (int i = 0; i < _names.Count; i++) {
                         try {
-                            object? value = EvaluateAnnotation(i, locals);
+                            object? value = EvaluateAnnotation(i, locals, annotationFormat);
                             if (value is LazyImport lazyImport && _context is not null) {
                                 value = lazyImport.resolve(_context);
                             }
@@ -330,12 +338,33 @@ namespace IronPython.Runtime {
             }
         }
 
-        private object? EvaluateAnnotation(int index, PythonDictionary? locals) {
+        private object? EvaluateAnnotation(
+            int index,
+            PythonDictionary? locals,
+            int annotationFormat) {
             string source = _sources[index];
             Func<object?>? evaluator = _evaluators[index];
-            if (evaluator is not null) {
+            if (evaluator is not null
+                && _typeParameters.Count == 0
+                && _enclosingTypeParameters.Count == 0) {
                 try {
-                    return LightExceptions.CheckAndThrow(evaluator());
+                    object? evaluated = LightExceptions.CheckAndThrow(evaluator());
+                    if (evaluated is DeferredAnnotation deferred
+                        && _context is not null) {
+                        if (annotationFormat == 3 && _owner is not null) {
+                            return EvaluateDeferredForwardRef(
+                                _context,
+                                deferred.Source,
+                                _owner,
+                                locals);
+                        }
+                        return LightExceptions.CheckAndThrow(Builtin.eval(
+                            _context,
+                            deferred.Source,
+                            BuildEvalGlobals(),
+                            locals ?? _context.Dict));
+                    }
+                    return evaluated;
                 } catch (UnboundLocalException error) {
                     string message = error.Message;
                     int start = message.IndexOf('\'');
@@ -357,9 +386,14 @@ namespace IronPython.Runtime {
                     BuildEvalGlobals(),
                     locals ?? _context!.Dict));
             }
-            object? value = TryGetTypeParameter(source, out object? typeParameter)
+            bool hasLocal = locals is not null
+                && locals.ContainsKey(source.Trim());
+            object? value = !hasLocal
+                && TryGetTypeParameter(source, out object? typeParameter)
                 ? typeParameter
                 : evaluator is not null
+                    && _typeParameters.Count == 0
+                    && _enclosingTypeParameters.Count == 0
                     ? evaluator()
                     : Builtin.eval(
                         _context!,
@@ -367,6 +401,51 @@ namespace IronPython.Runtime {
                         BuildEvalGlobals(),
                         locals ?? _context!.Dict);
             return LightExceptions.CheckAndThrow(value);
+        }
+
+        private void AddTypeParametersToLocals(PythonDictionary locals) {
+            for (int i = 0; i < _typeParameters.Count; i++) {
+                object parameter = _typeParameters[i]!;
+                if (PythonOps.TryGetBoundAttr(
+                        _context!,
+                        parameter,
+                        "__name__",
+                        out object? name)
+                    && name is string parameterName) {
+                    locals[parameterName] = parameter;
+                }
+                if (i < _typeParameterNames.Length) {
+                    locals[_typeParameterNames[i]] = parameter;
+                }
+            }
+        }
+
+        private static object? EvaluateDeferredForwardRef(
+            CodeContext context,
+            string source,
+            object owner,
+            PythonDictionary? locals) {
+            object annotationlib = Importer.ImportModule(
+                context,
+                null,
+                "annotationlib",
+                false,
+                0);
+            object evaluator = PythonOps.GetBoundAttr(
+                context,
+                annotationlib,
+                "_forwardref_annotation_source");
+            var keywordArgs = new PythonDictionary {
+                ["owner"] = owner
+            };
+            if (locals is not null) {
+                keywordArgs["localns"] = locals;
+            }
+            return PythonCalls.CallWithKeywordArgs(
+                context,
+                evaluator,
+                [source],
+                keywordArgs);
         }
 
         private object MakeForwardRef(string source, Func<object?>? evaluator) {

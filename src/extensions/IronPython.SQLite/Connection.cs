@@ -13,6 +13,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using Community.CsharpSqlite;
 using IronPython.Runtime;
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 using Microsoft.Scripting;
@@ -67,6 +68,42 @@ namespace IronPython.SQLite
             public int detect_types { get; set; }
             public bool check_same_thread { get; set; }
 
+            public object __signature__
+            {
+                get
+                {
+                    CodeContext context = DefaultContext.Default;
+                    object inspect = Importer.ImportModule(
+                        context,
+                        null,
+                        "inspect",
+                        false,
+                        0);
+                    object parameterType =
+                        context.LanguageContext.Operations.GetMember(
+                            inspect,
+                            "Parameter");
+                    object positionalOnly =
+                        context.LanguageContext.Operations.GetMember(
+                            parameterType,
+                            "POSITIONAL_ONLY");
+                    object parameter = PythonCalls.Call(
+                        context,
+                        parameterType,
+                        "sql",
+                        positionalOnly);
+                    var parameters = new PythonList { parameter };
+                    object signatureType =
+                        context.LanguageContext.Operations.GetMember(
+                            inspect,
+                            "Signature");
+                    return PythonCalls.Call(
+                        context,
+                        signatureType,
+                        parameters);
+                }
+            }
+
             private double _timeout;
             public double timeout
             {
@@ -77,7 +114,11 @@ namespace IronPython.SQLite
             private string _isolation_level;
             public object isolation_level
             {
-                get { return _isolation_level; }
+                get
+                {
+                    checkConnection();
+                    return _isolation_level;
+                }
                 set { setIsolationLevel(value); }
             }
 
@@ -183,6 +224,272 @@ namespace IronPython.SQLite
                 return result;
             }
 
+            public object backup(
+                CodeContext context,
+                Connection target,
+                [ParamDictionary] IDictionary<object, object> kwargs)
+            {
+                checkThread();
+                checkConnection();
+                if (target is null)
+                {
+                    throw PythonOps.TypeError(
+                        "target must be a sqlite3.Connection");
+                }
+                if (ReferenceEquals(this, target))
+                {
+                    throw PythonOps.ValueError(
+                        "source and target cannot be the same connection");
+                }
+                target.checkThread();
+                target.checkConnection();
+                if (target.in_transaction)
+                {
+                    throw MakeOperationalError(
+                        "target database is in a transaction");
+                }
+
+                int pages = -1;
+                object progress = null;
+                string name = "main";
+                double sleepSeconds = 0.25;
+                if (kwargs is not null)
+                {
+                    foreach (object keyObj in kwargs.Keys)
+                    {
+                        string key = keyObj as string;
+                        switch (key)
+                        {
+                            case "pages":
+                                pages = ToInt(
+                                    kwargs[keyObj],
+                                    "pages");
+                                break;
+                            case "progress":
+                                progress = kwargs[keyObj];
+                                break;
+                            case "name":
+                                name = kwargs[keyObj] as string;
+                                if (name is null)
+                                {
+                                    throw PythonOps.TypeError(
+                                        "name must be a str");
+                                }
+                                break;
+                            case "sleep":
+                                sleepSeconds = Convert.ToDouble(
+                                    kwargs[keyObj]);
+                                break;
+                            default:
+                                throw PythonOps.TypeError(
+                                    "backup() got an unexpected keyword "
+                                    + "argument '{0}'",
+                                    key);
+                        }
+                    }
+                }
+                if (progress is not null
+                    && !PythonOps.IsCallable(context, progress))
+                {
+                    throw PythonOps.TypeError(
+                        "progress argument must be a callable");
+                }
+
+                Sqlite3.Backup backup = Sqlite3.sqlite3_backup_init(
+                    target.db,
+                    "main",
+                    db,
+                    name);
+                if (backup is null)
+                {
+                    throw GetSqliteError(target.db, null);
+                }
+
+                try
+                {
+                    do
+                    {
+                        int rc = Sqlite3.sqlite3_backup_step(
+                            backup,
+                            pages <= 0 ? -1 : pages);
+                        int remaining = Sqlite3.sqlite3_backup_remaining(
+                            backup);
+                        int total = Sqlite3.sqlite3_backup_pagecount(
+                            backup);
+                        if (progress is not null)
+                        {
+                            PythonCalls.Call(
+                                context,
+                                progress,
+                                rc,
+                                remaining,
+                                total);
+                        }
+                        if (rc == Sqlite3.SQLITE_DONE)
+                        {
+                            break;
+                        }
+                        if (rc == Sqlite3.SQLITE_OK)
+                        {
+                            continue;
+                        }
+                        if (rc == Sqlite3.SQLITE_BUSY
+                            || rc == Sqlite3.SQLITE_LOCKED)
+                        {
+                            if (sleepSeconds > 0)
+                            {
+                                Thread.Sleep(
+                                    TimeSpan.FromSeconds(sleepSeconds));
+                            }
+                            continue;
+                        }
+                        throw GetSqliteError(target.db, null);
+                    }
+                    while (pages > 0);
+                }
+                finally
+                {
+                    Sqlite3.sqlite3_backup_finish(backup);
+                }
+
+                return null;
+            }
+
+            public object blobopen(
+                string table,
+                string column,
+                long row,
+                [ParamDictionary] IDictionary<object, object> kwargs)
+            {
+                checkThread();
+                checkConnection();
+                bool readOnly = false;
+                string name = "main";
+                if (kwargs is not null)
+                {
+                    foreach (object keyObj in kwargs.Keys)
+                    {
+                        string key = keyObj as string;
+                        switch (key)
+                        {
+                            case "readonly":
+                                readOnly = PythonOps.IsTrue(kwargs[keyObj]);
+                                break;
+                            case "name":
+                                name = kwargs[keyObj] as string;
+                                if (name is null)
+                                {
+                                    throw PythonOps.TypeError(
+                                        "name must be a str");
+                                }
+                                break;
+                            default:
+                                throw PythonOps.TypeError(
+                                    "blobopen() got an unexpected keyword "
+                                    + "argument '{0}'",
+                                    key);
+                        }
+                    }
+                }
+
+                int rc = Sqlite3.sqlite3_blob_open(
+                    db,
+                    name,
+                    table,
+                    column,
+                    row,
+                    readOnly,
+                    out Sqlite3.Blob blob);
+                if (rc != Sqlite3.SQLITE_OK)
+                {
+                    Sqlite3.sqlite3_blob_close(blob);
+                    throw GetSqliteError(db, null);
+                }
+                return new Blob(this, blob, readOnly);
+            }
+
+            private static int ToInt(object value, string name)
+            {
+                object index = PythonOps.Index(value);
+                if (index is int integer)
+                {
+                    return integer;
+                }
+                System.Numerics.BigInteger big =
+                    (System.Numerics.BigInteger)index;
+                if (big < int.MinValue || big > int.MaxValue)
+                {
+                    throw PythonOps.OverflowError(
+                        "{0} does not fit into a C int",
+                        name);
+                }
+                return (int)big;
+            }
+
+            private static string GetDatabasePath(object database)
+            {
+                object path = database;
+                if (path is not string
+                    && path is not Bytes
+                    && path is not ByteArray)
+                {
+                    CodeContext context = DefaultContext.Default;
+                    if (!context.LanguageContext.Operations.TryGetMember(
+                            path,
+                            "__fspath__",
+                            out object fsPath))
+                    {
+                        throw PythonOps.TypeError(
+                            "expected str, bytes or os.PathLike object, "
+                            + "not {0}",
+                            PythonType.Get__name__(
+                                DynamicHelpers.GetPythonType(path)));
+                    }
+                    path = PythonCalls.Call(context, fsPath);
+                }
+
+                if (path is string text)
+                {
+                    return text;
+                }
+                if (path is IList<byte> bytes)
+                {
+                    return System.Text.Encoding.UTF8.GetString(
+                        bytes.ToArray());
+                }
+                throw PythonOps.TypeError(
+                    "expected str, bytes or os.PathLike object, not {0}",
+                    PythonType.Get__name__(
+                        DynamicHelpers.GetPythonType(path)));
+            }
+
+            private static string NormalizeSqliteUri(string path)
+            {
+                if (!path.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+                {
+                    return path;
+                }
+
+                var builder = new System.Text.StringBuilder(path.Length);
+                Span<byte> encoded = stackalloc byte[4];
+                foreach (System.Text.Rune rune in path.EnumerateRunes())
+                {
+                    if (rune.IsAscii)
+                    {
+                        builder.Append((char)rune.Value);
+                        continue;
+                    }
+
+                    int count = rune.EncodeToUtf8(encoded);
+                    for (int i = 0; i < count; i++)
+                    {
+                        builder.Append('%');
+                        builder.Append(encoded[i].ToString("X2"));
+                    }
+                }
+                return builder.ToString();
+            }
+
             public Bytes serialize(string name = "main")
             {
                 checkThread();
@@ -200,14 +507,25 @@ namespace IronPython.SQLite
                 return new Bytes(data);
             }
 
-            public void deserialize(Bytes data, string name = "main")
+            public void deserialize(object data, string name = "main")
             {
                 checkThread();
                 checkConnection();
+                if (data is not IBufferProtocol provider)
+                {
+                    throw PythonOps.TypeError(
+                        "a bytes-like object is required");
+                }
+                using IPythonBuffer buffer = provider.GetBuffer();
+                if (!buffer.IsCContiguous())
+                {
+                    throw PythonOps.BufferError(
+                        "memoryview: underlying buffer is not contiguous");
+                }
                 int rc = Sqlite3.sqlite3_deserialize(
                     db,
                     name,
-                    data.ToArray());
+                    buffer.ToArray());
                 if (rc != Sqlite3.SQLITE_OK)
                 {
                     throw GetSqliteError(db, null);
@@ -309,9 +627,11 @@ namespace IronPython.SQLite
 
             private readonly HashSet<object> function_pinboard = new();
             private readonly List<object> isolationValueKeepAlive = new();
+            private readonly List<Sqlite3.sqlite3> retiredDatabases = new();
 
             internal Sqlite3.sqlite3 db;
             private bool initialized;
+            internal bool IsInitialized => initialized;
 
             internal bool inTransaction = false;
             internal int thread_ident = Environment.CurrentManagedThreadId;
@@ -335,7 +655,7 @@ namespace IronPython.SQLite
                 Reset, Finalize
             }
 
-            public Connection(string database=null,
+            public Connection(object database=null,
                 double timeout=5.0,
                 int detect_types=0,
                 string isolation_level="",
@@ -346,6 +666,29 @@ namespace IronPython.SQLite
                 object autocommit=null,
                 bool isReadOnly=false)
             {
+                this.text_factory = typeof(string);
+                this.initialized = false;
+                this.db = null;
+                this.inTransaction = false;
+            }
+
+            public void __init__(
+                object database = null,
+                double timeout = 5.0,
+                int detect_types = 0,
+                string isolation_level = "",
+                bool check_same_thread = true,
+                object factory = null,
+                int cached_statements = 128,
+                bool uri = false,
+                object autocommit = null,
+                bool isReadOnly = false)
+            {
+                if (db is not null)
+                {
+                    retiredDatabases.Add(db);
+                    db = null;
+                }
                 initialize(
                     database,
                     timeout,
@@ -359,7 +702,7 @@ namespace IronPython.SQLite
             }
 
             public void reinitialize(
-                string database,
+                object database,
                 double timeout=5.0,
                 int detect_types=0,
                 string isolation_level="",
@@ -382,7 +725,7 @@ namespace IronPython.SQLite
             }
 
             private void initialize(
-                string database,
+                object database,
                 double timeout,
                 int detect_types,
                 string isolation_level,
@@ -402,10 +745,24 @@ namespace IronPython.SQLite
                     return;
                 }
 
-                if (System.IO.Directory.Exists(database))
+                string databasePath = GetDatabasePath(database);
+                if (uri)
                 {
-                    throw MakeOperationalError(
-                        "unable to open database file");
+                    databasePath = NormalizeSqliteUri(databasePath);
+                }
+                if (System.IO.Directory.Exists(databasePath))
+                {
+                    int code = RuntimeInformation.IsOSPlatform(
+                        OSPlatform.Windows)
+                        ? 526
+                        : Sqlite3.SQLITE_CANTOPEN;
+                    throw AnnotateSqliteError(
+                        MakeOperationalError(
+                            "unable to open database file"),
+                        code,
+                        RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                            ? "SQLITE_CANTOPEN_ISDIR"
+                            : "SQLITE_CANTOPEN");
                 }
 
                 int flags = Sqlite3.SQLITE_OPEN_READWRITE | Sqlite3.SQLITE_OPEN_CREATE;
@@ -417,7 +774,7 @@ namespace IronPython.SQLite
                 {
                     flags |= Sqlite3.SQLITE_OPEN_URI;
                 }
-                int rc = Sqlite3.sqlite3_open_v2(database, out this.db, flags, null);
+                int rc = Sqlite3.sqlite3_open_v2(databasePath, out this.db, flags, null);
                 if(rc != Sqlite3.SQLITE_OK)
                 {
                     Exception error = GetSqliteError(this.db, null);
@@ -441,12 +798,35 @@ namespace IronPython.SQLite
             ~Connection()
             {
                 if(this.db != null)
+                {
+                    try
+                    {
+                        PythonOps.Warn(
+                            DefaultContext.Default,
+                            PythonExceptions.ResourceWarning,
+                            "unclosed database");
+                    }
+                    catch
+                    {
+                    }
                     Sqlite3.sqlite3_close_v2(this.db);
+                    this.db = null;
+                }
+                foreach (Sqlite3.sqlite3 retiredDb in retiredDatabases)
+                {
+                    Sqlite3.sqlite3_close_v2(retiredDb);
+                }
+                retiredDatabases.Clear();
             }
 
             [Documentation("Closes the connection.")]
             public void close()
             {
+                if (!initialized)
+                {
+                    throw MakeProgrammingError(
+                        "Base Connection.__init__ not called.");
+                }
                 checkThread();
 
                 closeCursors();
@@ -464,6 +844,11 @@ namespace IronPython.SQLite
 
                     this.db = null;
                 }
+                foreach (Sqlite3.sqlite3 retiredDb in retiredDatabases)
+                {
+                    Sqlite3.sqlite3_close_v2(retiredDb);
+                }
+                retiredDatabases.Clear();
             }
 
             internal void begin()
@@ -580,11 +965,33 @@ namespace IronPython.SQLite
             }
 
             [Documentation("Return a cursor for the connection.")]
-            public object cursor(CodeContext context, object factory=null)
+            public object cursor(CodeContext context)
             {
                 checkThread(); checkConnection();
 
-                object cursor = factory == null ? new Cursor(context, this) : PythonCalls.Call(context, factory, this);
+                object cursor = Cursor.Create(context, this);
+                cursors.Add(new WeakReference(cursor));
+                if(this.row_factory != null)
+                    context.LanguageContext.Operations.SetMember(cursor, "row_factory", this.row_factory);
+                return cursor;
+            }
+
+            public object cursor(CodeContext context, object factory)
+            {
+                checkThread(); checkConnection();
+                if (factory is null
+                    || !PythonOps.IsCallable(context, factory))
+                {
+                    throw PythonOps.TypeError(
+                        "factory must be callable");
+                }
+
+                object cursor = PythonCalls.Call(context, factory, this);
+                if (cursor is not Cursor)
+                {
+                    throw PythonOps.TypeError(
+                        "factory must return a Cursor");
+                }
                 cursors.Add(new WeakReference(cursor));
 
                 if(this.row_factory != null)
@@ -596,7 +1003,7 @@ namespace IronPython.SQLite
             [Documentation("Executes a SQL statement. Non-standard.")]
             public object execute(CodeContext context, [ParamDictionary]IDictionary<object, object> kwargs, params object[] args)
             {
-                object c = cursor(context, null);
+                object c = cursor(context);
                 object execute = context.LanguageContext.Operations.GetMember(c, "execute");
                 return PythonCalls.CallWithKeywordArgs(context, execute, args, kwargs);
             }
@@ -604,7 +1011,7 @@ namespace IronPython.SQLite
             [Documentation("Repeatedly executes a SQL statement. Non-standard.")]
             public object executemany(CodeContext context, [ParamDictionary]IDictionary<object, object> kwargs, params object[] args)
             {
-                object c = cursor(context, null);
+                object c = cursor(context);
                 object executemany = context.LanguageContext.Operations.GetMember(c, "executemany");
                 return PythonCalls.CallWithKeywordArgs(context, executemany, args, kwargs);
             }
@@ -612,13 +1019,42 @@ namespace IronPython.SQLite
             [Documentation("Executes a multiple SQL statements at once. Non-standard.")]
             public object executescript(CodeContext context, [ParamDictionary]IDictionary<object, object> kwargs, params object[] args)
             {
-                object c = cursor(context, null);
+                object c = cursor(context);
                 object executescript = context.LanguageContext.Operations.GetMember(c, "executescript");
                 return PythonCalls.CallWithKeywordArgs(context, executescript, args, kwargs);
             }
 
-            public object __call__(string sql)
+            public object __call__(string sql = null)
             {
+                checkThread();
+                checkConnection();
+                if (sql is null)
+                {
+                    throw PythonOps.TypeError(
+                        "__call__() missing required argument: 'sql'");
+                }
+                for (int i = 0; i < sql.Length; i++)
+                {
+                    if (char.IsSurrogate(sql[i]))
+                    {
+                        throw PythonOps.UnicodeEncodeError(
+                            "utf-8",
+                            sql,
+                            i,
+                            i + 1,
+                            "surrogates not allowed");
+                    }
+                    if (sql[i] == '\0')
+                    {
+                        throw MakeProgrammingError(
+                            "the query contains a null character");
+                    }
+                }
+                if (sql.Length > getlimit(SQLITE_LIMIT_SQL_LENGTH))
+                {
+                    throw MakeDataError(
+                        "query string is too large");
+                }
                 return CreateStatement(sql);
             }
 
@@ -652,38 +1088,40 @@ namespace IronPython.SQLite
             [Documentation("Creates a new function. Non-standard.")]
             public void create_function(
                 CodeContext context,
-                string arg0 = null,
-                int arg1 = 0,
-                object arg2 = null,
-                bool arg3 = false)
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                params object[] args)
             {
                 checkThread();
                 checkConnection();
-                if (arg0 is null || arg2 is null) {
+                if (args.Length != 3) {
                     throw PythonOps.TypeError(
                         "create_function() takes exactly 3 positional arguments");
                 }
-                if (arg1 < -1 || arg1 > 127)
+                string name = args[0] as string;
+                int narg = Convert.ToInt32(args[1]);
+                object func = args[2];
+                if (narg < -1 || narg > 127)
                 {
                     throw MakeProgrammingError(
-                        "Error creating function: not " + arg1);
+                        "Error creating function: not " + narg);
                 }
-                if (!PythonOps.IsCallable(context, arg2))
+                if (!PythonOps.IsCallable(context, func))
                 {
                     throw PythonOps.TypeError("func must be callable");
                 }
+                bool deterministic = GetDeterministic(kwargs);
                 int rc = Sqlite3.sqlite3_create_function(this.db, 
-                    arg0, arg1,
+                    name, narg,
                     Sqlite3.SQLITE_ANY
-                        | (arg3 ? SQLITE_DETERMINISTIC : 0),
-                    new object[] { context, arg2 },
+                        | (deterministic ? SQLITE_DETERMINISTIC : 0),
+                    new object[] { context, func },
                     callUserFunction, 
                     null, null);
                 
                 if(rc != Sqlite3.SQLITE_OK)
                     throw MakeOperationalError("Error creating function");
                 else
-                    this.function_pinboard.Add(arg2);
+                    this.function_pinboard.Add(func);
             }
 
             private static void callUserFunction(Sqlite3.sqlite3_context ctx, int argc, sqlite3_value[] argv)
@@ -786,15 +1224,38 @@ namespace IronPython.SQLite
                         out object name)
                     && name is string stringName)
                 {
-                    return stringName;
+                    return NormalizeLambdaName(stringName);
                 }
                 return callback?.GetType().Name;
+            }
+
+            private static string NormalizeLambdaName(string name)
+            {
+                int lambdaIndex = name.IndexOf(
+                    "<lambda$",
+                    StringComparison.Ordinal);
+                if (lambdaIndex >= 0)
+                {
+                    int end = name.IndexOf('>', lambdaIndex);
+                    if (end >= 0)
+                    {
+                        return name.Substring(0, lambdaIndex)
+                            + "<lambda>"
+                            + name.Substring(end + 1);
+                    }
+                }
+                return name;
             }
 
             private static Exception NormalizeCallbackSignatureError(
                 Exception exception)
             {
-                string message = exception.Message;
+                string message = NormalizeLambdaName(exception.Message);
+                if (message != exception.Message
+                    && exception is TypeErrorException)
+                {
+                    return PythonOps.TypeError(message);
+                }
                 int takesIndex = message.IndexOf(
                     " takes exactly ",
                     StringComparison.Ordinal);
@@ -1046,36 +1507,38 @@ namespace IronPython.SQLite
             [Documentation("Creates a new aggregate. Non-standard.")]
             public void create_aggregate(
                 CodeContext context,
-                string arg0 = null,
-                int arg1 = 0,
-                object arg2 = null,
-                bool arg3 = false)
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                params object[] args)
             {
                 checkThread();
                 checkConnection();
-                if (arg0 is null || arg2 is null) {
+                if (args.Length != 3) {
                     throw PythonOps.TypeError(
                         "create_aggregate() takes exactly 3 positional arguments");
                 }
-                if (arg1 < -1 || arg1 > 127)
+                string name = args[0] as string;
+                int narg = Convert.ToInt32(args[1]);
+                object aggregate_class = args[2];
+                if (narg < -1 || narg > 127)
                 {
                     throw MakeProgrammingError(
-                        "Error creating aggregate: not " + arg1);
+                        "Error creating aggregate: not " + narg);
                 }
-                if (!PythonOps.IsCallable(context, arg2))
+                if (!PythonOps.IsCallable(context, aggregate_class))
                 {
                     throw PythonOps.TypeError(
                         "aggregate_class must be callable");
                 }
+                bool deterministic = GetDeterministic(kwargs);
                 UserAggregateThunk thunk = new UserAggregateThunk(
                     context,
-                    arg0,
-                    arg2);
+                    name,
+                    aggregate_class);
 
                 int rc = Sqlite3.sqlite3_create_function(this.db,
-                    arg0, arg1,
+                    name, narg,
                     Sqlite3.SQLITE_ANY
-                        | (arg3 ? SQLITE_DETERMINISTIC : 0),
+                        | (deterministic ? SQLITE_DETERMINISTIC : 0),
                     thunk,
                     null,
                     thunk.stepCallback,
@@ -1084,7 +1547,28 @@ namespace IronPython.SQLite
                 if(rc != Sqlite3.SQLITE_OK)
                     throw MakeOperationalError("Error creating aggregate");
                 else
-                    this.function_pinboard.Add(arg2);
+                    this.function_pinboard.Add(aggregate_class);
+            }
+
+            private static bool GetDeterministic(
+                IDictionary<object, object> kwargs)
+            {
+                bool deterministic = false;
+                if (kwargs is null)
+                {
+                    return deterministic;
+                }
+                foreach (object keyObject in kwargs.Keys)
+                {
+                    if (keyObject as string != "deterministic")
+                    {
+                        throw PythonOps.TypeError(
+                            "unexpected keyword argument '{0}'",
+                            keyObject);
+                    }
+                    deterministic = PythonOps.IsTrue(kwargs[keyObject]);
+                }
+                return deterministic;
             }
 
             private sealed class WindowAggregateThunk
@@ -1448,24 +1932,40 @@ namespace IronPython.SQLite
 
             [Documentation("Sets progress handler callback. Non-standard.")]
             public void set_progress_handler(
-                object arg0 = null,
-                int arg1 = 0,
-                [ParamDictionary] IDictionary<object, object> kwargs = null)
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                params object[] args)
             {
-                if (kwargs is not null && kwargs.Count != 0)
+                if (args.Length < 1 || args.Length > 2)
                 {
                     throw PythonOps.TypeError(
                         "set_progress_handler() takes at least 1 positional argument");
                 }
+                object callback = args[0];
+                int frequency = args.Length == 2
+                    ? Convert.ToInt32(args[1])
+                    : 0;
+                if (kwargs is not null)
+                {
+                    foreach (object keyObject in kwargs.Keys)
+                    {
+                        if (keyObject as string != "n")
+                        {
+                            throw PythonOps.TypeError(
+                                "set_progress_handler() takes at least 1 "
+                                + "positional argument");
+                        }
+                        frequency = Convert.ToInt32(kwargs[keyObject]);
+                    }
+                }
                 checkThread();
                 checkConnection();
 
-                CallbackData data = arg0 is null
+                CallbackData data = callback is null
                     ? null
-                    : new CallbackData(DefaultContext.Default, arg0);
+                    : new CallbackData(DefaultContext.Default, callback);
                 Sqlite3.sqlite3_progress_handler(
                     db,
-                    data is null ? 0 : arg1,
+                    data is null ? 0 : frequency,
                     data is null ? null : progressCallback,
                     data);
                 if (data is not null)
@@ -1500,10 +2000,11 @@ namespace IronPython.SQLite
 
             [Documentation("Sets authorizer callback. Non-standard.")]
             public void set_authorizer(
-                object arg0 = null,
-                [ParamDictionary] IDictionary<object, object> kwargs = null)
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                params object[] args)
             {
-                if (kwargs is not null && kwargs.Count != 0)
+                if (args.Length != 1
+                    || (kwargs is not null && kwargs.Count != 0))
                 {
                     throw PythonOps.TypeError(
                         "set_authorizer() takes exactly 1 positional argument");
@@ -1511,9 +2012,9 @@ namespace IronPython.SQLite
                 checkThread();
                 checkConnection();
 
-                CallbackData data = arg0 is null
+                CallbackData data = args[0] is null
                     ? null
-                    : new CallbackData(DefaultContext.Default, arg0);
+                    : new CallbackData(DefaultContext.Default, args[0]);
                 int rc = Sqlite3.sqlite3_set_authorizer(
                     db,
                     data is null ? null : authorizerCallback,
@@ -1571,20 +2072,22 @@ namespace IronPython.SQLite
 
             [Documentation("Sets trace callback. Non-standard.")]
             public void set_trace_callback(
-                object arg0 = null,
-                [ParamDictionary] IDictionary<object, object> kwargs = null)
+                [ParamDictionary] IDictionary<object, object> kwargs,
+                params object[] args)
             {
-                if (kwargs is not null && kwargs.Count != 0)
+                if (args.Length != 1
+                    || (kwargs is not null && kwargs.Count != 0))
                 {
                     throw PythonOps.TypeError(
                         "set_trace_callback() takes exactly 1 positional argument");
                 }
+                object callback = args[0];
                 checkThread();
                 checkConnection();
 
-                CallbackData data = arg0 is null
+                CallbackData data = callback is null
                     ? null
-                    : new CallbackData(DefaultContext.Default, arg0);
+                    : new CallbackData(DefaultContext.Default, callback);
                 Sqlite3.sqlite3_trace(
                     db,
                     data is null ? null : traceCallback,
@@ -1665,18 +2168,36 @@ namespace IronPython.SQLite
                 return false;
             }
 
-            public object iterdump(CodeContext context)
+            public object iterdump(
+                CodeContext context,
+                [ParamDictionary] IDictionary<object, object> kwargs = null)
             {
+                checkConnection();
                 object dump = Importer.ImportModule(
                     context,
                     null,
                     "sqlite3.dump",
-                    false,
+                    true,
                     0);
                 object iterDump = context.LanguageContext.Operations.GetMember(
                     dump,
                     "_iterdump");
-                return PythonCalls.Call(context, iterDump, this);
+                return PythonCalls.CallWithKeywordArgs(
+                    context,
+                    iterDump,
+                    new object[] { this },
+                    kwargs ?? emptyKwargs);
+            }
+
+            public void __delattr__(string name)
+            {
+                if (name == "autocommit")
+                {
+                    throw PythonOps.AttributeError(
+                        "cannot delete autocommit attribute");
+                }
+                throw PythonOps.AttributeError(
+                    "cannot delete attribute");
             }
 
             internal void checkConnection()

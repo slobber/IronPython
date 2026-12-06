@@ -411,8 +411,10 @@ namespace IronPython.Runtime.Types {
                                         // we override these with our own comparisons
                                         continue;
                                     }
-                                    else if (opInfo.Operator == PythonOperationKind.TrueDivide) {
-                                        // we override this with our own division PythonOperationKind which is different from .NET Complex.
+                                    else if (opInfo.Operator is PythonOperationKind.Multiply
+                                        or PythonOperationKind.TrueDivide) {
+                                        // Python complex arithmetic has mixed real operands and
+                                        // explicit NaN/Infinity recovery beyond System.Numerics.
                                         continue;
                                     }
                                 }

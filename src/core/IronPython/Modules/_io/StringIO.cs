@@ -16,6 +16,7 @@ using System.Runtime.InteropServices;
 using IronPython.Runtime;
 using IronPython.Runtime.Binding;
 using IronPython.Runtime.Operations;
+using IronPython.Runtime.Types;
 
 using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
@@ -31,7 +32,8 @@ namespace IronPython.Modules {
             private static readonly int DEFAULT_BUF_SIZE = 20;
 
             private char[] _data;
-            private int _pos, _length;
+            private long _pos;
+            private int _length;
             private string? _newline;
             private LineEnding _seenNL;
 
@@ -83,11 +85,15 @@ namespace IronPython.Modules {
                 _checkClosed();
                 int limit = GetInt(size, -1);
 
-                int len = _length - _pos;
+                if (_pos >= _length) {
+                    return string.Empty;
+                }
+                int position = (int)_pos;
+                int len = _length - position;
                 if (limit >= 0) len = Math.Min(len, limit);
                 if (len <= 0) return string.Empty;
 
-                var res = _data.AsSpan(_pos, len).ToString();
+                var res = _data.AsSpan(position, len).ToString();
                 _pos += len;
                 return res;
             }
@@ -103,11 +109,15 @@ namespace IronPython.Modules {
             private string readline(int limit) {
                 _checkClosed();
 
-                var len = _length - _pos;
+                if (_pos >= _length) {
+                    return string.Empty;
+                }
+                int position = (int)_pos;
+                int len = _length - position;
                 if (limit >= 0) len = Math.Min(len, limit);
                 if (len <= 0) return string.Empty;
 
-                var span = _data.AsSpan(_pos, len);
+                var span = _data.AsSpan(position, len);
                 if (_newline is null) {
                     var idx = span.IndexOf('\n');
                     if (idx != -1) {
@@ -162,21 +172,24 @@ namespace IronPython.Modules {
                 return lines;
             }
 
-            private BigInteger seek(int pos, int whence) {
+            private BigInteger seek(BigInteger pos, int whence) {
                 _checkClosed();
 
                 switch (whence) {
                     case 0:
                         if (pos < 0) throw PythonOps.ValueError("Negative seek position {0}", pos);
-                        _pos = pos;
-                        return _pos;
+                        if (pos > long.MaxValue) {
+                            throw PythonOps.OverflowError("seek position is too large");
+                        }
+                        _pos = (long)pos;
+                        return pos;
                     case 1:
                         if (pos != 0) throw PythonOps.OSError("Can't do nonzero cur-relative seeks");
-                        return _pos;
+                        return (BigInteger)_pos;
                     case 2:
                         if (pos != 0) throw PythonOps.OSError("Can't do nonzero cur-relative seeks");
                         _pos = _length;
-                        return _pos;
+                        return (BigInteger)_pos;
                     default:
                         throw PythonOps.ValueError("Invalid whence ({0}, should be 0, 1 or 2)", whence);
                 }
@@ -190,16 +203,15 @@ namespace IronPython.Modules {
                 + "Returns the new absolute position."
                 )]
             public override BigInteger seek(CodeContext context, BigInteger pos, [Optional] object? whence) {
-                int posInt = (int)pos;
                 switch (whence) {
                     case int v:
-                        return seek(posInt, v);
+                        return seek(pos, v);
                     case BigInteger v:
-                        return seek(posInt, (int)v);
+                        return seek(pos, (int)v);
                     case Extensible<BigInteger> v:
-                        return seek(posInt, (int)v.Value);
+                        return seek(pos, (int)v.Value);
                     default:
-                        return seek(posInt, GetInt(whence));
+                        return seek(pos, GetInt(whence));
                 }
             }
 
@@ -211,7 +223,7 @@ namespace IronPython.Modules {
             [Documentation("Tell the current file position.")]
             public override BigInteger tell(CodeContext context) {
                 _checkClosed();
-                return _pos;
+                return (BigInteger)_pos;
             }
 
             [Documentation("Truncate size to pos.\n\n"
@@ -220,7 +232,10 @@ namespace IronPython.Modules {
                 + "Returns the new absolute position."
                 )]
             public BigInteger truncate() {
-                return truncate(_pos);
+                if (_pos > int.MaxValue) {
+                    throw PythonOps.MemoryError();
+                }
+                return truncate((int)_pos);
             }
 
             [Documentation("")]
@@ -295,7 +310,10 @@ namespace IronPython.Modules {
 
             public PythonTuple __getstate__(CodeContext context) {
                 // TODO: don't initialize the __dict__ unless needed
-                return PythonTuple.MakeTuple(getvalue(), _newline, tell(context), new PythonDictionary(__dict__));
+                PythonDictionary state = DynamicHelpers.GetPythonType(this).IsSystemType
+                    ? new PythonDictionary(__dict__)
+                    : new PythonDictionary(UserTypeOps.GetDictionary((IPythonObject)this));
+                return PythonTuple.MakeTuple(getvalue(), _newline, tell(context), state);
             }
 
             public void __setstate__(CodeContext context, [NotNone] PythonTuple tuple) {
@@ -339,8 +357,13 @@ namespace IronPython.Modules {
                     throw PythonOps.TypeError($"third item of state should be a dict, got a {PythonOps.GetPythonTypeName(tuple[3])}");
                 }
 
-                if (!(dict is null))
-                    __dict__.update(context, dict);
+                if (dict is not null) {
+                    foreach (KeyValuePair<object, object> item in dict) {
+                        if (item.Key is string name) {
+                            PythonOps.SetAttr(context, this, name, item.Value);
+                        }
+                    }
+                }
             }
 
             #endregion
@@ -372,8 +395,12 @@ namespace IronPython.Modules {
                 if (str.Length == 0) {
                     return 0;
                 }
+                if (_pos > int.MaxValue) {
+                    throw PythonOps.MemoryError();
+                }
 
                 var span = str.AsSpan();
+                int position = (int)_pos;
 
                 if (_newline is null) {
                     while (true) {
@@ -381,10 +408,10 @@ namespace IronPython.Modules {
                         if (idx == -1)
                             break;
 
-                        EnsureSizeSetLength(_pos + idx + 1);
-                        span.Slice(0, idx).CopyTo(_data.AsSpan(_pos, idx));
-                        _pos += idx;
-                        _data[_pos++] = '\n';
+                        EnsureSizeSetLength(position + idx + 1);
+                        span.Slice(0, idx).CopyTo(_data.AsSpan(position, idx));
+                        position += idx;
+                        _data[position++] = '\n';
                         if (span[idx++] == '\r') {
                             if (idx < span.Length && span[idx] == '\n') {
                                 idx++;
@@ -405,18 +432,19 @@ namespace IronPython.Modules {
                         if (idx == -1)
                             break;
 
-                        EnsureSizeSetLength(_pos + idx + _newline.Length);
-                        span.Slice(0, idx).CopyTo(_data.AsSpan(_pos, idx));
-                        _pos += idx;
-                        _newline.AsSpan().CopyTo(_data.AsSpan(_pos, _newline.Length));
-                        _pos += _newline.Length;
+                        EnsureSizeSetLength(position + idx + _newline.Length);
+                        span.Slice(0, idx).CopyTo(_data.AsSpan(position, idx));
+                        position += idx;
+                        _newline.AsSpan().CopyTo(_data.AsSpan(position, _newline.Length));
+                        position += _newline.Length;
                         span = span.Slice(idx + 1);
                     }
                 }
 
-                EnsureSizeSetLength(_pos + span.Length);
-                span.CopyTo(_data.AsSpan(_pos, span.Length));
-                _pos += span.Length;
+                EnsureSizeSetLength(position + span.Length);
+                span.CopyTo(_data.AsSpan(position, span.Length));
+                position += span.Length;
+                _pos = position;
                 return str.Length;
             }
 

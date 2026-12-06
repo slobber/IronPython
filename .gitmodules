@@ -1,8 +1,7 @@
 [submodule "DLR"]
 	path = src/dlr
-	url = https://github.com/slobber/DLR.git
+	url = https://github.com/slobber/DLR
 	branch = main
 [submodule "IronPython.StdLib"]
 	path = src/core/IronPython.StdLib
-	url = ../IronPython.StdLib.git
-	branch = python-3.15
+	url = https://github.com/slobber/IronPython.StdLib

@@ -29,7 +29,7 @@ namespace IronPython.SQLite
         public static bool _is_cursor(object value) => value is Cursor;
 
         [PythonType]
-        public class Cursor : IEnumerable
+        public class Cursor : IEnumerable, IWeakReferenceable
         {
             public const string __doc__ = "SQLite database cursor class.";
 
@@ -43,6 +43,9 @@ namespace IronPython.SQLite
             private int cached_index;
             private bool resultsDone;
             private int last_step_rc;
+            private bool initialized;
+            private bool closed;
+            private WeakRefTracker weakref;
 
             private List<object> row_cast_map = new List<object>();
 
@@ -78,7 +81,23 @@ namespace IronPython.SQLite
 
             public Cursor(CodeContext context, Connection connection)
             {
-                initialize(context, connection);
+                this.context = context;
+                this._arraysize = 1;
+                this.rowcount = -1;
+            }
+
+            internal static Cursor Create(
+                CodeContext context,
+                Connection connection)
+            {
+                var cursor = new Cursor(context, connection);
+                cursor.initialize(context, connection);
+                return cursor;
+            }
+
+            public void __init__(Connection connection)
+            {
+                reinitialize(connection);
             }
 
             public void reinitialize(Connection connection)
@@ -91,6 +110,8 @@ namespace IronPython.SQLite
             {
                 this.context = context;
                 this.connection = connection;
+                this.initialized = true;
+                this.closed = false;
 
                 this._arraysize = 1;
                 this.rowcount = -1;
@@ -108,7 +129,16 @@ namespace IronPython.SQLite
             [Documentation("Closes the cursor.")]
             public void close()
             {
-                connection.checkThread(); connection.checkConnection();
+                if (!initialized)
+                {
+                    throw MakeProgrammingError(
+                        "Base Cursor.__init__ not called.");
+                }
+                if (closed)
+                {
+                    return;
+                }
+                CheckOpen();
                 if (pending_recursive_error is not null)
                 {
                     Exception error = pending_recursive_error;
@@ -122,6 +152,7 @@ namespace IronPython.SQLite
                     this.statement.SqliteFinalize();
                     this.statement = null;
                 }
+                closed = true;
             }
 
             internal void CloseForConnection()
@@ -133,6 +164,7 @@ namespace IronPython.SQLite
                 }
                 next_row = null;
                 cached_rows = null;
+                closed = true;
             }
 
             [Documentation("Executes a SQL statement.")]
@@ -159,8 +191,25 @@ namespace IronPython.SQLite
                     name);
             }
 
+            private void CheckOpen()
+            {
+                if (!initialized)
+                {
+                    throw MakeProgrammingError(
+                        "Base Cursor.__init__ not called.");
+                }
+                connection.checkThread();
+                connection.checkConnection();
+                if (closed || connection is null)
+                {
+                    throw MakeProgrammingError(
+                        "Cannot operate on a closed cursor.");
+                }
+            }
+
             private object queryExecute(CodeContext context, bool multiple, object operation_obj, object args)
             {
+                CheckOpen();
                 if(!(operation_obj is string))
                     throw PythonOps.TypeError(
                         "operation parameter must be str");
@@ -586,7 +635,30 @@ namespace IronPython.SQLite
 
             public Cursor executescript(string operation)
             {
-                connection.checkThread(); connection.checkConnection();
+                CheckOpen();
+                for (int i = 0; i < operation.Length; i++)
+                {
+                    if (char.IsSurrogate(operation[i]))
+                    {
+                        throw PythonOps.UnicodeEncodeError(
+                            "utf-8",
+                            operation,
+                            i,
+                            i + 1,
+                            "surrogates not allowed");
+                    }
+                    if (operation[i] == '\0')
+                    {
+                        throw PythonOps.ValueError(
+                            "the query contains a null character");
+                    }
+                }
+                if (operation.Length
+                    > connection.getlimit(SQLITE_LIMIT_SQL_LENGTH))
+                {
+                    throw MakeDataError(
+                        "query string is too large");
+                }
 
                 if (this.connection.AutocommitMode
                     == PythonSQLite.Connection.LEGACY_TRANSACTION_CONTROL)
@@ -637,7 +709,7 @@ namespace IronPython.SQLite
             {
                 object next_row_tuple, next_row;
 
-                connection.checkThread(); connection.checkConnection();
+                CheckOpen();
                 if (pending_recursive_error is not null)
                 {
                     Exception error = pending_recursive_error;
@@ -779,6 +851,7 @@ namespace IronPython.SQLite
             [Documentation("Fetches several rows from the resultset.")]
             public object fetchmany(CodeContext context, object size)
             {
+                CheckOpen();
                 int count = GetSize(size);
                 PythonList result = new PythonList();
                 for (int i = 0; i < count; ++i)
@@ -940,6 +1013,20 @@ namespace IronPython.SQLite
             {
                 object converter;
                 return converters.TryGetValue(key.ToUpperInvariant(), out converter) ? converter : null;
+            }
+
+            WeakRefTracker IWeakReferenceable.GetWeakRef()
+                => weakref;
+
+            bool IWeakReferenceable.SetWeakRef(WeakRefTracker value)
+            {
+                weakref = value;
+                return true;
+            }
+
+            void IWeakReferenceable.SetFinalizer(WeakRefTracker value)
+            {
+                weakref = value;
             }
 
             #region IEnumerable Members

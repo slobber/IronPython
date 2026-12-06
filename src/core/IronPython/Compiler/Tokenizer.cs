@@ -40,7 +40,7 @@ namespace IronPython.Compiler {
         private bool _bufferResized;
 
         private const int EOF = -1;
-        private const int MaxIndent = 80;
+        private const int MaxIndent = 100;
         private const int DefaultBufferCapacity = 1024;
 
         private readonly Dictionary<object, NameToken> _names;
@@ -311,7 +311,15 @@ namespace IronPython.Compiler {
             if (_state.IncompleteString != null && Peek() != EOF) {
                 IncompleteString prev = _state.IncompleteString;
                 _state.IncompleteString = null;
-                return ContinueString(prev.IsSingleTickQuote ? '\'' : '"', prev.IsRaw, prev.IsUnicode, isBytes: false, isFormatted: false, prev.IsTripleQuoted, 0);
+                return ContinueString(
+                    prev.IsSingleTickQuote ? '\'' : '"',
+                    prev.IsRaw,
+                    prev.IsUnicode,
+                    isBytes: false,
+                    isFormatted: false,
+                    isTemplate: false,
+                    prev.IsTripleQuoted,
+                    0);
             }
 
             DiscardToken();
@@ -353,7 +361,15 @@ namespace IronPython.Compiler {
 
                         } else {
                             BufferBack();
-                            goto default;
+                            MarkTokenEnd();
+                            string message =
+                                "unexpected character after line continuation character";
+                            int offset = _tokenEndIndex;
+                            ReportSyntaxError(
+                                new IndexSpan(offset, 0),
+                                message,
+                                ErrorCodes.SyntaxError);
+                            return new ErrorToken(message);
                         }
 
                     case '\"':
@@ -380,6 +396,11 @@ namespace IronPython.Compiler {
                     case 'F':
                         _state.LastNewLine = false;
                         return ReadNameOrFString();
+
+                    case 't':
+                    case 'T':
+                        _state.LastNewLine = false;
+                        return ReadNameOrTString();
 
                     case '_':
                         _state.LastNewLine = false;
@@ -437,8 +458,15 @@ namespace IronPython.Compiler {
                         }
 
                         _state.LastNewLine = false;
+                        if (ch is ')' or ']' or '}'
+                            && !ValidateClosingGrouping((char)ch)) {
+                            return new ErrorToken(
+                                GetUnmatchedGroupingMessage((char)ch));
+                        }
+
                         Token res = NextOperator(ch);
                         if (res != null) {
+                            UpdateGroupingStack(ch);
                             MarkTokenEnd();
                             return res;
                         }
@@ -465,6 +493,48 @@ namespace IronPython.Compiler {
             DiscardToken();
             SeekRelative(+1);
             return ch;
+        }
+
+        private bool ValidateClosingGrouping(char close) {
+            if (_state.GroupingStack.Count == 0) {
+                MarkTokenEnd();
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    GetUnmatchedGroupingMessage(close),
+                    ErrorCodes.SyntaxError);
+                return false;
+            }
+
+            char open = _state.GroupingStack.Peek();
+            if (GetMatchingClose(open) != close) {
+                MarkTokenEnd();
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    $"closing parenthesis '{close}' does not match opening parenthesis '{open}'",
+                    ErrorCodes.SyntaxError);
+                return false;
+            }
+            return true;
+        }
+
+        private void UpdateGroupingStack(int ch) {
+            if (ch is '(' or '[' or '{') {
+                _state.GroupingStack.Push((char)ch);
+            } else if (ch is ')' or ']' or '}') {
+                _state.GroupingStack.Pop();
+            }
+        }
+
+        private static char GetMatchingClose(char open) {
+            return open switch {
+                '(' => ')',
+                '[' => ']',
+                _ => '}',
+            };
+        }
+
+        private static string GetUnmatchedGroupingMessage(char close) {
+            return $"unmatched '{close}'";
         }
 
         private int SkipSingleLineComment() {
@@ -504,6 +574,17 @@ namespace IronPython.Compiler {
             return ReadName();
         }
 
+        private Token ReadNameOrTString() {
+            if (NextChar('\"')) return ReadString('\"', isFormatted: true, isTemplate: true);
+            if (NextChar('\'')) return ReadString('\'', isFormatted: true, isTemplate: true);
+            if (NextChar('r') || NextChar('R')) {
+                if (NextChar('\"')) return ReadString('\"', isRaw: true, isFormatted: true, isTemplate: true);
+                if (NextChar('\'')) return ReadString('\'', isRaw: true, isFormatted: true, isTemplate: true);
+                BufferBack();
+            }
+            return ReadName();
+        }
+
         private Token ReadNameOrBytes() {
             if (NextChar('\"')) return ReadString('\"', isBytes: true);
             if (NextChar('\'')) return ReadString('\'', isBytes: true);
@@ -526,12 +607,24 @@ namespace IronPython.Compiler {
                 if (NextChar('\"')) return ReadString('\"', isRaw: true, isFormatted: true);
                 if (NextChar('\'')) return ReadString('\'', isRaw: true, isFormatted: true);
                 BufferBack();
+            } else if (NextChar('t') || NextChar('T')) {
+                if (NextChar('\"')) return ReadString('\"', isRaw: true, isFormatted: true, isTemplate: true);
+                if (NextChar('\'')) return ReadString('\'', isRaw: true, isFormatted: true, isTemplate: true);
+                BufferBack();
             }
             return ReadName();
         }
 
         private Token ReadEof() {
             MarkTokenEnd();
+
+            if (_endContinues
+                && _sourceUnit.Kind != SourceCodeKind.InteractiveCode) {
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    "unexpected EOF while parsing",
+                    ErrorCodes.SyntaxError);
+            }
 
             // don't imply dedents inside an unclosed grouping or after a line continuation, the statement is incomplete
             if (!_dontImplyDedent && _state.IndentLevel > 0 && GroupingLevel == 0 && !_endContinues) {
@@ -550,8 +643,33 @@ namespace IronPython.Compiler {
             return Tokens.EndOfFileToken;
         }
 
-        private static ErrorToken BadChar(int ch) {
-            return new ErrorToken(StringUtils.AddSlashes(((char)ch).ToString()));
+        private ErrorToken BadChar(int ch) {
+            char value = (char)ch;
+            if (char.IsControl(value)
+                || ch > 0x7f
+                && (char.IsControl(value)
+                    || char.IsSeparator(value)
+                    || char.GetUnicodeCategory(value)
+                        == System.Globalization.UnicodeCategory.Format)) {
+                string message =
+                    $"invalid non-printable character U+{ch:X4}";
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    message,
+                    ErrorCodes.SyntaxError);
+                return new ErrorToken(message);
+            }
+            if (ch > 0x7f) {
+                string message =
+                    $"invalid character '{value}' (U+{ch:X4})";
+                ReportSyntaxError(
+                    BufferTokenSpan,
+                    message,
+                    ErrorCodes.SyntaxError);
+                return new ErrorToken(message);
+            }
+            return new ErrorToken(
+                StringUtils.AddSlashes(value.ToString()));
         }
 
         private static bool IsNameStart(int ch) {
@@ -562,7 +680,13 @@ namespace IronPython.Compiler {
             return Char.IsLetterOrDigit(unchecked((char)ch)) || ch == '_';
         }
 
-        private Token ReadString(char quote, bool isRaw = false, bool isUni = false, bool isBytes = false, bool isFormatted = false) {
+        private Token ReadString(
+            char quote,
+            bool isRaw = false,
+            bool isUni = false,
+            bool isBytes = false,
+            bool isFormatted = false,
+            bool isTemplate = false) {
             int sadd = 0;
             bool isTriple = false;
 
@@ -582,16 +706,37 @@ namespace IronPython.Compiler {
             if (isBytes) sadd++;
             if (isFormatted) sadd++;
 
-            return ContinueString(quote, isRaw, isUni, isBytes, isFormatted, isTriple, sadd);
+            return ContinueString(
+                quote,
+                isRaw,
+                isUni,
+                isBytes,
+                isFormatted,
+                isTemplate,
+                isTriple,
+                sadd);
         }
 
-        private Token ContinueString(char quote, bool isRaw, bool isUnicode, bool isBytes, bool isFormatted, bool isTriple, int startAdd) {
+        private Token ContinueString(
+            char quote,
+            bool isRaw,
+            bool isUnicode,
+            bool isBytes,
+            bool isFormatted,
+            bool isTemplate,
+            bool isTriple,
+            int startAdd) {
             // PERF: Might be nice to have this not need to get the whole token (which requires a buffer >= in size to the
             // length of the string) and instead build up the string via pieces.  Currently on files w/ large doc strings we
             // are forced to grow our buffer.
 
             int endAdd = 0;
             int eol_size = 0;
+            int formatNesting = 0;
+            bool inNestedString = false;
+            bool inNestedTripleString = false;
+            char nestedQuote = default;
+            Stack<FStringReplacementFieldState> replacementFields = new();
 
             for (; ; ) {
                 int ch = NextChar();
@@ -599,16 +744,107 @@ namespace IronPython.Compiler {
                 if (ch == EOF) {
                     BufferBack();
 
+                    if (isFormatted && formatNesting > 0) {
+                        MarkTokenEnd();
+                        string contents = GetTokenSubstring(
+                            startAdd,
+                            TokenLength - startAdd - endAdd);
+                        if (contents.IndexOfAny('\r', '\n') >= 0) {
+                            string kind = isTemplate
+                                ? "t-string"
+                                : "f-string";
+                            int closingLine =
+                                replacementFields.Peek().OpenLine;
+                            if (TryFindNestedFormattedString(
+                                contents,
+                                _tokenStartIndex + startAdd,
+                                out bool nestedTemplate,
+                                out int nestedLine)) {
+                                kind = nestedTemplate
+                                    ? "t-string"
+                                    : "f-string";
+                                closingLine = nestedLine;
+                            }
+                            string message =
+                                $"{kind}: expecting '}}' to close '{{' on line {closingLine}";
+                            int errorCode = ErrorCodes.SyntaxError;
+                            if (_sourceUnit.Kind == SourceCodeKind.InteractiveCode) {
+                                errorCode |= ErrorCodes.IncompleteToken;
+                            }
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                message,
+                                errorCode);
+                            return new ErrorToken(message);
+                        }
+                        return MakeStringToken(
+                            quote,
+                            isRaw,
+                            isUnicode,
+                            isBytes,
+                            isFormatted,
+                            isTemplate,
+                            isTriple,
+                            _start,
+                            TokenLength,
+                            startAdd,
+                            endAdd: isTriple ? 0 : 1);
+                    }
+
                     if (isTriple) {
                         // CPython reports the multi-line string error as if it is a single line
                         // ending at the last char in the file.
 
                         MarkTokenEnd();
 
-                        var errorEnd = new SourceLocation(BufferTokenEnd.Index - 1, BufferTokenEnd.Line, IndexToLocation(_tokenStartIndex).Column + _tokenEndIndex - _tokenStartIndex - 1);
-                        ReportSyntaxError(new SourceSpan(errorEnd, errorEnd), Resources.EofInTripleQuotedString, ErrorCodes.SyntaxError | ErrorCodes.IncompleteToken);
+                        if (!isFormatted) {
+                            var errorEnd = new SourceLocation(BufferTokenEnd.Index - 1, BufferTokenEnd.Line, IndexToLocation(_tokenStartIndex).Column + _tokenEndIndex - _tokenStartIndex - 1);
+                            string message = isTemplate
+                                ? "unterminated triple-quoted t-string literal"
+                                : Resources.EofInTripleQuotedString;
+                            ReportSyntaxError(new SourceSpan(errorEnd, errorEnd), message, ErrorCodes.SyntaxError | ErrorCodes.IncompleteToken);
+                            if (isTemplate) {
+                                return new ErrorToken(message);
+                            }
+                        }
                     } else {
                         MarkTokenEnd();
+                    }
+
+                    if (isTemplate) {
+                        string contents = GetTokenSubstring(
+                            startAdd,
+                            TokenLength - startAdd - endAdd);
+                        string trimmedContents = contents.TrimEnd();
+                        string message = formatNesting > 0
+                            ? trimmedContents.Contains('!')
+                                ? "t-string: expecting '}', or format specs"
+                                : HasTemplateExpression(contents)
+                                ? "t-string: expecting '}'"
+                                : "'{' was never closed"
+                            : isTriple
+                                ? "unterminated triple-quoted t-string literal"
+                                : "unterminated t-string literal";
+                        ReportSyntaxError(
+                            BufferTokenSpan,
+                            message,
+                            ErrorCodes.SyntaxError
+                                | ErrorCodes.IncompleteToken);
+                        return new ErrorToken(message);
+                    }
+
+                    if (isFormatted) {
+                        string message = isTriple
+                            ? "unterminated triple-quoted f-string literal"
+                            : "unterminated f-string literal";
+                        SourceLocation start =
+                            IndexToLocation(_tokenStartIndex);
+                        ReportSyntaxError(
+                            new SourceSpan(start, start),
+                            message,
+                            ErrorCodes.SyntaxError
+                                | ErrorCodes.IncompleteToken);
+                        return new ErrorToken(message);
                     }
 
                     UnexpectedEndOfString(isTriple, isTriple);
@@ -616,6 +852,146 @@ namespace IronPython.Compiler {
 
                     _state.IncompleteString = new IncompleteString(quote == '\'', isRaw, isUnicode, isTriple);
                     return new IncompleteStringErrorToken(Resources.EofInString, incompleteContents);
+                } else if (isFormatted && inNestedString) {
+                    if (ch == '\\') {
+                        if (NextChar() == EOF) {
+                            BufferBack();
+                        }
+                    } else if (ch == nestedQuote) {
+                        if (!inNestedTripleString) {
+                            inNestedString = false;
+                        } else if (NextChar(nestedQuote)) {
+                            if (NextChar(nestedQuote)) {
+                                inNestedString = false;
+                                inNestedTripleString = false;
+                            } else {
+                                BufferBack();
+                            }
+                        }
+                    }
+                } else if (isFormatted
+                    && replacementFields.Count > 0
+                    && !replacementFields.Peek().InFormatSpecifier
+                    && (ch == '\'' || ch == '"')) {
+                    if (isTemplate) {
+                        MarkTokenEnd();
+                        string partial = GetTokenSubstring(
+                            startAdd,
+                            TokenLength - startAdd - endAdd)
+                            .TrimEnd();
+                        if (partial.EndsWith(':')
+                            && partial.Contains('!')) {
+                            string message =
+                                "t-string: expecting '}', or format specs";
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                message,
+                                ErrorCodes.SyntaxError);
+                            return new ErrorToken(message);
+                        }
+                    }
+                    inNestedString = true;
+                    nestedQuote = (char)ch;
+                    if (NextChar(nestedQuote)) {
+                        if (NextChar(nestedQuote)) {
+                            inNestedTripleString = true;
+                        } else {
+                            BufferBack();
+                        }
+                    }
+                } else if (isFormatted && ch == '{') {
+                    if (formatNesting == 0 && NextChar('{')) {
+                        continue;
+                    }
+
+                    if (replacementFields.Count == 0
+                        || replacementFields.Peek().InFormatSpecifier) {
+                        replacementFields.Push(
+                            new FStringReplacementFieldState(
+                                IndexToLocation(CurrentIndex - 1).Line));
+                        formatNesting++;
+                    } else {
+                        replacementFields.Peek().GroupDepth++;
+                    }
+                } else if (isFormatted
+                    && (ch == '(' || ch == '[')
+                    && replacementFields.Count > 0
+                    && !replacementFields.Peek().InFormatSpecifier) {
+                    replacementFields.Peek().GroupDepth++;
+                } else if (isFormatted
+                    && (ch == ')' || ch == ']')
+                    && replacementFields.Count > 0
+                    && !replacementFields.Peek().InFormatSpecifier
+                    && replacementFields.Peek().GroupDepth > 0) {
+                    replacementFields.Peek().GroupDepth--;
+                } else if (isFormatted
+                    && (ch == ')' || ch == ']')
+                    && replacementFields.Count > 0
+                    && !replacementFields.Peek().InFormatSpecifier
+                    && replacementFields.Peek().GroupDepth == 0) {
+                    MarkTokenEnd();
+                    string contents = GetTokenSubstring(
+                        startAdd,
+                        TokenLength - startAdd - endAdd);
+                    string message = HasEmptyReplacementBeforeColon(
+                        contents)
+                        ? "f-string: valid expression required before ':'"
+                        : $"f-string: unmatched '{(char)ch}'";
+                    ReportSyntaxError(BufferTokenSpan, message, ErrorCodes.SyntaxError);
+                    return new ErrorToken(message);
+                } else if (isFormatted && ch == '}' && formatNesting > 0) {
+                    FStringReplacementFieldState activeField = replacementFields.Peek();
+                    if (activeField.GroupDepth > 0) {
+                        activeField.GroupDepth--;
+                    } else {
+                        replacementFields.Pop();
+                        formatNesting--;
+                    }
+                } else if (isFormatted && ch == '}' && NextChar('}')) {
+                    continue;
+                } else if (isFormatted
+                    && ch == ':'
+                    && replacementFields.Count > 0
+                    && replacementFields.Peek().GroupDepth == 0
+                    && !replacementFields.Peek().InFormatSpecifier
+                    && !NextChar('=')) {
+                    replacementFields.Peek().InFormatSpecifier = true;
+                } else if (isFormatted
+                    && ch == '$'
+                    && replacementFields.Count > 0
+                    && !replacementFields.Peek().InFormatSpecifier) {
+                    int previous = CurrentIndex - 2;
+                    while (previous >= _tokenStartIndex
+                        && char.IsWhiteSpace(_buffer[previous])) {
+                        previous--;
+                    }
+                    string message =
+                        previous >= _tokenStartIndex
+                            && char.IsDigit(_buffer[previous])
+                        ? "invalid syntax"
+                        : "f-string: expecting '=', or '!', or ':', or '}'";
+                    MarkTokenEnd();
+                    ReportSyntaxError(
+                        BufferTokenSpan,
+                        message,
+                        ErrorCodes.SyntaxError);
+                    return new ErrorToken(message);
+                } else if (isFormatted
+                    && ch == '#'
+                    && replacementFields.Count > 0
+                    && replacementFields.Peek().GroupDepth == 0
+                    && !replacementFields.Peek().InFormatSpecifier) {
+                    while (Peek() != EOF && Peek() != '\r' && Peek() != '\n') {
+                        NextChar();
+                    }
+                    if (!isTriple && Peek() == EOF) {
+                        MarkTokenEnd();
+                        string message = isTemplate
+                            ? "t-string: expecting '}'"
+                            : "'{' was never closed";
+                        ReportSyntaxError(BufferTokenSpan, message, ErrorCodes.SyntaxError);
+                        return new ErrorToken(message);
+                    }
                 } else if (ch == quote) {
 
                     if (isTriple) {
@@ -636,6 +1012,17 @@ namespace IronPython.Compiler {
                         BufferBack();
 
                         MarkTokenEnd();
+                        if (isTemplate) {
+                            string message = isTriple
+                                ? "unterminated triple-quoted t-string literal"
+                                : "unterminated t-string literal";
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                message,
+                                ErrorCodes.SyntaxError
+                                    | ErrorCodes.IncompleteToken);
+                            return new ErrorToken(message);
+                        }
                         UnexpectedEndOfString(isTriple, isTriple);
 
                         string incompleteContents = GetTokenSubstring(startAdd, TokenLength - startAdd - endAdd - 1);
@@ -667,7 +1054,8 @@ namespace IronPython.Compiler {
 
                 } else if ((eol_size = ReadEolnOpt(ch)) > 0) {
                     _newLineLocations.Add(CurrentIndex);
-                    if (!isTriple) {
+                    if (!isTriple
+                        && !(isFormatted && formatNesting > 0)) {
                         // backup over the eoln:
                         SeekRelative(-eol_size);
 
@@ -683,15 +1071,42 @@ namespace IronPython.Compiler {
 
             MarkTokenEnd();
 
-            return MakeStringToken(quote, isRaw, isUnicode, isBytes, isFormatted, isTriple, _start, TokenLength, startAdd, endAdd);
+            return MakeStringToken(
+                quote,
+                isRaw,
+                isUnicode,
+                isBytes,
+                isFormatted,
+                isTemplate,
+                isTriple,
+                _start,
+                TokenLength,
+                startAdd,
+                endAdd);
         }
 
-        private Token MakeStringToken(char quote, bool isRaw, bool isUnicode, bool isBytes, bool isFormatted, bool isTriple, int tokenStart, int tokenLength, int startAdd, int endAdd) {
+        private Token MakeStringToken(
+            char quote,
+            bool isRaw,
+            bool isUnicode,
+            bool isBytes,
+            bool isFormatted,
+            bool isTemplate,
+            bool isTriple,
+            int tokenStart,
+            int tokenLength,
+            int startAdd,
+            int endAdd) {
             try {
                 var start = tokenStart + startAdd;
                 var length = tokenLength - startAdd - endAdd;
                 if (isFormatted) {
-                    return new FormattedStringToken(_buffer.AsSpan(start, length).ToString(), isRaw);
+                    return new FormattedStringToken(
+                        _buffer.AsSpan(start, length).ToString(),
+                        isRaw,
+                        isTemplate,
+                        _tokenStartIndex + startAdd,
+                        isTriple);
                 } else if (isBytes) {
                     List<byte> data = LiteralParser.ParseBytes<char>(_buffer.AsSpan(start, length), isRaw, isAscii: true, normalizeLineEndings: true);
                     return new ConstantValueToken(data.Count == 0 ? Bytes.Empty : new Bytes(data));
@@ -715,10 +1130,30 @@ namespace IronPython.Compiler {
         }
 
         private void UnexpectedEndOfString(bool isTriple, bool isIncomplete) {
-            string message = isTriple ? Resources.EofInTripleQuotedString : Resources.EolInSingleQuotedString;
+            int line = IndexToLocation(_tokenStartIndex).Line;
+            string message = isTriple
+                ? $"unterminated triple-quoted string literal (detected at line {line})"
+                : $"unterminated string literal (detected at line {line})";
+            if (!isTriple && IsEscapedEndQuote()) {
+                message += "; perhaps you escaped the end quote";
+            }
             int error = isIncomplete ? ErrorCodes.SyntaxError | ErrorCodes.IncompleteToken : ErrorCodes.SyntaxError;
 
             ReportSyntaxError(BufferTokenSpan, message, error);
+        }
+
+        private bool IsEscapedEndQuote() {
+            if (_tokenEnd - _start < 2
+                || _buffer[_tokenEnd - 1] is not ('\'' or '"')) {
+                return false;
+            }
+            int backslashes = 0;
+            for (int i = _tokenEnd - 2;
+                i >= _start && _buffer[i] == '\\';
+                i--) {
+                backslashes++;
+            }
+            return backslashes % 2 == 1;
         }
 
         private Token ReadNumber(int start) {
@@ -767,7 +1202,9 @@ namespace IronPython.Compiler {
                         MarkTokenEnd();
 
                         // TODO: parse in place
-                        return new ConstantValueToken(LiteralParser.ParseImaginary(GetTokenString()));
+                        return new ConstantValueToken(
+                            LiteralParser.ParseImaginary(
+                                GetTokenString().Replace("_", string.Empty)));
 
                     case '0':
                     case '1':
@@ -924,6 +1361,8 @@ namespace IronPython.Compiler {
         }
 
         private Token ReadFraction() {
+            bool seenDigit = false;
+            bool lastWasUnderscore = false;
             while (true) {
                 int ch = NextChar();
 
@@ -938,10 +1377,28 @@ namespace IronPython.Compiler {
                     case '7':
                     case '8':
                     case '9':
+                        seenDigit = true;
+                        lastWasUnderscore = false;
+                        break;
+
+                    case '_':
+                        if (!seenDigit || lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
+                        lastWasUnderscore = true;
                         break;
 
                     case 'e':
                     case 'E':
+                        if (lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
                         var exp = ReadExponent();
                         if (exp != null) return exp;
 
@@ -956,10 +1413,18 @@ namespace IronPython.Compiler {
                         MarkTokenEnd();
 
                         // TODO: parse in place
-                        return new ConstantValueToken(LiteralParser.ParseImaginary(GetTokenString()));
+                        return new ConstantValueToken(
+                            LiteralParser.ParseImaginary(
+                                GetTokenString().Replace("_", string.Empty)));
 
                     default:
                         BufferBack();
+                        if (lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
                         MarkTokenEnd();
 
                         // TODO: parse in place
@@ -976,6 +1441,8 @@ namespace IronPython.Compiler {
                 ch = NextChar();
             }
 
+            bool seenDigit = false;
+            bool lastWasUnderscore = false;
             while (true) {
                 switch (ch) {
                     case '0':
@@ -988,20 +1455,47 @@ namespace IronPython.Compiler {
                     case '7':
                     case '8':
                     case '9':
+                        seenDigit = true;
+                        lastWasUnderscore = false;
+                        ch = NextChar();
+                        break;
+
+                    case '_':
+                        if (!seenDigit || lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
+                        lastWasUnderscore = true;
                         ch = NextChar();
                         break;
 
                     case 'j':
                     case 'J':
+                        if (!seenDigit || lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
+                        }
                         MarkTokenEnd();
 
                         // TODO: parse in place
-                        return new ConstantValueToken(LiteralParser.ParseImaginary(GetTokenString()));
+                        return new ConstantValueToken(
+                            LiteralParser.ParseImaginary(
+                                GetTokenString().Replace("_", string.Empty)));
 
                     default:
                         BufferBack();
-                        if (idx == CurrentIndex) {
+                        if (!seenDigit) {
                             return null;
+                        }
+                        if (lastWasUnderscore) {
+                            ReportSyntaxError(
+                                BufferTokenSpan,
+                                "invalid decimal literal",
+                                ErrorCodes.SyntaxError);
                         }
                         MarkTokenEnd();
 
@@ -1255,7 +1749,122 @@ namespace IronPython.Compiler {
                 token = _names[name] = new NameToken(name);
             }
 
+            if (Peek() is '\'' or '"') {
+                string prefix = token.Name;
+                if (prefix.Length > 1
+                    && IsStringPrefix(prefix)
+                    && !IsValidStringPrefix(prefix)) {
+                    string message =
+                        GetPrefixIncompatibilityMessage(prefix);
+                    ReportSyntaxError(
+                        BufferTokenSpan,
+                        message,
+                        ErrorCodes.SyntaxError);
+                    return new ErrorToken(message);
+                }
+            }
+
             return token;
+        }
+
+        private static bool IsStringPrefix(string value) {
+            foreach (char ch in value) {
+                if (ch is not ('b' or 'B' or 'f' or 'F'
+                    or 'r' or 'R' or 't' or 'T' or 'u' or 'U')) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool IsValidStringPrefix(string value) {
+            return value.ToLowerInvariant() is
+                "b" or "f" or "r" or "t" or "u"
+                or "br" or "rb"
+                or "fr" or "rf"
+                or "tr" or "rt";
+        }
+
+        private static string GetPrefixIncompatibilityMessage(string prefix) {
+            string value = prefix.ToLowerInvariant();
+            char first = 'u';
+            char second = value.Contains('b')
+                ? 'b'
+                : value.Contains('r')
+                    ? 'r'
+                    : value.Contains('f')
+                        ? 'f'
+                        : 't';
+            if (!value.Contains('u')) {
+                if (value.Contains('b')
+                    && value.Contains('f')) {
+                    first = 'b';
+                    second = 'f';
+                } else if (value.Contains('f')
+                    && value.Contains('t')) {
+                    first = 'f';
+                    second = 't';
+                } else {
+                    first = 'b';
+                    second = value.Contains('f') ? 'f' : 't';
+                }
+            }
+            return $"'{first}' and '{second}' prefixes are incompatible";
+        }
+
+        private static bool HasEmptyReplacementBeforeColon(
+            string contents) {
+            for (int i = 0; i + 1 < contents.Length; i++) {
+                if (contents[i] != '{') {
+                    continue;
+                }
+                int next = i + 1;
+                while (next < contents.Length
+                    && char.IsWhiteSpace(contents[next])) {
+                    next++;
+                }
+                if (next < contents.Length
+                    && contents[next] == ':') {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool TryFindNestedFormattedString(
+            string contents,
+            int contentStart,
+            out bool isTemplate,
+            out int line) {
+            isTemplate = false;
+            line = -1;
+            for (int i = 0; i + 2 < contents.Length; i++) {
+                char quote = contents[i];
+                if (quote is not ('\'' or '"')
+                    || contents[i + 1] != quote
+                    || contents[i + 2] != quote) {
+                    continue;
+                }
+
+                int prefixStart = i;
+                while (prefixStart > 0
+                    && char.IsLetter(contents[prefixStart - 1])
+                    && i - prefixStart < 3) {
+                    prefixStart--;
+                }
+                string prefix = contents.Substring(
+                    prefixStart,
+                    i - prefixStart).ToLowerInvariant();
+                if (prefix.Length == 0
+                    || !prefix.Contains('f')
+                        && !prefix.Contains('t')) {
+                    continue;
+                }
+
+                isTemplate = prefix.Contains('t');
+                line = IndexToLocation(contentStart + prefixStart).Line;
+            }
+            return line >= 0;
         }
 
         /// <summary>
@@ -1328,6 +1937,14 @@ namespace IronPython.Compiler {
             }
         }
 
+        internal char? UnclosedGrouping {
+            get {
+                return _state.GroupingStack.Count == 0
+                    ? null
+                    : _state.GroupingStack.Peek();
+            }
+        }
+
         /// <summary>
         /// True if the last characters in the buffer are a backslash followed by a new line indicating
         /// that their is an incompletement statement which needs further input to complete.
@@ -1346,6 +1963,7 @@ namespace IronPython.Compiler {
         private bool ReadNewline() {
             // Keep track of the indentation format for the current line - may want to optimize in the future
             StringBuilder? sb = null;
+            bool preserveIndentAfterContinuation = false;
 
             int ch;
             int spaces = 0;
@@ -1356,15 +1974,21 @@ namespace IronPython.Compiler {
             while (true) {
                 switch (ch) {
                     case ' ':
-                        sb?.Append(' ');
-                        spaces += 1;
+                        if (!preserveIndentAfterContinuation) {
+                            sb?.Append(' ');
+                            spaces += 1;
+                        }
                         break;
                     case '\t':
-                        if (sb is null) {
-                            sb = new StringBuilder(80).Append(' ', spaces);
+                        if (!preserveIndentAfterContinuation) {
+                            if (sb is null) {
+                                sb = new StringBuilder(80).Append(
+                                    ' ',
+                                    spaces);
+                            }
+                            sb.Append('\t');
+                            spaces += 8 - (spaces % 8);
                         }
-                        sb.Append('\t');
-                        spaces += 8 - (spaces % 8);
                         break;
                     case '\f':
                         sb?.Clear();
@@ -1382,8 +2006,22 @@ namespace IronPython.Compiler {
                         }
 
                     default:
+                        int continuationSize = ch == '\\'
+                            ? ReadEolnOpt(Peek())
+                            : 0;
+                        if (continuationSize > 0) {
+                            for (int i = 0; i < continuationSize; i++) {
+                                NextChar();
+                            }
+                            _newLineLocations.Add(CurrentIndex);
+                            preserveIndentAfterContinuation = true;
+                            ch = NextChar();
+                            continue;
+                        }
+
                         if (ReadEolnOpt(ch) > 0) {
                             _newLineLocations.Add(CurrentIndex);
+                            preserveIndentAfterContinuation = false;
                             spaces = 0;
                             sb?.Clear();
                             break;
@@ -1482,6 +2120,24 @@ namespace IronPython.Compiler {
             if (spaces == current) {
                 return;
             } else if (spaces > current) {
+                if (_state.IndentLevel + 1 >= MaxIndent) {
+                    var errorStart = new SourceLocation(
+                        _tokenEndIndex,
+                        IndexToLocation(_tokenEndIndex).Line,
+                        IndexToLocation(_tokenEndIndex).Column - 1);
+                    var span = new SourceSpan(errorStart, BufferTokenEnd);
+                    _errors.Add(
+                        _sourceUnit,
+                        "too many levels of indentation",
+                        span,
+                        ErrorCodes.IndentationError,
+                        Severity.FatalError);
+                    throw PythonOps.SyntaxError(
+                        "too many levels of indentation",
+                        _sourceUnit,
+                        span,
+                        ErrorCodes.IndentationError);
+                }
                 _state.Indent[++_state.IndentLevel] = spaces;
                 _state.IndentFormat[_state.IndentLevel] = chars;
                 _state.PendingDedents = -1;
@@ -1490,8 +2146,43 @@ namespace IronPython.Compiler {
                 current = DoDedent(spaces, current);
 
                 if (spaces != current) {
-                    var errorStart = new SourceLocation(_tokenEndIndex, IndexToLocation(_tokenEndIndex).Line, IndexToLocation(_tokenEndIndex).Column - 1);
-                    ReportSyntaxError(new SourceSpan(errorStart, BufferTokenEnd), Resources.IndentationMismatch, ErrorCodes.IndentationError);
+                    SourceLocation location =
+                        IndexToLocation(_tokenEndIndex);
+                    string source = _sourceUnit.GetCode();
+                    int lineEnd = _tokenEndIndex;
+                    while (lineEnd < source.Length
+                        && source[lineEnd] is not ('\n' or '\r')) {
+                        lineEnd++;
+                    }
+                    var errorStart = new SourceLocation(
+                        lineEnd,
+                        location.Line,
+                        lineEnd - _tokenEndIndex + location.Column);
+                    var span = new SourceSpan(errorStart, errorStart);
+                    int lineStart = _tokenEndIndex;
+                    while (lineStart > 0
+                        && source[lineStart - 1] is not ('\n' or '\r')) {
+                        lineStart--;
+                    }
+                    var indentationStart = new SourceLocation(
+                        lineStart,
+                        location.Line,
+                        1);
+                    var indentationEnd = new SourceLocation(
+                        lineStart + 1,
+                        location.Line,
+                        2);
+                    _errors.Add(
+                        _sourceUnit,
+                        Resources.IndentationMismatch,
+                        new SourceSpan(indentationStart, indentationEnd),
+                        ErrorCodes.IndentationError,
+                        Severity.FatalError);
+                    throw PythonOps.SyntaxError(
+                        Resources.IndentationMismatch,
+                        _sourceUnit,
+                        span,
+                        ErrorCodes.IndentationError);
                 }
             }
         }
@@ -1517,7 +2208,8 @@ namespace IronPython.Compiler {
 
         private object ParseFloat(string s) {
             try {
-                return LiteralParser.ParseFloat(s);
+                return LiteralParser.ParseFloat(
+                    s.Replace("_", string.Empty));
             } catch (Exception e) {
                 ReportSyntaxError(BufferTokenSpan, e.Message, ErrorCodes.SyntaxError);
                 return 0.0;
@@ -1599,6 +2291,17 @@ namespace IronPython.Compiler {
         }
 
         [Serializable]
+        private sealed class FStringReplacementFieldState {
+            public FStringReplacementFieldState(int openLine) {
+                OpenLine = openLine;
+            }
+
+            public int OpenLine { get; }
+            public int GroupDepth;
+            public bool InFormatSpecifier;
+        }
+
+        [Serializable]
         private class IncompleteString : IEquatable<IncompleteString> {
             public readonly bool IsRaw, IsUnicode, IsTripleQuoted, IsSingleTickQuote;
 
@@ -1661,6 +2364,7 @@ namespace IronPython.Compiler {
             public bool LastNewLine;        // true if the last token we emitted was a new line.
             public IncompleteString? IncompleteString;
             public StringBuilder?[] IndentFormat;
+            public Stack<char> GroupingStack;
 
             // grouping state
             public int ParenLevel, BraceLevel, BracketLevel;
@@ -1675,6 +2379,11 @@ namespace IronPython.Compiler {
                 IndentLevel = state.IndentLevel;
                 IndentFormat = (StringBuilder[])state.IndentFormat.Clone();
                 IncompleteString = state.IncompleteString;
+                char[] grouping = state.GroupingStack.ToArray();
+                GroupingStack = new Stack<char>(grouping.Length);
+                for (int i = grouping.Length - 1; i >= 0; i--) {
+                    GroupingStack.Push(grouping[i]);
+                }
             }
 
             public State(object dummy) {
@@ -1683,6 +2392,7 @@ namespace IronPython.Compiler {
                 BracketLevel = ParenLevel = BraceLevel = PendingDedents = IndentLevel = 0;
                 IndentFormat = new StringBuilder[MaxIndent];
                 IncompleteString = null;
+                GroupingStack = new Stack<char>();
             }
 
             public override bool Equals(object? obj) {
@@ -1938,6 +2648,12 @@ namespace IronPython.Compiler {
         private void ClearInvalidChars() {
             for (int i = 0; i < _start; i++) _buffer[i] = '\0';
             for (int i = _end; i < _buffer.Length; i++) _buffer[i] = '\0';
+        }
+
+        private static bool HasTemplateExpression(string contents) {
+            int brace = contents.LastIndexOf('{');
+            return brace >= 0
+                && contents[(brace + 1)..].Trim().Length != 0;
         }
 
         #endregion

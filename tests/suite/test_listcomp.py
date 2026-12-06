@@ -123,6 +123,6 @@ class ListCompTest(unittest.TestCase):
         with self.assertRaises(NameError) as cm:
             foo()
         self.assertNotIsInstance(cm.exception, UnboundLocalError)
-        self.assertEqual(cm.exception.args, ("free variable 'x' referenced before assignment in enclosing scope",))
+        self.assertEqual(cm.exception.args, ("cannot access free variable 'x' where it is not associated with a value in enclosing scope",))
 
 run_test(__name__)

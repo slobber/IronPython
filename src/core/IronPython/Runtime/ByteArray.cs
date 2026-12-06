@@ -143,6 +143,16 @@ namespace IronPython.Runtime {
             get => _bytes;
         }
 
+        public void resize(CodeContext context, int size) {
+            if (size < 0) {
+                throw PythonOps.ValueError("negative size value");
+            }
+            lock (this) {
+                _bytes.CheckBuffer();
+                _bytes.ResizeNoLock(size);
+            }
+        }
+
         #region Public Mutable Sequence API
 
         public void append(int item) {
@@ -655,6 +665,10 @@ namespace IronPython.Runtime {
         /// string providing this method
         /// </summary>
         public ByteArray join(CodeContext context, object? iterable) {
+            // Keep a buffer export alive while consuming the iterator. This makes
+            // any attempt to resize the separator fail with BufferError, including
+            // mutations performed before the iterator yields its first item.
+            using IPythonBuffer _ = ((IBufferProtocol)this).GetBuffer(BufferFlags.Simple);
             IEnumerator seq = PythonOps.GetEnumerator(context, iterable);
             if (!seq.MoveNext()) {
                 return new ByteArray();

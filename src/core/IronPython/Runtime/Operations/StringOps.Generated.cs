@@ -52,33 +52,47 @@ namespace IronPython.Runtime.Operations {
                     { "ruscii"                 , "cp1125"                 },
 
                     { "1140"                   , "cp1140"                 },
+                    { "ccsid01140"             , "cp1140"                 },
+                    { "cp01140"                , "cp1140"                 },
+                    { "csibm01140"             , "cp1140"                 },
+                    { "ebcdic_us_37_euro"      , "cp1140"                 },
+                    { "ibm01140"               , "cp1140"                 },
                     { "ibm1140"                , "cp1140"                 },
 
                     { "1250"                   , "cp1250"                 },
+                    { "cswindows1250"          , "cp1250"                 },
                     { "windows_1250"           , "cp1250"                 },
 
                     { "1251"                   , "cp1251"                 },
+                    { "cswindows1251"          , "cp1251"                 },
                     { "windows_1251"           , "cp1251"                 },
 
                     { "1252"                   , "cp1252"                 },
+                    { "cswindows1252"          , "cp1252"                 },
                     { "windows_1252"           , "cp1252"                 },
 
                     { "1253"                   , "cp1253"                 },
+                    { "cswindows1253"          , "cp1253"                 },
                     { "windows_1253"           , "cp1253"                 },
 
                     { "1254"                   , "cp1254"                 },
+                    { "cswindows1254"          , "cp1254"                 },
                     { "windows_1254"           , "cp1254"                 },
 
                     { "1255"                   , "cp1255"                 },
+                    { "cswindows1255"          , "cp1255"                 },
                     { "windows_1255"           , "cp1255"                 },
 
                     { "1256"                   , "cp1256"                 },
+                    { "cswindows1256"          , "cp1256"                 },
                     { "windows_1256"           , "cp1256"                 },
 
                     { "1257"                   , "cp1257"                 },
+                    { "cswindows1257"          , "cp1257"                 },
                     { "windows_1257"           , "cp1257"                 },
 
                     { "1258"                   , "cp1258"                 },
+                    { "cswindows1258"          , "cp1258"                 },
                     { "windows_1258"           , "cp1258"                 },
 
                     { "273"                    , "cp273"                  },
@@ -121,8 +135,13 @@ namespace IronPython.Runtime.Operations {
                     { "ibm857"                 , "cp857"                  },
 
                     { "858"                    , "cp858"                  },
+                    { "ccsid00858"             , "cp858"                  },
+                    { "cp00858"                , "cp858"                  },
+                    { "csibm00858"             , "cp858"                  },
                     { "csibm858"               , "cp858"                  },
+                    { "ibm00858"               , "cp858"                  },
                     { "ibm858"                 , "cp858"                  },
+                    { "pc_multilingual_850_euro" , "cp858"                  },
 
                     { "860"                    , "cp860"                  },
                     { "csibm860"               , "cp860"                  },
@@ -158,7 +177,14 @@ namespace IronPython.Runtime.Operations {
                     { "csibm869"               , "cp869"                  },
                     { "ibm869"                 , "cp869"                  },
 
-                    { "csHPRoman8"             , "hp_roman8"              },
+                    { "874"                    , "cp874"                  },
+                    { "cswindows874"           , "cp874"                  },
+                    { "ms874"                  , "cp874"                  },
+                    { "windows_874"            , "cp874"                  },
+
+                    { "cp1051"                 , "hp_roman8"              },
+                    { "cshproman8"             , "hp_roman8"              },
+                    { "ibm1051"                , "hp_roman8"              },
                     { "r8"                     , "hp_roman8"              },
                     { "roman8"                 , "hp_roman8"              },
 
@@ -168,31 +194,40 @@ namespace IronPython.Runtime.Operations {
                     { "iso_ir_157"             , "iso8859_10"             },
                     { "l6"                     , "iso8859_10"             },
                     { "latin6"                 , "iso8859_10"             },
+                    { "latin_6"                , "iso8859_10"             },
 
                     { "iso_8859_11"            , "iso8859_11"             },
                     { "iso_8859_11_2001"       , "iso8859_11"             },
                     { "thai"                   , "iso8859_11"             },
 
+                    { "csiso885913"            , "iso8859_13"             },
                     { "iso_8859_13"            , "iso8859_13"             },
                     { "l7"                     , "iso8859_13"             },
                     { "latin7"                 , "iso8859_13"             },
+                    { "latin_7"                , "iso8859_13"             },
 
+                    { "csiso885914"            , "iso8859_14"             },
                     { "iso_8859_14"            , "iso8859_14"             },
                     { "iso_8859_14_1998"       , "iso8859_14"             },
                     { "iso_celtic"             , "iso8859_14"             },
                     { "iso_ir_199"             , "iso8859_14"             },
                     { "l8"                     , "iso8859_14"             },
                     { "latin8"                 , "iso8859_14"             },
+                    { "latin_8"                , "iso8859_14"             },
 
+                    { "csiso885915"            , "iso8859_15"             },
                     { "iso_8859_15"            , "iso8859_15"             },
                     { "l9"                     , "iso8859_15"             },
                     { "latin9"                 , "iso8859_15"             },
+                    { "latin_9"                , "iso8859_15"             },
 
+                    { "csiso885916"            , "iso8859_16"             },
                     { "iso_8859_16"            , "iso8859_16"             },
                     { "iso_8859_16_2001"       , "iso8859_16"             },
                     { "iso_ir_226"             , "iso8859_16"             },
                     { "l10"                    , "iso8859_16"             },
                     { "latin10"                , "iso8859_16"             },
+                    { "latin_10"               , "iso8859_16"             },
 
                     { "csisolatin2"            , "iso8859_2"              },
                     { "iso_8859_2"             , "iso8859_2"              },
@@ -200,6 +235,7 @@ namespace IronPython.Runtime.Operations {
                     { "iso_ir_101"             , "iso8859_2"              },
                     { "l2"                     , "iso8859_2"              },
                     { "latin2"                 , "iso8859_2"              },
+                    { "latin_2"                , "iso8859_2"              },
 
                     { "csisolatin3"            , "iso8859_3"              },
                     { "iso_8859_3"             , "iso8859_3"              },
@@ -207,6 +243,7 @@ namespace IronPython.Runtime.Operations {
                     { "iso_ir_109"             , "iso8859_3"              },
                     { "l3"                     , "iso8859_3"              },
                     { "latin3"                 , "iso8859_3"              },
+                    { "latin_3"                , "iso8859_3"              },
 
                     { "csisolatin4"            , "iso8859_4"              },
                     { "iso_8859_4"             , "iso8859_4"              },
@@ -214,6 +251,7 @@ namespace IronPython.Runtime.Operations {
                     { "iso_ir_110"             , "iso8859_4"              },
                     { "l4"                     , "iso8859_4"              },
                     { "latin4"                 , "iso8859_4"              },
+                    { "latin_4"                , "iso8859_4"              },
 
                     { "csisolatincyrillic"     , "iso8859_5"              },
                     { "cyrillic"               , "iso8859_5"              },
@@ -238,10 +276,14 @@ namespace IronPython.Runtime.Operations {
                     { "iso_8859_7_1987"        , "iso8859_7"              },
                     { "iso_ir_126"             , "iso8859_7"              },
 
+                    { "csiso88598e"            , "iso8859_8"              },
+                    { "csiso88598i"            , "iso8859_8"              },
                     { "csisolatinhebrew"       , "iso8859_8"              },
                     { "hebrew"                 , "iso8859_8"              },
                     { "iso_8859_8"             , "iso8859_8"              },
                     { "iso_8859_8_1988"        , "iso8859_8"              },
+                    { "iso_8859_8_e"           , "iso8859_8"              },
+                    { "iso_8859_8_i"           , "iso8859_8"              },
                     { "iso_ir_138"             , "iso8859_8"              },
 
                     { "csisolatin5"            , "iso8859_9"              },
@@ -250,10 +292,14 @@ namespace IronPython.Runtime.Operations {
                     { "iso_ir_148"             , "iso8859_9"              },
                     { "l5"                     , "iso8859_9"              },
                     { "latin5"                 , "iso8859_9"              },
+                    { "latin_5"                , "iso8859_9"              },
 
                     { "cskoi8r"                , "koi8_r"                 },
 
+                    { "cskoi8u"                , "koi8_u"                 },
+
                     #if PYTHON_36_OR_GREATER
+                    { "cskz1048"               , "kz1048"                 },
                     { "kz_1048"                , "kz1048"                 },
                     { "rk1048"                 , "kz1048"                 },
                     { "strk1048_2002"          , "kz1048"                 },
@@ -278,9 +324,12 @@ namespace IronPython.Runtime.Operations {
 
                     { "maciceland"             , "mac_iceland"            },
 
+                    { "mac_centeuro"           , "mac_latin2"             },
                     { "maccentraleurope"       , "mac_latin2"             },
                     { "maclatin2"              , "mac_latin2"             },
 
+                    { "csmacintosh"            , "mac_roman"              },
+                    { "mac"                    , "mac_roman"              },
                     { "macintosh"              , "mac_roman"              },
                     { "macroman"               , "mac_roman"              },
 
@@ -291,37 +340,50 @@ namespace IronPython.Runtime.Operations {
                     { "cyrillic_asian"         , "ptcp154"                },
                     { "pt154"                  , "ptcp154"                },
 
+                    { "cstis620"               , "tis_620"                },
                     { "iso_ir_166"             , "tis_620"                },
                     { "tis620"                 , "tis_620"                },
                     { "tis_620_0"              , "tis_620"                },
                     { "tis_620_2529_0"         , "tis_620"                },
                     { "tis_620_2529_1"         , "tis_620"                },
 
+                    { "csutf16"                , "utf_16"                 },
                     { "u16"                    , "utf_16"                 },
                     { "utf16"                  , "utf_16"                 },
 
+                    { "csutf16be"              , "utf_16_be"              },
                     { "unicodebigunmarked"     , "utf_16_be"              },
                     { "utf_16be"               , "utf_16_be"              },
 
+                    { "csutf16le"              , "utf_16_le"              },
                     { "unicodelittleunmarked"  , "utf_16_le"              },
                     { "utf_16le"               , "utf_16_le"              },
 
+                    { "csutf32"                , "utf_32"                 },
                     { "u32"                    , "utf_32"                 },
                     { "utf32"                  , "utf_32"                 },
 
+                    { "csutf32be"              , "utf_32_be"              },
                     { "utf_32be"               , "utf_32_be"              },
 
+                    { "csutf32le"              , "utf_32_le"              },
                     { "utf_32le"               , "utf_32_le"              },
 
+                    { "csunicode11utf7"        , "utf_7"                  },
+                    { "csutf7"                 , "utf_7"                  },
                     { "u7"                     , "utf_7"                  },
                     { "unicode_1_1_utf_7"      , "utf_7"                  },
                     { "utf7"                   , "utf_7"                  },
 
+                    { "cp65001"                , "utf_8"                  },
+                    { "csutf8"                 , "utf_8"                  },
                     { "u8"                     , "utf_8"                  },
                     { "utf"                    , "utf_8"                  },
                     { "utf8"                   , "utf_8"                  },
                     { "utf8_ucs2"              , "utf_8"                  },
                     { "utf8_ucs4"              , "utf_8"                  },
+
+                    { "utf8_sig"               , "utf_8_sig"              },
                 };
 
                 // *** END GENERATED CODE ***

@@ -26,6 +26,27 @@ Pure-Python packages remain supported when they only depend on Python-level
 interfaces available in IronPython and its standard library. Packages with
 compiled extension modules need a managed replacement or a .NET interop layer.
 
+## Text and encoding
+
+IronPython deliberately does not use UTF-8 as its in-memory character
+representation:
+
+- Python `str` values are .NET `System.String` values and are represented as
+  UTF-16. A non-BMP code point is therefore exposed as two surrogate code
+  units, while still encoding to the corresponding UTF-8 scalar value.
+- Python source files default to UTF-8, as in Python 3. In addition to the
+  standard PEP 263 declarations and UTF-8 BOM, IronPython accepts UTF-16LE,
+  UTF-16BE, UTF-32LE, and UTF-32BE BOMs.
+- On Windows, the default filesystem encoding remains the locale-dependent
+  `mbcs` encoding with the `surrogatepass` error handler. `-X utf8` selects
+  UTF-8 for filesystem and operating-system interfaces. On Unix, the
+  filesystem encoding is UTF-8 with `surrogateescape`.
+
+This differs from CPython 3.15 on Windows, where PEP 686 makes UTF-8 the
+default. CPython-derived tests that require the CPython Windows default are
+launched in UTF-8 mode by the test host instead of changing IronPython's
+process-wide default.
+
 ## Numerical packages
 
 NumPy, SciPy, and Matplotlib are not supported as CPython extension modules.

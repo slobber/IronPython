@@ -34,7 +34,7 @@ namespace IronPython.Modules {
         public const int WAIT_TIMEOUT = 258;
 
         public const int NULL = 0;
-        public const uint INFINITE = 0xffffffff;
+        public static readonly BigInteger INFINITE = new(uint.MaxValue);
         public const uint TF_REUSE_SOCKET = 2;
         public const int SO_UPDATE_ACCEPT_CONTEXT = 0x700b;
         public const int SO_UPDATE_CONNECT_CONTEXT = 0x7010;
@@ -132,7 +132,7 @@ namespace IronPython.Modules {
             [NotNone] object handle,
             [NotNone] object port,
             [NotNone] object key,
-            uint concurrency) {
+            [NotNone] object concurrency) {
             BigInteger nativeHandle = AsBigInteger(handle);
             BigInteger nativePort = AsBigInteger(port);
             BigInteger nativeKey = AsBigInteger(key);
@@ -140,7 +140,7 @@ namespace IronPython.Modules {
                 ToNativeInt(nativeHandle),
                 ToNativeInt(nativePort),
                 checked((UIntPtr)(ulong)nativeKey),
-                concurrency);
+                ToUInt32(concurrency));
             if (res == IntPtr.Zero) {
                 throw PythonNT.GetLastWin32Error();
             }
@@ -151,14 +151,16 @@ namespace IronPython.Modules {
             return new BigInteger(unchecked((ulong)res));
         }
 
-        public static PythonTuple? GetQueuedCompletionStatus([NotNone] object port, uint milliseconds) {
+        public static PythonTuple? GetQueuedCompletionStatus(
+            [NotNone] object port,
+            [NotNone] object milliseconds) {
             IntPtr nativePort = ToNativeInt(AsBigInteger(port));
             bool succeeded = _GetQueuedCompletionStatus(
                 nativePort,
                 out uint transferred,
                 out UIntPtr key,
                 out IntPtr address,
-                milliseconds);
+                ToUInt32(milliseconds));
 
             int error = succeeded ? 0 : Marshal.GetLastWin32Error();
             if (!succeeded && address == IntPtr.Zero && error == WAIT_TIMEOUT) {
@@ -218,7 +220,7 @@ namespace IronPython.Modules {
             [NotNone] object handle,
             [NotNone] object completionPort,
             [NotNone] object overlapped,
-            uint milliseconds) {
+            [NotNone] object milliseconds) {
             var data = new WaitQueueData(
                 ToNativeInt(AsBigInteger(completionPort)),
                 ToNativeInt(AsBigInteger(overlapped)));
@@ -228,7 +230,7 @@ namespace IronPython.Modules {
                     ToNativeInt(AsBigInteger(handle)),
                     _waitOrTimerCallback,
                     context,
-                    milliseconds,
+                    ToUInt32(milliseconds),
                     WT_EXECUTEINWAITTHREAD | WT_EXECUTEONLYONCE)) {
                 GCHandle.FromIntPtr(context).Free();
                 throw PythonNT.GetLastWin32Error();
@@ -521,6 +523,18 @@ Completed:
                 return new IntPtr(unchecked((long)(ulong)value));
             }
             throw new OverflowException();
+        }
+
+        private static uint ToUInt32(object value) {
+            BigInteger integer = AsBigInteger(value);
+            if (integer == -1) {
+                return uint.MaxValue;
+            }
+            if (integer < 0 || integer > uint.MaxValue) {
+                throw PythonOps.OverflowError(
+                    "value out of range for unsigned 32-bit integer");
+            }
+            return (uint)integer;
         }
 
         private const uint WT_EXECUTEINWAITTHREAD = 0x00000001;

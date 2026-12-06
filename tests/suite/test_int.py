@@ -118,10 +118,8 @@ class IntTest(IronPythonTestCase):
             self.assertEqual(v, 0)
             self.assertIs(type(v), int)
 
-            # __trunc__
-            v = int(MyTrunc(t(0)))
-            self.assertEqual(v, 0)
-            self.assertIs(type(v), int if is_cli or sys.version_info >= (3,6) else t)
+            # Numeric conversion no longer falls back to __trunc__.
+            self.assertRaises(TypeError, int, MyTrunc(t(0)))
 
             # __int__
             if t in (bool, myint):

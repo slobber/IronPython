@@ -2,12 +2,12 @@
 
   <PropertyGroup>
     <TargetFrameworks>net10.0-windows;net11.0-windows</TargetFrameworks>
-    <UseWindowsForms>true</UseWindowsForms>
     <OutputType>WinExe</OutputType>
     <RootNamespace>IronPython.Window</RootNamespace>
     <AssemblyName>ipyw</AssemblyName>
     <ApplicationIcon>ipyw.ico</ApplicationIcon>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 
   <ItemGroup>

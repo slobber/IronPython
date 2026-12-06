@@ -70,14 +70,16 @@ def gen_instruction(cw, n):
 def gen_interpreted_run(cw, n):
     cw.enter_block('public override int Run(InterpretedFrame frame)')
     
+    cw.write('int stackIndex = frame.StackIndex;')
     args = '_site'
     for i in range(0, n):
-        args += ', (T%d)frame.Data[frame.StackIndex - %d]' % (i, n - i)
+        args += ', (T%d)frame.Data[stackIndex - %d]' % (i, n - i)
     
-    cw.write('frame.Data[frame.StackIndex - %d] = _site.Target(%s);' % (n, args))\
+    cw.write('frame.Data[stackIndex - %d] = _site.Target(%s);' % (n, args))
     
     if n != 1:
-        cw.write('frame.StackIndex -= %d;' % (n - 1))
+        cw.write('frame.StackIndex = stackIndex - %d;' % (n - 1))
+        cw.write('frame.ClearStackValues(stackIndex - %d, %d);' % (n - 1, n - 1))
     
     cw.write('return 1;')
     

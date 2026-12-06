@@ -6,7 +6,6 @@ Param(
     [String] $configuration = "Release",
     [String[]] $frameworks=@('net10.0','net11.0'),
     [String] $platform = $null,  # auto-detect
-    [String] $stdlib = $null,
     [switch] $runIgnored,
     [int] $jobs = [System.Environment]::ProcessorCount
 )
@@ -17,19 +16,6 @@ $ErrorActionPreference="Continue"
 [bool] $global:isUnix = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix
 
 $_BASEDIR = Split-Path -Path $MyInvocation.MyCommand.Definition -Parent
-if (-not $stdlib) {
-    $siblingStdLib = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($_BASEDIR, "..", "IronPython.StdLib"))
-    $submoduleStdLib = [System.IO.Path]::Combine($_BASEDIR, "src", "core", "IronPython.StdLib")
-    $stdlibSentinel = [System.IO.Path]::Combine("lib", "importlib", "_bootstrap.py")
-    if (Test-Path ([System.IO.Path]::Combine($siblingStdLib, $stdlibSentinel))) {
-        $stdlib = $siblingStdLib
-    } elseif (Test-Path ([System.IO.Path]::Combine($submoduleStdLib, $stdlibSentinel))) {
-        $stdlib = $submoduleStdLib
-    } else {
-        $stdlib = $siblingStdLib
-    }
-}
-$env:CYBERSTONE_IRONPYTHON_STDLIB = $stdlib
 
 function Main([String] $target, [String] $configuration) {
     # verify that the DLR submodule has been initialized
@@ -43,26 +29,13 @@ function Main([String] $target, [String] $configuration) {
         }
     }
 
-    dotnet msbuild Build.proj /m /t:$target /p:Configuration=$configuration "/p:StdLibRoot=$stdlib" /verbosity:minimal /nologo /p:Platform="Any CPU" /bl:build-$target-$configuration.binlog
+    dotnet msbuild Build.proj /m /t:$target /p:Configuration=$configuration /verbosity:minimal /nologo /p:Platform="Any CPU" /bl:build-$target-$configuration.binlog
     # use the exit code of msbuild as the exit code for this script
     $global:Result = $LastExitCode
 }
 
 function GenerateRunSettings([String] $framework, [String] $platform, [String] $configuration, [bool] $runIgnored) {
     [System.Xml.XmlDocument]$doc = New-Object System.Xml.XmlDocument
-
-#   <RunSettings>
-#     <RunConfiguration>
-#       <TargetPlatform>x64</TargetPlatform>
-#     </RunConfiguration>
-#     <TestRunParameters>
-#       <Parameter name="FRAMEWORK" value="net462" />
-#       <Parameter name="CONFIGURATION" value="Release" />
-#     </TestRunParameters>
-#     <NUnit>
-#       <Verbosity>-1</Verbosity>
-#     </NUnit>
-#   </RunSettings>
 
     $dec = $doc.CreateXmlDeclaration("1.0","UTF-8",$null)
     $doc.AppendChild($dec) | Out-Null
@@ -228,6 +201,7 @@ function Test([String] $target, [String] $configuration, [String[]] $frameworks,
             }
             "ironpython" { $tasks += createTask "ironpython" "TestCategory=IronPython" }
             "cpython"    { $tasks += createTask "cpython" "TestCategory=CPython" }
+            "cs"         { $tasks += createTask "cs" "TestCategory!=IronPython&TestCategory!=CPython" }
             default      {
                 if ($filter.ToLower().StartsWith('ironpython')) {
                     $tasks += createTask "query" "TestCategory=IronPython&Name=$framework.IronPython$($filter.Substring(10))"
@@ -247,10 +221,6 @@ function Test([String] $target, [String] $configuration, [String[]] $frameworks,
     }
 }
 
-function Ngen([String] $configuration) {
-    Write-Warning "NGen is only available for the retired .NET Framework targets."
-}
-
 function ReadyToRun([String] $configuration, [String[]] $frameworks) {
     foreach ($framework in $frameworks) {
         $binDir = [System.IO.Path]::Combine($_BASEDIR, "bin", $configuration, $framework)
@@ -259,7 +229,7 @@ function ReadyToRun([String] $configuration, [String[]] $frameworks) {
 
         # publishing for a specific runtime also produces runtime specific deps.json/runtimeconfig.json files
         # so build and publish to a separate folder and only copy the precompiled assemblies over the portable build
-        dotnet publish ([System.IO.Path]::Combine($_BASEDIR, "src", "executables", "IronPython.Console", "IronPython.Console.csproj")) -c $configuration -f $framework --use-current-runtime --self-contained false -p:PublishReadyToRun=true "-p:BaseOutputPath=$([System.IO.Path]::Combine($workDir, "build"))/" "-p:StdLibRoot=$stdlib" -o $publishDir -nologo -v minimal
+        dotnet publish ([System.IO.Path]::Combine($_BASEDIR, "src", "executables", "IronPython.Console", "IronPython.Console.csproj")) -c $configuration -f $framework --use-current-runtime --self-contained false -p:PublishReadyToRun=true "-p:BaseOutputPath=$([System.IO.Path]::Combine($workDir, "build"))/" -o $publishDir -nologo -v minimal
         if ($LastExitCode -ne 0) {
             $global:Result = $LastExitCode
             continue
@@ -269,6 +239,12 @@ function ReadyToRun([String] $configuration, [String[]] $frameworks) {
             Copy-Item -Path ([System.IO.Path]::Combine($publishDir, $assembly)) -Destination $binDir -Force
         }
     }
+}
+
+function FetchCPythonTests() {
+    $scriptPath = Join-Path $_BASEDIR "eng/scripts/fetch-cpython-tests.ps1"
+    & $scriptPath
+    $global:Result = $LastExitCode
 }
 
 function Purge() {
@@ -312,7 +288,7 @@ switch -wildcard ($target) {
     "test"          { Test "all" $configuration $frameworks $platform; break }
 
     # utility targets
-    "ngen"          { Ngen $configuration }
+    "fetch-cpython-tests" { FetchCPythonTests; break }
     "readytorun"    { ReadyToRun $configuration $frameworks }
     "purge"         { Purge }
 

@@ -47,7 +47,7 @@ namespace IronPython.Compiler.Ast {
         private Dictionary<PythonVariable, MSAst.Expression> _globalVariables = new Dictionary<PythonVariable, MSAst.Expression>();
         internal readonly Profiler _profiler;                            // captures timing data if profiling
         private bool? _adaptiveCompilationDisabled;                      // whether -X NoAdaptiveCompilation applies to this source, once known
-        internal bool HasDirectAnnotations { get; set; }
+        private bool _hasTopLevelAwait;
 
         internal const string GlobalContextName = "$globalContext";
         internal static MSAst.ParameterExpression _functionCode = Ast.Variable(typeof(FunctionCode), "$functionCode");
@@ -157,6 +157,9 @@ namespace IronPython.Compiler.Ast {
             if (!SkipNamedExpressionCheck) NamedExpressionChecker.Check(this, _compilerContext);
             PythonNameBinder.BindAst(this, _compilerContext);
             if (!SkipStarredExpressionCheck) StarredExpressionChecker.Check(this, _compilerContext);
+            _hasTopLevelAwait =
+                ((PythonCompilerOptions)_compilerContext.Options).AllowTopLevelAwait
+                && TopLevelAwaitDetector.Contains(_body);
         }
 
         /// <summary>
@@ -170,12 +173,18 @@ namespace IronPython.Compiler.Ast {
         /// </summary>
         internal bool SkipStarredExpressionCheck { get; set; }
 
+        internal bool FutureAnnotations
+            => (_languageFeatures & ModuleOptions.FutureAnnotations) != 0;
+
         internal string GetSourceText(IndexSpan span) {
             string source = _compilerContext.SourceUnit.GetCode();
-            if (string.IsNullOrEmpty(source) || span.Start < 0 || span.End <= span.Start || span.End > source.Length) {
+            if (string.IsNullOrEmpty(source)
+                || span.Start < 0
+                || span.End <= span.Start
+                || span.End > source.Length) {
                 return string.Empty;
             }
-            return source.Substring(span.Start, span.End - span.Start);
+            return source.Substring(span.Start, span.Length);
         }
 
         public override string Name {
@@ -243,11 +252,10 @@ namespace IronPython.Compiler.Ast {
             // Unbound variable
             from.AddReferencedGlobal(reference.Name);
 
-            if (from.HasLateBoundVariableSets ||
-                (_languageFeatures & ModuleOptions.ExecOrEvalCode) != 0) {
-                // Exec/eval code can run against caller-provided scopes, and unqualified
-                // exec/import-star can introduce names after name binding. Keep both cases
-                // fully late-bound instead of capturing the compiler's private module map.
+            if (from.HasLateBoundVariableSets) {
+                // If the context contains unqualified exec, new locals can be introduced
+                // Therefore we need to turn this into a fully late-bound lookup which
+                // happens when we don't have a PythonVariable.
                 variable = null;
                 return false;
             } else {
@@ -395,16 +403,18 @@ namespace IronPython.Compiler.Ast {
                 var start = IndexToLocation(ret.Expression.StartIndex);
                 var end = IndexToLocation(ret.Expression.EndIndex);
 
-                return Ast.Block(
-                    MakeEntrySequencePoint(),
-                    Ast.DebugInfo(
-                        _document,
-                        start.Line,
-                        start.Column,
-                        end.Line,
-                        end.Column
-                    ),
-                    AstUtils.Convert(simpleBody, typeof(object))
+                return AddModuleFrame(
+                    Ast.Block(
+                        MakeEntrySequencePoint(),
+                        Ast.DebugInfo(
+                            _document,
+                            start.Line,
+                            start.Column,
+                            end.Line,
+                            end.Column
+                        ),
+                        AstUtils.Convert(simpleBody, typeof(object))
+                    )
                 );
             }
 
@@ -414,18 +424,9 @@ namespace IronPython.Compiler.Ast {
             // Without it, the first statement would take that role, and fire no 'line' event of its own.
             block.Add(MakeEntrySequencePoint());
             AddInitialization(block);
-            if (HasDirectAnnotations) {
-                block.Add(Ast.Call(
-                    typeof(PythonOps).GetMethod(
-                        nameof(PythonOps.EnsureAnnotationFunction))!,
-                    LocalContext,
-                    Ast.Constant(FutureAnnotations)));
-            }
 
             string doc = GetDocumentation(_body);
-            bool isExecOrEvalModule = IsModule &&
-                (((PythonCompilerOptions)_compilerContext.Options).Module & ModuleOptions.ExecOrEvalCode) != 0;
-            if (doc != null || (IsModule && !isExecOrEvalModule)) {
+            if (doc != null || IsModule) {
                 block.Add(AssignValue(GetVariableExpression(DocVariable), Ast.Constant(doc)));
             }
 
@@ -438,7 +439,9 @@ namespace IronPython.Compiler.Ast {
             block.Add(_body);
 
             MSAst.Expression body = Ast.Block(block.ToReadOnlyCollection());
-            
+
+            body = AddModuleFrame(body);
+
             body = WrapScopeStatements(body, Body.CanThrow);   // new ComboActionRewriter().VisitNode(Transform(ag))
 
             body = AddModulePublishing(body);
@@ -454,7 +457,55 @@ namespace IronPython.Compiler.Ast {
                 body = Ast.Block(body, Ast.Constant(null));
             }
 
+            if (_hasTopLevelAwait) {
+                body = WrapTopLevelAwait(body);
+            }
+
             return body;
+        }
+
+        /// <summary>
+        /// Lowers module code containing top-level await into a lazily-started
+        /// coroutine, matching the code object returned by
+        /// <c>compile(..., flags=PyCF_ALLOW_TOP_LEVEL_AWAIT)</c>.
+        /// </summary>
+        private MSAst.Expression WrapTopLevelAwait(MSAst.Expression body) {
+#if FEATURE_NET_ASYNC
+            var interrupts = Ast.Variable(typeof(AsyncInterruptSource), "$interrupts");
+            var coordinator = Ast.Variable(typeof(AsyncSuspensionCoordinator), "$asyncCoordinator");
+            MSAst.Expression asyncBody = AstUtils.Async(
+                _name,
+                body,
+                interrupts,
+                coordinator: coordinator);
+
+            return Ast.Block(
+                [interrupts, coordinator],
+                Ast.Assign(interrupts, Ast.New(typeof(AsyncInterruptSource))),
+                Ast.Assign(coordinator, Ast.New(typeof(AsyncSuspensionCoordinator))),
+                Ast.Call(
+                    AstMethods.MakeTopLevelAsyncCoroutine,
+                    Ast.Constant(_name),
+                    MSAst.Expression.Lambda<Func<System.Threading.Tasks.Task<object>>>(asyncBody),
+                    FuncCodeExpr,
+                    LocalContext,
+                    interrupts,
+                    coordinator));
+#else
+            throw new NotSupportedException(
+                "Top-level await requires the .NET async compiler.");
+#endif
+        }
+
+        /// <summary>
+        ///   Adds the frame of module, exec or eval code, which the code pushes and pops itself, as functions and class bodies do.
+        /// </summary>
+        private MSAst.Expression AddModuleFrame(MSAst.Expression body) {
+            if (!PyContext.PythonOptions.Frames) {
+                return body;
+            }
+
+            return Ast.Block([FunctionStackVariable], AddFrame(LocalContext, FuncCodeExpr, body));
         }
 
         /// <summary>
@@ -469,12 +520,15 @@ namespace IronPython.Compiler.Ast {
 
 
         private void AddInitialization(ReadOnlyCollectionBuilder<MSAst.Expression> block) {
-            if (IsModule &&
-                (((PythonCompilerOptions)_compilerContext.Options).Module & ModuleOptions.ExecOrEvalCode) == 0) {
+            if (IsModule) {
                 block.Add(AssignValue(GetVariableExpression(FileVariable), Ast.Constant(ModuleFileName)));
                 block.Add(AssignValue(GetVariableExpression(NameVariable), Ast.Constant(ModuleName)));
                 block.Add(AssignValue(GetVariableExpression(PackageVariable), Ast.Constant(null)));
-                block.Add(AssignValue(GetVariableExpression(SpecVariable), Ast.Constant(null)));
+                block.Add(AssignValue(
+                    GetVariableExpression(SpecVariable),
+                    Ast.Call(
+                        typeof(PythonOps).GetMethod(nameof(PythonOps.GetModuleSpec))!,
+                        LocalContext)));
             }
 
             if (_languageFeatures != ModuleOptions.None || IsModule) {
@@ -531,12 +585,8 @@ namespace IronPython.Compiler.Ast {
                 PythonCompilerOptions pco = _compilerContext.Options as PythonCompilerOptions;
                 string moduleName = pco.ModuleName;
                 if (moduleName == null) {
-                    string fileName = _compilerContext.SourceUnit.HasPath
-                        ? Path.GetFileNameWithoutExtension(_compilerContext.SourceUnit.Path)
-                        : null;
-                    if (!string.IsNullOrEmpty(fileName)
-                        && fileName.IndexOfAny(Path.GetInvalidFileNameChars()) == -1) {
-                        moduleName = fileName;
+                    if (_compilerContext.SourceUnit.HasPath && _compilerContext.SourceUnit.Path.IndexOfAny(Path.GetInvalidFileNameChars()) == -1) {
+                        moduleName = Path.GetFileNameWithoutExtension(_compilerContext.SourceUnit.Path);
                     } else {
                         moduleName = "<module>";
                     }
@@ -547,7 +597,9 @@ namespace IronPython.Compiler.Ast {
 
         internal override FunctionAttributes Flags {
             get {
-                return FunctionAttributes.None;
+                return _hasTopLevelAwait
+                    ? FunctionAttributes.Coroutine
+                    : FunctionAttributes.None;
             }
         }
 
@@ -602,8 +654,6 @@ namespace IronPython.Compiler.Ast {
         /// </remarks>
         internal bool IsAdaptiveCompilationDisabled
             => _adaptiveCompilationDisabled ??= PyContext.IsAdaptiveCompilationDisabled(_compilerContext.SourceUnit);
-
-        internal bool FutureAnnotations => ((PythonCompilerOptions)_compilerContext.Options).FutureAnnotations;
 
         private MSAst.Expression GetGlobalContext() {
             if (_contextInfo != null) {
@@ -837,7 +887,12 @@ namespace IronPython.Compiler.Ast {
                 }
 
                 if (node is GeneratorExpression generator) {
-                    return base.VisitExtension(new GeneratorExpression((FunctionDefinition)VisitScope(generator.Function), generator.Iterable));
+                    var rewritten = new GeneratorExpression(
+                        (FunctionDefinition)VisitScope(generator.Function),
+                        generator.Iterable);
+                    rewritten.IndexSpan = generator.IndexSpan;
+                    rewritten.Parent = generator.Parent;
+                    return base.VisitExtension(rewritten);
                 }
 
                 if (node is Comprehension comprehension) {
@@ -847,7 +902,7 @@ namespace IronPython.Compiler.Ast {
                 // update the global get/set/raw gets variables
                 if (node is PythonGlobalVariableExpression global) {
                     return new LookupGlobalVariable(
-                        GetCurrentGlobalContext(),
+                        _curScope == null ? PythonAst._globalContext : _curScope.LocalContext,
                         global.Variable.Name,
                         global.Variable.Kind == VariableKind.Local
                     );
@@ -857,13 +912,13 @@ namespace IronPython.Compiler.Ast {
                 if (node is PythonSetGlobalVariableExpression setGlobal) {
                     if (setGlobal.Value == PythonGlobalVariableExpression.Uninitialized) {
                         return new LookupGlobalVariable(
-                            GetCurrentGlobalContext(),
+                            _curScope == null ? PythonAst._globalContext : _curScope.LocalContext,
                             setGlobal.Global.Variable.Name,
                             setGlobal.Global.Variable.Kind == VariableKind.Local
                         ).Delete();
                     } else {
                         return new LookupGlobalVariable(
-                            GetCurrentGlobalContext(),
+                            _curScope == null ? PythonAst._globalContext : _curScope.LocalContext,
                             setGlobal.Global.Variable.Name,
                             setGlobal.Global.Variable.Kind == VariableKind.Local
                         ).Assign(Visit(setGlobal.Value));
@@ -872,19 +927,13 @@ namespace IronPython.Compiler.Ast {
 
                 if (node is PythonRawGlobalValueExpression rawValue) {
                     return new LookupGlobalVariable(
-                        GetCurrentGlobalContext(),
+                        _curScope == null ? PythonAst._globalContext : _curScope.LocalContext,
                         rawValue.Global.Variable.Name,
                         rawValue.Global.Variable.Kind == VariableKind.Local
                     );
                 }
 
                 return base.VisitExtension(node);
-            }
-
-            private MSAst.Expression GetCurrentGlobalContext() {
-                return _curScope is null || !_curScope.NeedsLocalContext
-                    ? PythonAst._globalContext
-                    : _curScope.LocalContext;
             }
 
             private ScopeStatement VisitScope(ScopeStatement scope) {

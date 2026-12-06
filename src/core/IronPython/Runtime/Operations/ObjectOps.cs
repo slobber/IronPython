@@ -191,7 +191,23 @@ namespace IronPython.Runtime.Operations {
         /// a string which consists of the type and a unique numerical identifier.
         /// </summary>
         public static string __repr__(object self) {
-            return $"<{PythonOps.GetPythonTypeName(self)} object at {PythonOps.HexId(self)}>";
+            PythonType type = DynamicHelpers.GetPythonType(self);
+            string name = type.QualName;
+            if (PythonType.Get__module__(DefaultContext.Default, type) is string module
+                && !string.IsNullOrEmpty(module)
+                && module != "builtins") {
+                name = module + "." + name;
+            }
+            return $"<{name} object at {PythonOps.HexId(self)}>";
+        }
+
+        public static PythonList __dir__(CodeContext context, object self) {
+            var names = new PythonList(
+                context,
+                DynamicHelpers.GetPythonType(self)
+                    .GetMemberNamesWithoutCustomDir(context, self));
+            names.Sort(context);
+            return names;
         }
 
         /// <summary>

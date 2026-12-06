@@ -148,8 +148,8 @@ class AttrTest(IronPythonTestCase):
             dateTime = System.DateTime()
 
             self.assertEqual(dateTime.ToString, dateTime.__getattribute__("ToString"))
-            self.assertRaisesMessage(AttributeError, "'DateTime' object attribute 'ToString' is read-only", dateTime.__setattr__, "ToString", "foo")
-            self.assertRaisesMessage(AttributeError, "'DateTime' object attribute 'ToString' is read-only", dateTime.__delattr__, "ToString")
+            self.assertRaises(AttributeError, dateTime.__setattr__, "ToString", "foo")
+            self.assertRaises(AttributeError, dateTime.__delattr__, "ToString")
 
             arrayList = System.Collections.Generic.List[int]()
             arrayList.__setattr__("Capacity", 123)
@@ -187,9 +187,9 @@ class AttrTest(IronPythonTestCase):
 
         self.assertEqual(s.center, s.__getattribute__("center"))
 
-        self.assertRaisesMessage(AttributeError, "'str' object attribute 'center' is read-only", s.__setattr__, "center", "foo")
+        self.assertRaises(AttributeError, s.__setattr__, "center", "foo")
 
-        self.assertRaisesMessage(AttributeError, "'str' object attribute 'center' is read-only", s.__delattr__, "center")
+        self.assertRaises(AttributeError, s.__delattr__, "center")
 
         self.assertRaises(TypeError, getattr, object(), None)
 

@@ -47,6 +47,12 @@ namespace IronPython.SQLite
 
         public string Tail { get; private set; }
 
+        public Statement()
+        {
+            throw PythonOps.TypeError(
+                "cannot create 'IronPython.SQLite.Statement' instances");
+        }
+
         public Statement(PythonSQLite.Connection connection, string operation)
         {
             this.uniqueid = Guid.NewGuid();

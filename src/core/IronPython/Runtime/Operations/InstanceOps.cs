@@ -296,9 +296,7 @@ namespace IronPython.Runtime.Operations {
         #region Representation and Formatting
 
         public static string SimpleRepr(object self) {
-            return String.Format("<{0} object at {1}>",
-                PythonOps.GetPythonTypeName(self),
-                PythonOps.HexId(self));
+            return ObjectOps.__repr__(self);
         }
 
         public static string FancyRepr(object self) {
@@ -875,7 +873,12 @@ namespace IronPython.Runtime.Operations {
                 bool hasObjectNew = pt.HasObjectNew(context);
 
                 if (hasObjectInit || !hasObjectNew && !hasObjectInit) {
-                    throw PythonOps.TypeError(ObjectNewNoParameters);
+                    throw hasObjectInit && hasObjectNew
+                        ? PythonOps.TypeError(
+                            "{0}() takes no arguments",
+                            pt.Name)
+                        : PythonOps.TypeError(
+                            "object.__new__() takes exactly one argument (the type to instantiate)");
                 }
             }
         }
@@ -889,7 +892,12 @@ namespace IronPython.Runtime.Operations {
                 // NoneType seems to get some special treatment (None.__init__('abc') works)
                 if (self != null) {
                     if (hasObjectNew || !hasObjectNew && !hasObjectInit) {
-                        throw PythonOps.TypeError("object.__init__() takes no parameters");
+                        throw hasObjectInit && hasObjectNew
+                            ? PythonOps.TypeError(
+                                "{0}.__init__() takes exactly one argument (the instance to initialize)",
+                                pt.Name)
+                            : PythonOps.TypeError(
+                                "object.__init__() takes exactly one argument (the instance to initialize)");
                     }
                 }
             }

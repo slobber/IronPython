@@ -36,7 +36,7 @@ top_level_dir = dir()
 x = 10
 y = 20
 
-import collections
+import builtins
 from functools import cmp_to_key, reduce
 from operator import neg
 import random
@@ -44,7 +44,7 @@ import random
 from iptest import IronPythonTestCase, is_cli, is_netcoreapp, run_test, big
 
 def callable(x):
-    return isinstance(x, collections.Callable)
+    return builtins.callable(x)
 
 def run_test_not_in_globals(self):
     self.assertRaises(NameError, lambda: __dict__)
@@ -298,7 +298,7 @@ class BuiltinsTest2(IronPythonTestCase):
         # chr() arg must be in range(0x110000)
         self.assertRaises(ValueError, chr, -1)
         self.assertRaises(ValueError, chr, max_chr_plus_one)
-        self.assertRaises(OverflowError, chr, overflow_chr)
+        self.assertRaises(ValueError, chr, overflow_chr)
         self.assertTrue(chr(0) == '\x00')
         self.assertTrue(chr(max_chr) == u'\U0010FFFF')
 
@@ -830,7 +830,7 @@ class BuiltinsTest2(IronPythonTestCase):
         self.assertEqual(round(self.ParameterlessRoundable()), "sphere")
 
         # too few arguments
-        with self.assertRaisesMessage(TypeError, "__round__() takes exactly 2 arguments (1 given)" if is_cli else "__round__() missing 1 required positional argument: 'ndigits'"):
+        with self.assertRaisesRegex(TypeError, ".*__round__\\(\\) missing 1 required positional argument: 'ndigits'"):
             round(roundable)
 
         # too many arguments

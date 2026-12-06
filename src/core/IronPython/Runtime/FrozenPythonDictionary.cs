@@ -9,25 +9,32 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Frozen;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 
 using IronPython.Runtime.Operations;
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Types;
 
 using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
+using Microsoft.Scripting.Utils;
 
 namespace IronPython.Runtime {
     [PythonType("frozendict")]
-    public sealed class FrozenPythonDictionary :
+    public class FrozenPythonDictionary :
         IDictionary<object, object>,
         IReadOnlyDictionary<object, object>,
         ICodeFormattable,
         IStructuralEquatable {
+        [ThreadStatic]
+        private static int _hashDepth;
+
         private readonly PythonDictionary _data;
         private readonly FrozenDictionary<object, object> _lookup;
 
-        private FrozenPythonDictionary(PythonDictionary data) {
+        public FrozenPythonDictionary([NotNone] PythonDictionary data) {
             _data = data;
             _lookup = data.ToFrozenDictionary(
                 item => item.Key,
@@ -39,25 +46,43 @@ namespace IronPython.Runtime {
         public static FrozenPythonDictionary __new__(
             CodeContext context,
             [NotNone] PythonType cls) {
-            ValidateType(cls);
-            return new FrozenPythonDictionary(new PythonDictionary());
+            var data = new PythonDictionary();
+            return cls == TypeCache.FrozenDict
+                ? new FrozenPythonDictionary(data)
+                : (FrozenPythonDictionary)cls.CreateInstance(
+                    context,
+                    data);
         }
 
         public static FrozenPythonDictionary __new__(
             CodeContext context,
             [NotNone] PythonType cls,
             [ParamDictionary] IDictionary<object, object> keywordArguments) {
-            ValidateType(cls);
-            return new FrozenPythonDictionary(new PythonDictionary(context, keywordArguments));
+            var data = new PythonDictionary(
+                context,
+                keywordArguments);
+            return cls == TypeCache.FrozenDict
+                ? new FrozenPythonDictionary(data)
+                : (FrozenPythonDictionary)cls.CreateInstance(
+                    context,
+                    data);
         }
 
         public static FrozenPythonDictionary __new__(
             CodeContext context,
             [NotNone] PythonType cls,
             [NotNone] object source) {
-            ValidateType(cls);
-            if (source is FrozenPythonDictionary frozen) return frozen;
-            return new FrozenPythonDictionary(new PythonDictionary(context, source));
+            if (source is FrozenPythonDictionary frozen
+                && cls == TypeCache.FrozenDict
+                && frozen.GetType() == typeof(FrozenPythonDictionary)) {
+                return frozen;
+            }
+            var data = new PythonDictionary(context, source);
+            return cls == TypeCache.FrozenDict
+                ? new FrozenPythonDictionary(data)
+                : (FrozenPythonDictionary)cls.CreateInstance(
+                    context,
+                    data);
         }
 
         public static FrozenPythonDictionary __new__(
@@ -65,20 +90,22 @@ namespace IronPython.Runtime {
             [NotNone] PythonType cls,
             [NotNone] object source,
             [ParamDictionary] IDictionary<object, object> keywordArguments) {
-            ValidateType(cls);
             if (source is FrozenPythonDictionary frozen && keywordArguments.Count == 0) {
-                return frozen;
+                return cls == TypeCache.FrozenDict
+                    && frozen.GetType()
+                        == typeof(FrozenPythonDictionary)
+                    ? frozen
+                    : (FrozenPythonDictionary)cls.CreateInstance(
+                        context,
+                        frozen._data);
             }
             var data = new PythonDictionary(context, source);
             data.update(context, keywordArguments);
-            return new FrozenPythonDictionary(data);
-        }
-
-        private static void ValidateType(PythonType cls) {
-            if (cls != TypeCache.FrozenDict) {
-                throw PythonOps.TypeError(
-                    "frozendict cannot be subclassed");
-            }
+            return cls == TypeCache.FrozenDict
+                ? new FrozenPythonDictionary(data)
+                : (FrozenPythonDictionary)cls.CreateInstance(
+                    context,
+                    data);
         }
 
         public int Count => _lookup.Count;
@@ -102,21 +129,30 @@ namespace IronPython.Runtime {
 
         object IReadOnlyDictionary<object, object>.this[object key] => _lookup[key];
 
-        public object __getitem__([NotNone] object key) => _lookup[key];
+        public object __getitem__([NotNone] object key) {
+            return GetValue(key);
+        }
 
         public object? get([NotNone] object key) {
-            return _lookup.TryGetValue(key, out object? value) ? value : null;
+            return TryGetValue(key, out object? value) ? value : null;
         }
 
         public object? get([NotNone] object key, object? defaultValue) {
-            return _lookup.TryGetValue(key, out object? value) ? value : defaultValue;
+            return TryGetValue(key, out object? value) ? value : defaultValue;
         }
 
-        public bool __contains__([NotNone] object key) => _lookup.ContainsKey(key);
+        public bool __contains__([NotNone] object key) {
+            EnsureHashable(key);
+            try {
+                return _lookup.ContainsKey(key);
+            } catch (TypeErrorException) {
+                throw UnhashableKey(key);
+            }
+        }
 
         public int __len__() => Count;
 
-        public IEnumerator<object> __iter__() => _data.Keys.GetEnumerator();
+        public object __iter__() => _data.__iter__();
 
         public DictionaryKeyView keys() => _data.keys();
 
@@ -124,7 +160,34 @@ namespace IronPython.Runtime {
 
         public DictionaryItemView items() => _data.items();
 
-        public FrozenPythonDictionary copy(CodeContext context) => this;
+        public FrozenPythonDictionary copy(CodeContext context) {
+            return GetType() == typeof(FrozenPythonDictionary)
+                ? this
+                : new FrozenPythonDictionary(_data);
+        }
+
+        [ClassMethod]
+        public static object fromkeys(
+            CodeContext context,
+            [NotNone] PythonType cls,
+            [NotNone] object iterable,
+            [Optional] object? value) {
+            if (value is Missing) value = null;
+            var data = new PythonDictionary();
+            object created = PythonCalls.Call(
+                context,
+                cls)!;
+            if (created is FrozenPythonDictionary initial) {
+                foreach (KeyValuePair<object, object> item in initial._data) {
+                    data[item.Key] = item.Value;
+                }
+            }
+            IEnumerator enumerator = PythonOps.GetEnumerator(iterable);
+            while (enumerator.MoveNext()) {
+                data[enumerator.Current] = value;
+            }
+            return PythonCalls.Call(context, cls, data)!;
+        }
 
         [return: MaybeNotImplemented]
         public object __eq__(CodeContext context, [NotNone] object other) {
@@ -143,18 +206,31 @@ namespace IronPython.Runtime {
                 : !PythonOps.IsTrue(result);
         }
 
+        [return: MaybeNotImplemented]
         public object __or__(CodeContext context, [NotNone] object other) {
             if (other is not IDictionary<object, object> mapping) {
                 return NotImplementedType.Value;
+            }
+            if (mapping.Count == 0) {
+                return this;
+            }
+            if (Count == 0
+                && other is FrozenPythonDictionary frozen) {
+                return frozen;
             }
             var result = new PythonDictionary(_data);
             result.update(context, mapping);
             return new FrozenPythonDictionary(result);
         }
 
+        [return: MaybeNotImplemented]
         public object __ror__(CodeContext context, [NotNone] object other) {
             if (other is not IDictionary<object, object> mapping) {
                 return NotImplementedType.Value;
+            }
+            if (Count == 0
+                && other is FrozenPythonDictionary frozen) {
+                return frozen;
             }
             var result = new PythonDictionary(context, mapping);
             result.update(context, this);
@@ -162,7 +238,11 @@ namespace IronPython.Runtime {
         }
 
         public string __repr__(CodeContext context) {
-            var builder = new StringBuilder("frozendict({");
+            string typeName = PythonOps.GetPythonTypeName(this);
+            if (Count == 0) {
+                return typeName + "()";
+            }
+            var builder = new StringBuilder(typeName + "({");
             bool first = true;
             foreach (KeyValuePair<object, object> item in _data) {
                 if (!first) builder.Append(", ");
@@ -176,8 +256,51 @@ namespace IronPython.Runtime {
         }
 
         public int __hash__(CodeContext context) {
-            return ((IStructuralEquatable)this).GetHashCode(
-                context.LanguageContext.EqualityComparerNonGeneric);
+            if (_hashDepth >= context.LanguageContext.RecursionLimit) {
+                throw PythonOps.RecursionError(
+                    "while hashing a frozendict");
+            }
+
+            _hashDepth++;
+            try {
+                return ((IStructuralEquatable)this).GetHashCode(
+                    context.LanguageContext.EqualityComparerNonGeneric);
+            } finally {
+                _hashDepth--;
+            }
+        }
+
+        public PythonTuple __reduce__() {
+            return PythonTuple.MakeTuple(
+                DynamicHelpers.GetPythonType(this),
+                PythonTuple.MakeTuple(_data));
+        }
+
+        public object __reduce_ex__(
+            CodeContext context,
+            int protocol) {
+            if (protocol < 2) {
+                throw PythonOps.TypeError(
+                    "frozendict cannot be pickled with protocol 0 or 1");
+            }
+            object? state = null;
+            if (PythonOps.TryGetBoundAttr(
+                this,
+                "__getstate__",
+                out object? getState)) {
+                state = PythonCalls.Call(context, getState);
+            }
+            if (this is IPythonObject pythonObject) {
+                PythonDictionary? instanceDictionary =
+                    UserTypeOps.GetDictionary(pythonObject);
+                if (instanceDictionary is { Count: > 0 }) {
+                    state = instanceDictionary;
+                }
+            }
+            return PythonTuple.MakeTuple(
+                DynamicHelpers.GetPythonType(this),
+                PythonTuple.MakeTuple(_data),
+                state);
         }
 
         bool IDictionary<object, object>.ContainsKey(object key) => _lookup.ContainsKey(key);
@@ -238,6 +361,41 @@ namespace IronPython.Runtime {
 
         private static Exception Immutable() {
             return PythonOps.TypeError("'frozendict' object is immutable");
+        }
+
+        private object GetValue(object key) {
+            EnsureHashable(key);
+            try {
+                return _lookup[key];
+            } catch (TypeErrorException) {
+                throw UnhashableKey(key);
+            }
+        }
+
+        private bool TryGetValue(
+            object key,
+            out object? value) {
+            EnsureHashable(key);
+            try {
+                return _lookup.TryGetValue(key, out value);
+            } catch (TypeErrorException) {
+                throw UnhashableKey(key);
+            }
+        }
+
+        private static Exception UnhashableKey(object key) {
+            string typeName = PythonOps.GetPythonTypeName(key);
+            return PythonOps.TypeError(
+                "cannot use '{0}' as a frozendict key (unhashable type: '{0}')",
+                typeName);
+        }
+
+        private static void EnsureHashable(object key) {
+            try {
+                PythonOps.Hash(DefaultContext.Default, key);
+            } catch (TypeErrorException) {
+                throw UnhashableKey(key);
+            }
         }
     }
 }

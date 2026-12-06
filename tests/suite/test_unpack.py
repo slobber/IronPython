@@ -101,7 +101,12 @@ class UnpackTest(unittest.TestCase):
 
     def test_assignment_to_unassignable_targets(self):
         literal_msg = "cannot assign to literal" if sys.version_info >= (3,8) else "can't assign to literal"
-        operator_msg = "cannot assign to operator" if sys.version_info >= (3,8) else "can't assign to operator"
+        if sys.version_info >= (3, 15):
+            operator_msg = "cannot assign to expression"
+        elif sys.version_info >= (3, 8):
+            operator_msg = "cannot assign to operator"
+        else:
+            operator_msg = "can't assign to operator"
         self.assertRaisesSyntaxError('[x, y, "a", z] = range(4)', literal_msg)
         self.assertRaisesSyntaxError('[x, y, a + 1, z] = range(4)', operator_msg)
 
@@ -178,15 +183,16 @@ class UnpackTest(unittest.TestCase):
         self.assertEqual(f, [2, 3])
 
     def test_assign_multiple_trailing_commas_fails(self):
-        self.assertRaisesSyntaxError('[a, *b,,] = [1, 2, 3]', "invalid syntax")
-        self.assertRaisesSyntaxError('(a, *b,,) = [1, 2, 3]', "invalid syntax")
-        self.assertRaisesSyntaxError('[a, *b] = [1, 2, 3,,]', "invalid syntax")
-        self.assertRaisesSyntaxError('(a, *b) = [1, 2, 3,,]', "invalid syntax")
+        msg = "invalid syntax. Perhaps you forgot a comma?"
+        self.assertRaisesSyntaxError('[a, *b,,] = [1, 2, 3]', msg)
+        self.assertRaisesSyntaxError('(a, *b,,) = [1, 2, 3]', msg)
+        self.assertRaisesSyntaxError('[a, *b] = [1, 2, 3,,]', msg)
+        self.assertRaisesSyntaxError('(a, *b) = [1, 2, 3,,]', msg)
 
-        self.assertRaisesSyntaxError('[a, *b,,] = (1, 2, 3)', "invalid syntax")
-        self.assertRaisesSyntaxError('(a, *b,,) = (1, 2, 3)', "invalid syntax")
-        self.assertRaisesSyntaxError('[a, *b] = (1, 2, 3,,)', "invalid syntax")
-        self.assertRaisesSyntaxError('(a, *b) = (1, 2, 3,,)', "invalid syntax")
+        self.assertRaisesSyntaxError('[a, *b,,] = (1, 2, 3)', msg)
+        self.assertRaisesSyntaxError('(a, *b,,) = (1, 2, 3)', msg)
+        self.assertRaisesSyntaxError('[a, *b] = (1, 2, 3,,)', msg)
+        self.assertRaisesSyntaxError('(a, *b) = (1, 2, 3,,)', msg)
 
     def test_delete_star_fails(self):
         if sys.version_info >= (3,9):

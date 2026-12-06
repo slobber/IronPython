@@ -828,7 +828,7 @@ namespace IronPython.Runtime {
                 return import;
             }
 
-            throw PythonOps.ImportError("cannot find __import__");
+            throw PythonOps.ImportError("__import__ not found");
         }
 
         private static object FindImportFunction(

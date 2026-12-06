@@ -7,18 +7,18 @@
 using System.Collections.Generic;
 
 using IronPython.Runtime;
-using IronPython.Runtime.Operations;
 
 [assembly: PythonModule("_string", typeof(IronPython.Modules.PythonString))]
 namespace IronPython.Modules {
     public static class PythonString {
-        public static void _initialize_template_types() {
-            PythonOps.InitializeTemplateTypes();
-        }
         public static IEnumerable<PythonTuple>/*!*/ formatter_parser([NotNone] string/*!*/ self)
             => NewStringFormatter.GetFormatInfo(self);
 
         public static PythonTuple/*!*/ formatter_field_name_split([NotNone] string/*!*/ self)
             => NewStringFormatter.GetFieldNameInfo(self);
+
+        public static void _initialize_template_types() {
+            // Template and Interpolation types are initialized by the runtime on first use.
+        }
     }
 }

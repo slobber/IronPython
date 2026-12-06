@@ -208,17 +208,12 @@ def generate_suite(tests, failing_tests, skip_tests=[]):
     test_indices = {t: i for i, t in enumerate(all_tests)}
 
     for t in skip_tests:
-        try:
+        if t in test_indices:
             all_tests[test_indices.pop(t)] = None
-        except KeyError:
-            # Historical wrappers may list tests removed from newer CPython versions.
-            pass
 
     for t in failing_tests:
-        try:
+        if t in test_indices:
             all_tests[test_indices.pop(t)] = unittest.expectedFailure(t)
-        except KeyError:
-            pass
 
     return unittest.TestSuite(t for t in all_tests if t is not None)
 

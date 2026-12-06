@@ -7,12 +7,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
@@ -48,7 +50,7 @@ namespace IronPython.Modules {
         public static readonly int daylight;
         public static readonly int timezone;
         public static readonly PythonTuple tzname;
-        public const int _STRUCT_TM_ITEMS = 9;
+        public const int _STRUCT_TM_ITEMS = 11;
 
         [MultiRuntimeAware]
         private static Stopwatch? sw;
@@ -89,6 +91,8 @@ namespace IronPython.Modules {
                 if (index < long.MinValue || index > long.MaxValue) throw PythonOps.OverflowError("timestamp out of range for platform time_t");
                 // values near long.MaxValue round up to 2**63, which is fine since they are outside the DateTime range anyway
                 return (double)index;
+            } else if (Converter.TryConvertToDouble(obj!, out double converted)) {
+                seconds = converted;
             } else {
                 throw PythonOps.TypeError("'{0}' object cannot be interpreted as an integer", PythonOps.GetPythonTypeName(obj));
             }
@@ -125,11 +129,28 @@ namespace IronPython.Modules {
         private static string AscTimeFormat(DateTime dt)
             => $"{dt.ToString("ddd MMM", CultureInfo.InvariantCulture)} {dt.Day,2} {dt.ToString("HH:mm:ss", CultureInfo.InvariantCulture)} {dt.Year}";
 
+        private static string AscTimeFormat(TimeTuple value) {
+            DateTimeFormatInfo format = DateTimeFormatInfo.InvariantInfo;
+            string dayName = format.AbbreviatedDayNames[
+                (value.DayOfWeek + 1) % 7];
+            string monthName = format.AbbreviatedMonthNames[value.Month - 1];
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{0} {1} {2,2} {3:D2}:{4:D2}:{5:D2} {6}",
+                dayName,
+                monthName,
+                value.Day,
+                value.Hour,
+                value.Minute,
+                value.Second,
+                value.Year);
+        }
+
         public static string asctime(CodeContext/*!*/ context)
             => AscTimeFormat(DateTime.Now);
 
         public static string asctime(CodeContext/*!*/ context, [NotNone] PythonTuple time)
-            => AscTimeFormat(GetDateTimeFromTuple(time, out _));
+            => AscTimeFormat(TimeTuple.FromTuple(time));
 
         public static double clock() {
             InitStopWatch();
@@ -139,16 +160,64 @@ namespace IronPython.Modules {
         public static double perf_counter() => clock();
 
         public static BigInteger perf_counter_ns()
-            => (BigInteger)Stopwatch.GetTimestamp() * 1_000_000_000 / Stopwatch.Frequency;
+            => (BigInteger)Stopwatch.GetTimestamp()
+                * 1_000_000_000
+                / Stopwatch.Frequency;
 
         public static double process_time() => Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds;
 
         public static BigInteger process_time_ns()
-            => (BigInteger)(Process.GetCurrentProcess().TotalProcessorTime.Ticks * 100);
+            => (BigInteger)(
+                Process.GetCurrentProcess().TotalProcessorTime.Ticks
+                * 100);
 
-        public static double thread_time() => process_time();
+        public static double thread_time() => GetThreadProcessorTimeTicks() / ticksPerSecond;
 
-        public static BigInteger thread_time_ns() => process_time_ns();
+        public static BigInteger thread_time_ns() => (BigInteger)GetThreadProcessorTimeTicks() * 100;
+
+        private static long GetThreadProcessorTimeTicks() {
+            if (OperatingSystem.IsWindows()) {
+                if (!GetThreadTimes(GetCurrentThread(), out _, out _, out FileTime kernel, out FileTime user)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                return checked((long)(kernel.Value + user.Value));
+            }
+
+            int clockId = OperatingSystem.IsMacOS() ? 16 : 3;
+            if (ClockGetTime(clockId, out Timespec value) != 0) {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            return checked(value.Seconds * TimeSpan.TicksPerSecond + value.Nanoseconds / 100);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private readonly struct FileTime {
+            private readonly uint low;
+            private readonly uint high;
+
+            internal ulong Value => ((ulong)high << 32) | low;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private readonly struct Timespec {
+            internal readonly long Seconds;
+            internal readonly long Nanoseconds;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentThread();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetThreadTimes(
+            IntPtr thread,
+            out FileTime creationTime,
+            out FileTime exitTime,
+            out FileTime kernelTime,
+            out FileTime userTime);
+
+        [DllImport("libc", EntryPoint = "clock_gettime", SetLastError = true)]
+        private static extern int ClockGetTime(int clockId, out Timespec value);
 
         public static string ctime(CodeContext/*!*/ context)
             => asctime(context, localtime());
@@ -165,26 +234,29 @@ namespace IronPython.Modules {
                     return new SimpleNamespace(new Dictionary<string, object?> { { "adjustable", false }, { "implementation", "Stopwatch.ElapsedTicks" }, { "monotonic", true }, { "resolution", 1e-7 } });
                 case "process_time":
                     return new SimpleNamespace(new Dictionary<string, object?> { { "adjustable", false }, { "implementation", "Process.TotalProcessorTime" }, { "monotonic", true }, { "resolution", 1e-7 } });
-                case "perf_counter_ns":
-                    return new SimpleNamespace(new Dictionary<string, object?> { { "adjustable", false }, { "implementation", "Stopwatch.GetTimestamp" }, { "monotonic", true }, { "resolution", 1 } });
-                case "process_time_ns":
                 case "thread_time":
-                case "thread_time_ns":
-                    return new SimpleNamespace(new Dictionary<string, object?> { { "adjustable", false }, { "implementation", "Process.TotalProcessorTime" }, { "monotonic", true }, { "resolution", 100 } });
+                    return new SimpleNamespace(new Dictionary<string, object?> { { "adjustable", false }, { "implementation", "Thread.TotalProcessorTime" }, { "monotonic", true }, { "resolution", 1e-7 } });
                 case "clock":
                     PythonOps.Warn(context, PythonExceptions.DeprecationWarning, "time.clock has been deprecated in Python 3.3 and will be removed from Python 3.8: use time.perf_counter or time.process_time instead");
                     return new SimpleNamespace(new Dictionary<string, object?> { { "adjustable", false }, { "implementation", "Stopwatch.ElapsedTicks" }, { "monotonic", true }, { "resolution", 1e-7 } });
                 case "time":
-                case "time_ns":
                     return new SimpleNamespace(new Dictionary<string, object?> { { "adjustable", true }, { "implementation", "DateTime.Now" }, { "monotonic", false }, { "resolution", 0.015625 } });
                 default:
                     throw PythonOps.ValueError("unknown clock");
             }
         }
 
-        public static void sleep(double tm) {
+        public static void sleep([NotNone] object seconds) {
+            double tm;
+            try {
+                tm = Converter.ConvertToDouble(seconds);
+            } catch (TypeErrorException) {
+                throw PythonOps.TypeError(
+                    "'{0}' object cannot be interpreted as a real number",
+                    PythonOps.GetPythonTypeName(seconds));
+            }
             if (tm < 0) throw PythonOps.ValueError("sleep length must be non-negative");
-            Thread.Sleep((int)(tm * 1000));
+            Thread.Sleep(TimeSpan.FromSeconds(tm));
         }
 
         public static double monotonic()
@@ -205,7 +277,15 @@ namespace IronPython.Modules {
 
         public static PythonTuple localtime(object? seconds) {
             DateTime utc = seconds is null ? DateTime.UtcNow : TimestampToUtcDateTime(seconds);
-            return GetDateTimeTuple(UtcToLocalDateTime(utc), TimeZoneInfo.Local.IsDaylightSavingTime(utc));
+            DateTime local = UtcToLocalDateTime(utc);
+            TimeZoneInfo zone = TimeZoneInfo.Local;
+            return GetDateTimeTuple(
+                local,
+                zone.IsDaylightSavingTime(utc),
+                zone.IsDaylightSavingTime(local)
+                    ? zone.DaylightName
+                    : zone.StandardName,
+                (int)zone.GetUtcOffset(local).TotalSeconds);
         }
 
         public static PythonTuple gmtime()
@@ -213,7 +293,7 @@ namespace IronPython.Modules {
 
         public static PythonTuple gmtime(object? seconds) {
             DateTime dt = seconds is null ? DateTime.UtcNow : TimestampToUtcDateTime(seconds);
-            return GetDateTimeTuple(dt, false);
+            return GetDateTimeTuple(dt, false, "UTC", 0);
         }
 
         public static double mktime(CodeContext/*!*/ context, [NotNone] PythonTuple localTime) {
@@ -242,7 +322,14 @@ namespace IronPython.Modules {
         }
 
         public static string strftime(CodeContext/*!*/ context, [NotNone] string format, [NotNone] PythonTuple dateTime) {
-            return strftime(context, format, GetDateTimeFromTuple(dateTime, out _), null, TimeZoneInfo.Local, errorOnF: true);
+            TimeTuple value = TimeTuple.FromTuple(dateTime);
+            TimeZoneInfo zone = string.Equals(
+                value.Zone,
+                "UTC",
+                StringComparison.OrdinalIgnoreCase)
+                ? TimeZoneInfo.Utc
+                : TimeZoneInfo.Local;
+            return Strftime(context, format, value, zone);
         }
 
         public static object? strptime(CodeContext/*!*/ context, [NotNone] string @string) {
@@ -266,7 +353,6 @@ namespace IronPython.Modules {
             DateTime first = new DateTime(dt.Year, 1, 1);
             int weekOneSunday = (7 - (int)first.DayOfWeek) % 7;
             int dayOffset = (8 - (int)first.DayOfWeek) % 7;
-            var now = DateTime.Now;
 
             foreach (FormatInfo formatInfo in formatInfoList) {
                 switch (formatInfo.Type) {
@@ -281,6 +367,9 @@ namespace IronPython.Modules {
                             case "j":
                                 res.Append(dt.DayOfYear.ToString("D03"));
                                 break;
+                            case "e":
+                                res.Append(dt.Day.ToString().PadLeft(2));
+                                break;
                             case "U":
                                 // week of year (sunday first day, 0-53), all days before Sunday are 0
                                 res.Append(((dt.DayOfYear + 6 - weekOneSunday) / 7).ToString("D02"));
@@ -294,12 +383,12 @@ namespace IronPython.Modules {
                                 break;
                             case "z":
                                 if (tzinfo is null) break;
-                                var offset = tzinfo.GetUtcOffset(now);
+                                var offset = tzinfo.GetUtcOffset(dt);
                                 res.Append(((offset < TimeSpan.Zero) ? "-" : "+") + offset.ToString("hhmm"));
                                 break;
                             case "Z":
                                 if (tzinfo is null) break;
-                                res.Append(tzinfo.IsDaylightSavingTime(now) ? tzinfo.DaylightName : tzinfo.StandardName);
+                                res.Append(tzinfo.IsDaylightSavingTime(dt) ? tzinfo.DaylightName : tzinfo.StandardName);
                                 break;
                             default: throw new InvalidOperationException();
                         }
@@ -307,6 +396,234 @@ namespace IronPython.Modules {
                 }
             }
             return res.ToString();
+        }
+
+        private static string Strftime(
+            CodeContext context,
+            string format,
+            TimeTuple value,
+            TimeZoneInfo zone) {
+            var result = new StringBuilder(format.Length);
+            DateTimeFormatInfo names = PythonLocale
+                .GetLocaleInfo(context)
+                .Time
+                .DateTimeFormat;
+            int dayOfWeek = value.DayOfWeek;
+            int dayOfYear = value.DayOfYear == 0
+                ? 1
+                : value.DayOfYear;
+
+            for (int i = 0; i < format.Length; i++) {
+                char current = format[i];
+                if (current != '%') {
+                    result.Append(current);
+                    continue;
+                }
+                if (++i == format.Length) {
+                    throw PythonOps.ValueError("Invalid format string");
+                }
+
+                char directive = format[i];
+                if (directive is 'E' or 'O') {
+                    if (++i == format.Length) {
+                        throw PythonOps.ValueError("Invalid format string");
+                    }
+                    directive = format[i];
+                }
+
+                switch (directive) {
+                    case '%': result.Append('%'); break;
+                    case 'a':
+                        result.Append(names.AbbreviatedDayNames[(dayOfWeek + 1) % 7]);
+                        break;
+                    case 'A':
+                        result.Append(names.DayNames[(dayOfWeek + 1) % 7]);
+                        break;
+                    case 'b':
+                        result.Append(names.AbbreviatedMonthNames[value.Month - 1]);
+                        break;
+                    case 'B':
+                        result.Append(names.MonthNames[value.Month - 1]);
+                        break;
+                    case 'c':
+                        result.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0} {1} {2,2} {3:D2}:{4:D2}:{5:D2} {6}",
+                            names.AbbreviatedDayNames[(dayOfWeek + 1) % 7],
+                            names.AbbreviatedMonthNames[value.Month - 1],
+                            value.Day,
+                            value.Hour,
+                            value.Minute,
+                            value.Second,
+                            value.Year);
+                        break;
+                    case 'd':
+                        result.Append(value.Day.ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    case 'D':
+                        result.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0:D2}/{1:D2}/{2:D2}",
+                            value.Month,
+                            value.Day,
+                            NormalizeTwoDigitYear(value.Year));
+                        break;
+                    case 'e':
+                        result.Append(value.Day.ToString(CultureInfo.InvariantCulture).PadLeft(2));
+                        break;
+                    case 'F':
+                        result.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0:D4}-{1:D2}-{2:D2}",
+                            value.Year,
+                            value.Month,
+                            value.Day);
+                        break;
+                    case 'H':
+                        result.Append(value.Hour.ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    case 'I': {
+                        int hour = value.Hour % 12;
+                        result.Append((hour == 0 ? 12 : hour).ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    }
+                    case 'j':
+                        result.Append(dayOfYear.ToString("D03", CultureInfo.InvariantCulture));
+                        break;
+                    case 'm':
+                        result.Append(value.Month.ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    case 'M':
+                        result.Append(value.Minute.ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    case 'n': result.Append('\n'); break;
+                    case 'p':
+                        result.Append(value.Hour < 12
+                            ? names.AMDesignator
+                            : names.PMDesignator);
+                        break;
+                    case 'r':
+                        result.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0:D2}:{1:D2}:{2:D2} {3}",
+                            value.Hour % 12 == 0 ? 12 : value.Hour % 12,
+                            value.Minute,
+                            value.Second,
+                            value.Hour < 12
+                                ? names.AMDesignator
+                                : names.PMDesignator);
+                        break;
+                    case 'S':
+                        result.Append(value.Second.ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    case 't': result.Append('\t'); break;
+                    case 'T':
+                        result.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0:D2}:{1:D2}:{2:D2}",
+                            value.Hour,
+                            value.Minute,
+                            value.Second);
+                        break;
+                    case 'U': {
+                        int firstSunday = (7 - (CivilDate.DayOfWeek(value.Year, 1, 1) + 1) % 7) % 7;
+                        result.Append(((dayOfYear + 6 - firstSunday) / 7)
+                            .ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    }
+                    case 'w':
+                        result.Append(
+                            ((value.DayOfWeek + 1) % 7)
+                                .ToString(CultureInfo.InvariantCulture));
+                        break;
+                    case 'u':
+                        result.Append(
+                            (value.DayOfWeek + 1)
+                                .ToString(CultureInfo.InvariantCulture));
+                        break;
+                    case 'W': {
+                        int firstMonday = (7 - DayOfWeekOfFirstDay(value.Year)) % 7;
+                        result.Append(((dayOfYear + 6 - firstMonday) / 7)
+                            .ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    }
+                    case 'x':
+                        result.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0:D2}/{1:D2}/{2:D2}",
+                            value.Month,
+                            value.Day,
+                            NormalizeTwoDigitYear(value.Year));
+                        break;
+                    case 'X':
+                        result.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0:D2}:{1:D2}:{2:D2}",
+                            value.Hour,
+                            value.Minute,
+                            value.Second);
+                        break;
+                    case 'G':
+                        result.Append(ISOWeek.GetYear(
+                            new DateTime(value.Year, value.Month, value.Day))
+                            .ToString(CultureInfo.InvariantCulture));
+                        break;
+                    case 'V':
+                        result.Append(ISOWeek.GetWeekOfYear(
+                            new DateTime(value.Year, value.Month, value.Day))
+                            .ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    case 'y':
+                        result.Append(NormalizeTwoDigitYear(value.Year)
+                            .ToString("D2", CultureInfo.InvariantCulture));
+                        break;
+                    case 'Y':
+                        result.Append(FormatYear(value.Year, zeroPadToFour: true));
+                        break;
+                    case 'z': {
+                        int offset = value.Gmtoff
+                            ?? (int)zone.BaseUtcOffset.TotalSeconds;
+                        char sign = offset < 0 ? '-' : '+';
+                        offset = Math.Abs(offset);
+                        result.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0}{1:D2}{2:D2}",
+                            sign,
+                            offset / 3600,
+                            offset / 60 % 60);
+                        break;
+                    }
+                    case 'Z':
+                        result.Append(value.Zone
+                            ?? (zone.IsDaylightSavingTime(DateTime.Now)
+                                ? zone.DaylightName
+                                : zone.StandardName));
+                        break;
+                    default:
+                        throw PythonOps.ValueError("Invalid format string");
+                }
+            }
+
+            return result.ToString();
+
+            static int NormalizeTwoDigitYear(int year)
+                => Math.Abs(year % 100);
+        }
+
+        private static int DayOfWeekOfFirstDay(int year)
+            => CivilDate.DayOfWeek(year, 1, 1);
+
+        private static string FormatYear(int year, bool zeroPadToFour) {
+            string digits = Math.Abs((long)year)
+                .ToString(CultureInfo.InvariantCulture);
+            if (!zeroPadToFour) {
+                return year < 0 ? "-" + digits : digits;
+            }
+
+            int padding = Math.Max(0, 4 - digits.Length - (year < 0 ? 1 : 0));
+            return (year < 0 ? "-" : string.Empty)
+                + new string('0', padding)
+                + digits;
         }
 
         private static DateTime TimestampToUtcDateTime(object seconds)
@@ -424,16 +741,31 @@ namespace IronPython.Modules {
                     if (i + 1 == format.Length) throw PythonOps.ValueError("Invalid format string");
 
                     switch (format[++i]) {
-                        case '\0': throw PythonOps.ValueError("embedded null character");
                         case 'a': newFormat.Add(new FormatInfo("ddd")); break;
                         case 'A': newFormat.Add(new FormatInfo("dddd")); break;
                         case 'b': newFormat.Add(new FormatInfo("MMM")); break;
                         case 'B': newFormat.Add(new FormatInfo("MMMM")); break;
                         case 'O':
-                            if (i + 1 < format.Length && (format[i + 1] == 'b' || format[i + 1] == 'B')) {
-                                newFormat.Add(new FormatInfo(format[++i] == 'b' ? "MMM" : "MMMM"));
-                            } else {
+                            if (i + 1 == format.Length) {
                                 throw PythonOps.ValueError("Invalid format string");
+                            }
+                            switch (format[++i]) {
+                                case 'b': newFormat.Add(new FormatInfo("MMM")); break;
+                                case 'B': newFormat.Add(new FormatInfo("MMMM")); break;
+                                case 'c':
+                                    AddDate(newFormat);
+                                    newFormat.Add(new FormatInfo(FormatInfoType.UserText, " "));
+                                    AddTime(newFormat);
+                                    break;
+                                case 'd': newFormat.Add(new FormatInfo("dd")); break;
+                                case 'H': newFormat.Add(new FormatInfo("HH")); break;
+                                case 'I': newFormat.Add(new FormatInfo("hh")); break;
+                                case 'm': newFormat.Add(new FormatInfo("MM")); break;
+                                case 'M': newFormat.Add(new FormatInfo("mm")); break;
+                                case 'S': newFormat.Add(new FormatInfo("ss")); break;
+                                case 'w': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "w")); break;
+                                case 'y': newFormat.Add(new FormatInfo("yy")); break;
+                                default: throw PythonOps.ValueError("Invalid format string");
                             }
                             break;
                         case 'c':
@@ -442,12 +774,37 @@ namespace IronPython.Modules {
                             AddTime(newFormat);
                             break;
                         case 'd': newFormat.Add(new FormatInfo("dd")); break;
+                        case 'D':
+                            newFormat.Add(new FormatInfo("MM"));
+                            newFormat.Add(new FormatInfo(FormatInfoType.UserText, "/"));
+                            newFormat.Add(new FormatInfo("dd"));
+                            newFormat.Add(new FormatInfo(FormatInfoType.UserText, "/"));
+                            newFormat.Add(new FormatInfo("yy"));
+                            break;
+                        case 'e': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "e")); break;
+                        case 'F':
+                            newFormat.Add(new FormatInfo("yyyy"));
+                            newFormat.Add(new FormatInfo(FormatInfoType.UserText, "-"));
+                            newFormat.Add(new FormatInfo("MM"));
+                            newFormat.Add(new FormatInfo(FormatInfoType.UserText, "-"));
+                            newFormat.Add(new FormatInfo("dd"));
+                            break;
                         case 'H': newFormat.Add(new FormatInfo("HH")); break;
                         case 'I': newFormat.Add(new FormatInfo("hh")); break;
                         case 'm': newFormat.Add(new FormatInfo("MM")); break;
                         case 'M': newFormat.Add(new FormatInfo("mm")); break;
+                        case 'n': newFormat.Add(new FormatInfo(FormatInfoType.UserText, "\n")); break;
                         case 'p': newFormat.Add(new FormatInfo("tt")); break;
+                        case 'r':
+                            AddTime(newFormat);
+                            newFormat.Add(new FormatInfo(FormatInfoType.UserText, " "));
+                            newFormat.Add(new FormatInfo("tt"));
+                            break;
                         case 'S': newFormat.Add(new FormatInfo("ss")); break;
+                        case 't': newFormat.Add(new FormatInfo(FormatInfoType.UserText, "\t")); break;
+                        case 'T':
+                            AddTime(newFormat);
+                            break;
                         case 'x': AddDate(newFormat); break;
                         case 'X': AddTime(newFormat); break;
                         case 'y': newFormat.Add(new FormatInfo("yy")); break;
@@ -460,6 +817,9 @@ namespace IronPython.Modules {
                         case 'W': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "W")); break; // week number (Monday-based)
                         case 'U': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "U")); break; // week number (Sunday-based)
                         case 'w': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "w")); break; // weekday number
+                        case 'u': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "u")); break; // weekday number (Monday=1)
+                        case 'G': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "G")); break; // ISO year
+                        case 'V': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "V")); break; // ISO week
                         case 'z': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "z")); break; // UTC offset
                         case 'Z': newFormat.Add(new FormatInfo(FormatInfoType.CustomFormat, "Z")); break; // time zone name
 
@@ -467,7 +827,6 @@ namespace IronPython.Modules {
                             throw PythonOps.ValueError("Invalid format string");
                     }
                 } else {
-                    if (ch == '\0') throw PythonOps.ValueError("embedded null character");
                     if (newFormat.Count == 0 || newFormat[newFormat.Count - 1].Type != FormatInfoType.UserText)
                         newFormat.Add(new FormatInfo(FormatInfoType.UserText, ch.ToString()));
                     else
@@ -509,8 +868,23 @@ namespace IronPython.Modules {
             return new struct_time(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second, Weekday(dayOfWeek ?? dt.DayOfWeek), dt.DayOfYear, last);
         }
 
-        internal static struct_time GetDateTimeTuple(DateTime dt, bool dstMode) {
-            return new struct_time(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second, Weekday(dt), dt.DayOfYear, dstMode ? 1 : 0);
+        internal static struct_time GetDateTimeTuple(
+            DateTime dt,
+            bool dstMode,
+            string? zone = null,
+            int gmtoff = 0) {
+            return new struct_time(
+                dt.Year,
+                dt.Month,
+                dt.Day,
+                dt.Hour,
+                dt.Minute,
+                dt.Second,
+                Weekday(dt),
+                dt.DayOfYear,
+                dstMode ? 1 : 0,
+                zone,
+                gmtoff);
         }
 
         private static int ToInt32(object? o)
@@ -529,9 +903,9 @@ namespace IronPython.Modules {
             ToInt32(t[DayOfYearIndex]); // validate
             isDst = ToInt32(t[IsDaylightSavingsIndex]);
 
-            if (year < DateTime.MinValue.Year) throw PythonOps.ValueError("year is too low");
-            if (year > DateTime.MaxValue.Year) throw PythonOps.ValueError("year is too high");
-            if (weekday < 0 || weekday >= 7) throw PythonOps.ValueError("day of week is outside of 0-6 range");
+            if (year < DateTime.MinValue.Year) throw PythonOps.OverflowError("year is too low");
+            if (year > DateTime.MaxValue.Year) throw PythonOps.OverflowError("year is too high");
+            if (weekday < -1 || weekday >= 7) throw PythonOps.ValueError("day of week is outside of 0-6 range");
 
             if (month == 0) month = 1;
             if (day == 0) day = 1;
@@ -550,6 +924,18 @@ namespace IronPython.Modules {
         [PythonType]
         public class struct_time : PythonTuple {
             private static readonly PythonType _StructTimeType = DynamicHelpers.GetPythonTypeFromType(typeof(struct_time));
+            public static readonly PythonTuple __match_args__ = PythonTuple.MakeTuple(
+                "tm_year",
+                "tm_mon",
+                "tm_mday",
+                "tm_hour",
+                "tm_min",
+                "tm_sec",
+                "tm_wday",
+                "tm_yday",
+                "tm_isdst");
+            private readonly string? _tmZone;
+            private readonly object? _tmGmtoff;
 
             public object? tm_year => _data[0];
             public object? tm_mon => _data[1];
@@ -560,17 +946,66 @@ namespace IronPython.Modules {
             public object? tm_wday => _data[6];
             public object? tm_yday => _data[7];
             public object? tm_isdst => _data[8];
+            public object? tm_zone {
+                get => _tmZone;
+                set => throw PythonOps.UnsetableProperty();
+            }
 
-            public int n_fields => _data.Length;
-            public int n_sequence_fields => _data.Length;
-            public int n_unnamed_fields => 0;
+            public object? tm_gmtoff {
+                get => _tmGmtoff;
+                set => throw PythonOps.UnsetableProperty();
+            }
 
-            internal struct_time(int year, int month, int day, int hour, int minute, int second, int dayOfWeek, int dayOfYear, int isDst)
+            public static int n_fields => 11;
+            public static int n_sequence_fields => 9;
+            public static int n_unnamed_fields => 0;
+
+            internal struct_time(
+                int year,
+                int month,
+                int day,
+                int hour,
+                int minute,
+                int second,
+                int dayOfWeek,
+                int dayOfYear,
+                int isDst,
+                string? tmZone = null,
+                object? tmGmtoff = null)
                 : base(new object[] { year, month, day, hour, minute, second, dayOfWeek, dayOfYear, isDst }) {
+                _tmZone = tmZone;
+                _tmGmtoff = tmGmtoff;
             }
 
             internal struct_time(PythonTuple sequence)
-                : base(DefaultContext.Default, sequence) {
+                : this(
+                    sequence,
+                    sequence.Count >= 10
+                        ? sequence[9] is char zoneChar
+                            ? zoneChar.ToString()
+                            : sequence[9] as string
+                        : null,
+                    sequence.Count == 11 ? sequence[10] : null) {
+            }
+
+            private struct_time(
+                PythonTuple sequence,
+                string? zone,
+                object? gmtoff)
+                : base(
+                    new object?[] {
+                        sequence[0],
+                        sequence[1],
+                        sequence[2],
+                        sequence[3],
+                        sequence[4],
+                        sequence[5],
+                        sequence[6],
+                        sequence[7],
+                        sequence[8]
+                    }) {
+                _tmZone = zone;
+                _tmGmtoff = gmtoff;
             }
 
             public static struct_time __new__(CodeContext context, [NotNone] PythonType cls, int year, int month, int day, int hour, int minute, int second, int dayOfWeek, int dayOfYear, int isDst) {
@@ -584,8 +1019,11 @@ namespace IronPython.Modules {
             }
 
             public static struct_time __new__(CodeContext context, [NotNone] PythonType cls, [NotNone] PythonTuple sequence) {
-                if (sequence.__len__() != 9) {
-                    throw PythonOps.TypeError("time.struct_time() takes a 9-sequence ({0}-sequence given)", sequence.__len__());
+                int count = sequence.__len__();
+                if (count < 9 || count > 11) {
+                    throw PythonOps.TypeError(
+                        "time.struct_time() takes a 9 to 11-sequence ({0}-sequence given)",
+                        count);
                 }
                 if (cls == _StructTimeType) {
                     return new struct_time(sequence);
@@ -596,12 +1034,153 @@ namespace IronPython.Modules {
                 throw PythonOps.TypeError("{0} is not a subclass of time.struct_time", cls);
             }
 
+            public static struct_time __new__(
+                CodeContext context,
+                [NotNone] PythonType cls,
+                [NotNone] PythonTuple sequence,
+                [NotNone] PythonDictionary dict) {
+                int count = sequence.__len__();
+                if (count < 9 || count > 11) {
+                    throw PythonOps.TypeError(
+                        "time.struct_time() takes a 9 to 11-sequence ({0}-sequence given)",
+                        count);
+                }
+
+                string? zone = count >= 10
+                    ? sequence[9] is char zoneChar
+                        ? zoneChar.ToString()
+                        : sequence[9] as string
+                    : null;
+                object? gmtoff = count == 11 ? sequence[10] : null;
+                if (dict is not null) {
+                    foreach (object keyObject in dict.Keys) {
+                        string? key = keyObject as string;
+                        if (key is null
+                            || key is not ("tm_zone" or "tm_gmtoff")
+                            || key == "tm_zone" && count >= 10
+                            || key == "tm_gmtoff" && count == 11) {
+                            throw PythonOps.TypeError(
+                                "time.struct_time() got duplicate or unexpected field name(s)");
+                        }
+                    }
+                    if (dict.TryGetValue("tm_zone", out object zoneValue)) {
+                        zone = zoneValue as string;
+                    }
+                    if (dict.TryGetValue("tm_gmtoff", out object gmtoffValue)
+                        && gmtoffValue is not null) {
+                        gmtoff = gmtoffValue;
+                    }
+                }
+                if (cls == _StructTimeType) {
+                    return new struct_time(sequence, zone, gmtoff);
+                }
+                if (cls.CreateInstance(context, sequence, dict) is struct_time st) {
+                    return st;
+                }
+                throw PythonOps.TypeError(
+                    "{0} is not a subclass of time.struct_time",
+                    cls);
+            }
+
             public static struct_time __new__(CodeContext context, [NotNone] PythonType cls, [NotNone] IEnumerable sequence) {
-                return __new__(context, cls, PythonTuple.Make(sequence));
+                return __new__(
+                    context,
+                    cls,
+                    PythonTuple.MakeTuple(sequence.Cast<object>().ToArray()));
+            }
+
+            public static struct_time __new__(
+                CodeContext context,
+                [NotNone] PythonType cls,
+                [NotNone] IEnumerable sequence,
+                [NotNone] PythonDictionary dict) {
+                return __new__(
+                    context,
+                    cls,
+                    PythonTuple.MakeTuple(sequence.Cast<object>().ToArray()),
+                    dict);
+            }
+
+            public struct_time __copy__() {
+                return new struct_time(
+                    PythonTuple.MakeTuple(_data),
+                    _tmZone,
+                    _tmGmtoff);
+            }
+
+            public struct_time __deepcopy__(
+                CodeContext context,
+                [NotNone] object memo) {
+                object copy = Importer.ImportModule(context, null, "copy", false, 0);
+                object deepcopy = PythonOps.GetBoundAttr(context, copy, "deepcopy");
+                var values = new object[_data.Length];
+                for (int i = 0; i < values.Length; i++) {
+                    values[i] = PythonCalls.Call(
+                        context,
+                        deepcopy,
+                        _data[i],
+                        memo)!;
+                }
+                string? zone = _tmZone is null
+                    ? null
+                    : PythonCalls.Call(context, deepcopy, _tmZone, memo) as string;
+                return new struct_time(
+                    PythonTuple.MakeTuple(values),
+                    zone,
+                    _tmGmtoff);
+            }
+
+            public struct_time __replace__(
+                CodeContext context,
+                [ParamDictionary] IDictionary<object, object> kwargs) {
+                var values = new object[_data.Length];
+                Array.Copy(_data, values, values.Length);
+                string? zone = _tmZone;
+                object? gmtoff = _tmGmtoff;
+                foreach (object keyObject in kwargs.Keys) {
+                    string? key = keyObject as string;
+                    int index = Array.IndexOf(
+                        new[] {
+                            "tm_year", "tm_mon", "tm_mday", "tm_hour", "tm_min",
+                            "tm_sec", "tm_wday", "tm_yday", "tm_isdst",
+                        },
+                        key);
+                    if (index >= 0) {
+                        values[index] = kwargs[keyObject];
+                    } else if (key == "tm_zone") {
+                        zone = kwargs[keyObject] as string;
+                    } else if (key == "tm_gmtoff") {
+                        gmtoff = kwargs[keyObject];
+                    } else {
+                        throw PythonOps.TypeError(
+                            "unexpected field name '{0}'",
+                            key ?? PythonOps.Repr(context, keyObject));
+                    }
+                }
+                return new struct_time(
+                    PythonTuple.MakeTuple(values),
+                    zone,
+                    gmtoff);
             }
 
             public PythonTuple __reduce__() {
-                return PythonTuple.MakeTuple(_StructTimeType, PythonTuple.MakeTuple(tm_year, tm_mon, tm_mday, tm_hour, tm_min, tm_sec, tm_wday, tm_yday, tm_isdst));
+                var sequence = PythonTuple.MakeTuple(
+                    tm_year,
+                    tm_mon,
+                    tm_mday,
+                    tm_hour,
+                    tm_min,
+                    tm_sec,
+                    tm_wday,
+                    tm_yday,
+                    tm_isdst);
+                var state = new PythonDictionary {
+                    ["tm_zone"] = _tmZone,
+                    ["tm_gmtoff"] = _tmGmtoff
+                };
+                return PythonTuple.MakeTuple(
+                    _StructTimeType,
+                    PythonTuple.MakeTuple(sequence, state));
             }
 
             public static object __getnewargs__(CodeContext context, int year, int month, int day, int hour, int minute, int second, int dayOfWeek, int dayOfYear, int isDst) {

@@ -162,6 +162,13 @@ namespace IronPython.Runtime.Binding {
                     break;
                 case TypeCode.String:
                     break;
+                case TypeCode.DateTime:
+                    res = new DynamicMetaObject(
+                        Ast.Call(
+                            typeof(DateTimeOps).GetMethod(nameof(DateTimeOps.FromPythonDateTime))!,
+                            AstUtils.Convert(self.Expression, typeof(object))),
+                        self.Restrictions);
+                    break;
                 case TypeCode.Object:
                     // !!! Deferral?
                     Type fromType = CompilerHelpers.GetType(self.Value);

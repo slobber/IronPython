@@ -94,7 +94,7 @@ class SysGetFrameTest(IronPythonTestCase):
         # When `exec`-ed with no explicit namespace, locals() replaces dict from __prepare__
         l = no_dunder(locals())
         exec(Y.classcode)
-        self.assertEqual(no_dunder(locals()), l | {'classcode', 'defined'})
+        self.assertEqual(no_dunder(locals()), l)
 
     def test_getframe(self):
         # This test requires -X:FullFrames, run it in separate instance of IronPython.

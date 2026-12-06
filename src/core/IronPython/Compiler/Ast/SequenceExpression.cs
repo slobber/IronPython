@@ -140,6 +140,13 @@ namespace IronPython.Compiler.Ast {
         internal override string? CheckAssign() {
             var starCount = 0;
             foreach (var item in Items) {
+                if (item is UnaryExpression
+                    or BinaryExpression
+                    or ConditionalExpression
+                    or OrExpression
+                    or AndExpression) {
+                    return "cannot assign to expression";
+                }
                 if (item.CheckAssign() is { } checkAssign) {
                     // we don't return the same message here as CPython doesn't seem to either, 
                     // for example ((yield a), 2,3) = (2,3,4) gives a different error than
@@ -148,7 +155,7 @@ namespace IronPython.Compiler.Ast {
                 }
 
                 if (item is StarredExpression && ++starCount > 1) {
-                    return "two starred expressions in assignment";
+                    return "multiple starred expressions in assignment";
                 }
             }
 
@@ -162,7 +169,7 @@ namespace IronPython.Compiler.Ast {
         internal override string? CheckDelete() => null;
 
         internal override string CheckAugmentedAssign()
-            => CheckAssign() ?? "illegal expression for augmented assignment";
+            => $"'{NodeName}' is an illegal expression for augmented assignment";
 
         private static bool IsComplexAssignment(Expression expr) => !(expr is NameExpression);
 

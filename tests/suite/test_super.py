@@ -11,7 +11,7 @@
 
 import sys
 import warnings
-from test.support import check_warnings
+from test.support.warnings_helper import check_warnings
 
 from iptest import IronPythonTestCase, is_cli, run_test
 
@@ -93,7 +93,7 @@ class SuperTest(IronPythonTestCase):
         # Test that a metaclass implemented as a function sets __class__ at a proper moment.
         def makeclass(name, bases, attrs):
             attrNames = set(attrs.keys())
-            self.assertRaisesMessage(NameError, "free variable '__class__' referenced before assignment in enclosing scope", attrs['getclass'], None)
+            self.assertRaisesMessage(NameError, "cannot access free variable '__class__' where it is not associated with a value in enclosing scope", attrs['getclass'], None)
             if (is_cli or sys.version_info >= (3, 6)):
                 self.assertIn('__classcell__', attrNames)
 
@@ -102,7 +102,7 @@ class SuperTest(IronPythonTestCase):
             if (is_cli or sys.version_info >= (3, 6)):
                 self.assertEqual(t.getclass(None), t) # __class__ is set right after the type is created
             else: # CPython 3.5-
-                self.assertRaisesMessage(NameError, "free variable '__class__' referenced before assignment in enclosing scope", attrs['getclass'], None)
+                self.assertRaisesMessage(NameError, "cannot access free variable '__class__' where it is not associated with a value in enclosing scope", attrs['getclass'], None)
 
             t.some_data = True
             self.assertEqual(set(attrs.keys()), attrNames) # set of attrs is not modified by type creation

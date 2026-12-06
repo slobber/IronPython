@@ -19,6 +19,16 @@ def load_tests(loader, standard_tests, pattern):
     if is_ironpython:
         failing_tests = [
             test_yield_from.TestPEP380Operation('test_broken_getattr_handling'), # TODO: figure out
+            test_yield_from.TestPEP380Operation('test_delegator_is_visible_to_debugger'), # CPython bytecode f_lasti
+            # IronPython 3.4 generator close/throw propagation differs from
+            # CPython's PEP 342 edge-case state machine.
+            test_yield_from.TestInterestingEdgeCases('test_close_and_throw_raise_base_exception'),
+            test_yield_from.TestInterestingEdgeCases('test_close_and_throw_raise_exception'),
+            test_yield_from.TestInterestingEdgeCases('test_close_and_throw_raise_generator_exit'),
+            test_yield_from.TestInterestingEdgeCases('test_close_and_throw_raise_stop_iteration'),
+            test_yield_from.TestInterestingEdgeCases('test_close_and_throw_return'),
+            test_yield_from.TestInterestingEdgeCases('test_close_and_throw_work'),
+            test_yield_from.TestInterestingEdgeCases('test_close_and_throw_yield'),
         ]
 
         skip_tests = []

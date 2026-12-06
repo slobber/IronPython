@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.MemoryMappedFiles;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -35,6 +36,50 @@ namespace IronPython.Hosting {
         private new PythonConsoleOptions Options => (PythonConsoleOptions)base.Options;
 
         public PythonCommandLine() {
+            string? runtimeLib = FindBootstrapLib(AppContext.BaseDirectory)
+                ?? FindBootstrapLib(Directory.GetCurrentDirectory());
+            if (runtimeLib is not null) {
+                string currentPath = Environment.GetEnvironmentVariable(
+                    "IRONPYTHONPATH") ?? "";
+                if (!currentPath.Split(Path.PathSeparator).Contains(
+                        runtimeLib,
+                        StringComparer.OrdinalIgnoreCase)) {
+                    Environment.SetEnvironmentVariable(
+                        "IRONPYTHONPATH",
+                        string.IsNullOrEmpty(currentPath)
+                            ? runtimeLib
+                            : runtimeLib + Path.PathSeparator + currentPath);
+                }
+            }
+
+            static string? FindBootstrapLib(string start) {
+                DirectoryInfo? directory = new(start);
+                for (int depth = 0; directory is not null && depth < 12; depth++) {
+                    string candidate = Path.Combine(directory.FullName, "lib");
+                    if (File.Exists(Path.Combine(candidate, "site.py"))
+                        && File.Exists(Path.Combine(
+                            candidate,
+                            "encodings",
+                            "__init__.py"))) {
+                        return candidate;
+                    }
+                    candidate = Path.Combine(
+                        directory.FullName,
+                        "src",
+                        "core",
+                        "IronPython.StdLib",
+                        "lib");
+                    if (File.Exists(Path.Combine(candidate, "site.py"))
+                        && File.Exists(Path.Combine(
+                            candidate,
+                            "encodings",
+                            "__init__.py"))) {
+                        return candidate;
+                    }
+                    directory = directory.Parent;
+                }
+                return null;
+            }
         }
 
         protected override string? Logo => PythonContext.PythonOptions.Quiet ? null : GetLogoDisplay();
@@ -156,7 +201,6 @@ namespace IronPython.Hosting {
             InitializePath(ref pathIndex);
             InitializeEnvironmentVariables();
             InitializeModules();
-            InitializeExtensionDLLs();
 
             // ensure the warnings module loads
             var warnOptions = PythonContext.GetSystemStateValue("warnoptions") as PythonList;
@@ -165,6 +209,7 @@ namespace IronPython.Hosting {
             }
 
             ImportSite();
+            InitializeExtensionDLLs();
 
             // Equivalent to -i command line option
             // Check if IRONPYTHONINSPECT was set before execution
@@ -183,10 +228,17 @@ namespace IronPython.Hosting {
                     Options.FileName = "<stdin>";
                 } else {
                     if (Directory.Exists(Options.FileName)) {
-                        Options.FileName = Path.Combine(Options.FileName, "__main__.py");
+                        string mainSource = Path.Combine(Options.FileName, "__main__.py");
+                        Options.FileName = File.Exists(mainSource)
+                            ? mainSource
+                            : Path.ChangeExtension(mainSource, ".pyc");
                     }
 
-                    if (!File.Exists(Options.FileName)) {
+                    bool isZipPath = Options.FileName.Contains(
+                        ".zip" + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase)
+                        || Options.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+                    if (!File.Exists(Options.FileName) && !isZipPath) {
                         Console.WriteLine(
                             String.Format(
                                 System.Globalization.CultureInfo.InvariantCulture,
@@ -224,13 +276,18 @@ namespace IronPython.Hosting {
         private void InitializePath(ref int pathIndex) {
             // paths, environment vars
             if (!Options.IgnoreEnvironmentVariables) {
-                string? path = Environment.GetEnvironmentVariable("IRONPYTHONPATH");
-                if (!string.IsNullOrEmpty(path)) {
-                    string[] paths = path.Split(Path.PathSeparator);
-                    foreach (string p in paths) {
-                        PythonContext.InsertIntoPath(pathIndex++, p);
+                var environmentPaths = new List<string>();
+                foreach (string variableName in new[] { "IRONPYTHONPATH", "PYTHONPATH" }) {
+                    string? path = Environment.GetEnvironmentVariable(variableName);
+                    if (!string.IsNullOrEmpty(path)) {
+                        environmentPaths.AddRange(path.Split(Path.PathSeparator));
                     }
                 }
+
+                for (int i = environmentPaths.Count - 1; i >= 0; i--) {
+                    PythonContext.InsertIntoPath(0, environmentPaths[i]);
+                }
+                pathIndex += environmentPaths.Count;
             }
         }
 
@@ -378,16 +435,36 @@ namespace IronPython.Hosting {
         /// (exposed via import), COM libraries, and pre-compiled Python code.
         /// </summary>
         private void InitializeExtensionDLLs() {
-            string dir = Path.Combine(PythonContext.InitialPrefix, "DLLs");
-            if (Directory.Exists(dir)) {
-                foreach (string file in Directory.EnumerateFiles(dir, "*.dll")) {
-                    if (file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) {
-                        try {
-                            ClrModule.AddReferenceToFile(PythonContext.SharedContext, new FileInfo(file).Name);
-                        } catch {
-                        }
+            var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+                Path.Combine(PythonContext.InitialPrefix, "DLLs"),
+            };
+            string? runtimeDirectory = Path.GetDirectoryName(
+                typeof(PythonCommandLine).Assembly.Location);
+            if (!string.IsNullOrEmpty(runtimeDirectory)) {
+                directories.Add(Path.Combine(runtimeDirectory, "DLLs"));
+            }
+
+            var candidates = directories
+                .Where(Directory.Exists)
+                .SelectMany(dir => Directory.EnumerateFiles(dir, "*.dll"))
+                .Select(Path.GetFullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            // Dependency assemblies may sort after the extensions that use them.
+            // Retry failures once all candidates have been loaded into the domain.
+            for (int pass = 0; pass < 2 && candidates.Count > 0; pass++) {
+                var failures = new List<string>();
+                foreach (string file in candidates) {
+                    try {
+                        ClrModule.AddReferenceToFile(
+                            PythonContext.SharedContext,
+                            new FileInfo(file).Name);
+                    } catch {
+                        failures.Add(file);
                     }
                 }
+                candidates = failures;
             }
         }
 
@@ -433,9 +510,6 @@ namespace IronPython.Hosting {
 
         protected override string Prompt {
             get {
-                if (System.Console.IsInputRedirected) {
-                    return string.Empty;
-                }
                 if (Engine.GetSysModule().TryGetVariable("ps1", out object? value)) {
                     var context = ((PythonScopeExtension)Scope.GetExtension(Language.ContextId)!).ModuleContext.GlobalContext;
 
@@ -448,9 +522,6 @@ namespace IronPython.Hosting {
 
         public override string PromptContinuation {
             get {
-                if (System.Console.IsInputRedirected) {
-                    return string.Empty;
-                }
                 if (Engine.GetSysModule().TryGetVariable("ps2", out object? value)) {
                     var context = ((PythonScopeExtension)Scope.GetExtension(Language.ContextId)!).ModuleContext.GlobalContext;
 
@@ -465,7 +536,12 @@ namespace IronPython.Hosting {
             if (Options.IgnoreEnvironmentVariables)
                 return;
 
-            string? startup = Environment.GetEnvironmentVariable("IRONPYTHONSTARTUP");
+            string? startup = Environment.GetEnvironmentVariable(
+                "IRONPYTHONSTARTUP");
+            if (string.IsNullOrEmpty(startup)) {
+                startup = Environment.GetEnvironmentVariable(
+                    "PYTHONSTARTUP");
+            }
             if (!string.IsNullOrEmpty(startup)) {
                 if (Options.HandleExceptions) {
                     try {
@@ -638,10 +714,12 @@ namespace IronPython.Hosting {
         }
 
         private int RunFileWorker(string/*!*/ fileName) {
+            SetMainModuleSpec(fileName);
             try {
                 // There is no PEP for this case, only http://bugs.python.org/issue1739468
                 object importer;
                 if (Importer.TryImportMainFromZip(DefaultContext.Default, fileName, out importer)) {
+                    SetMainModuleSpec(fileName);
                     return 0;
                 }
                 if (importer != null) {
@@ -669,6 +747,7 @@ namespace IronPython.Hosting {
                 out compiledCode);
             PythonContext.PublishModule("__main__", module);
             Scope = module.Scope;
+            SetMainModuleSpec(fileName);
 
             try {
                 compiledCode.Run(Scope);
@@ -681,6 +760,27 @@ namespace IronPython.Hosting {
             }
 
             return 0;
+        }
+
+        private void SetMainModuleSpec(string fileName) {
+            string? argv0 = (PythonContext.GetSystemStateValue("argv") as PythonList)?[0] as string;
+            if (string.IsNullOrEmpty(argv0)
+                || !(Directory.Exists(argv0)
+                    || argv0.Contains(".zip" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    || argv0.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                    || fileName.Equals(Path.Combine(argv0, "__main__.py"), StringComparison.OrdinalIgnoreCase))) {
+                return;
+            }
+
+            if (PythonContext.GetSystemStateValue("modules") is PythonDictionary modules
+                && modules.TryGetValue("__main__", out object main)
+                && main is PythonModule mainModule) {
+                mainModule.Get__dict__()["__spec__"] =
+                    new SimpleNamespace(new Dictionary<string, object?> {
+                        ["name"] = "__main__",
+                        ["origin"] = argv0
+                    });
+            }
         }
 
         #endregion

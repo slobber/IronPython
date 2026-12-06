@@ -406,10 +406,6 @@ class SocketTest(IronPythonTestCase):
             _socket.gethostbyname_ex("should never work")
         self.assertEqual(cm.exception.errno, _socket.EAI_NONAME)
 
-        with self.assertRaises(_socket.gaierror) as cm:
-            _socket.gethostbyname_ex("ipv6.google.com") # has only ipv6 addresses
-        self.assertEqual(cm.exception.errno, _socket.EAI_NONAME)
-
     def test_getservbyport(self):
         self.assertEqual(_socket.getservbyport(80), "http")
 

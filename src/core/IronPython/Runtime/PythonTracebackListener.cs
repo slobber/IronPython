@@ -108,12 +108,9 @@ namespace IronPython.Runtime {
                 return;
             }
 
-            if (_inTraceBack) {
-                return;
-            }
-
-            try {
-                if (kind == Debugging.TraceEventKind.FrameEnter) {
+            lock (thread) {
+                try {
+                    if (kind == Debugging.TraceEventKind.FrameEnter) {
                     traceDispatch = _traceDispatch;
                     traceDispatchObject = _traceObject;
 
@@ -149,9 +146,23 @@ namespace IronPython.Runtime {
 
                     if (pushedByCaller) {
                         FunctionStack entry = thread[thread.Count - 1];
-                        thread[thread.Count - 1] = new FunctionStack(entry.Context, entry.Code, pyFrame);
+                        try {
+                            PythonOps.SetFunctionStackEntry(
+                                thread,
+                                thread.Count - 1,
+                                new FunctionStack(
+                                    entry.Context,
+                                    entry.Code,
+                                    pyFrame,
+                                    PythonOps.GetFunctionStackLine(
+                                        thread.Count - 1)));
+                        } catch (ArgumentOutOfRangeException) {
+                            return;
+                        }
                     } else {
-                        thread.Add(new FunctionStack(pyFrame));
+                        PythonOps.AddFunctionStackEntry(
+                            thread,
+                            new FunctionStack(pyFrame));
                     }
 
                     if (traceDispatchObject != null) {
@@ -175,7 +186,7 @@ namespace IronPython.Runtime {
                     pyFrame._lineNo = sourceSpan.Start.Line;
                 }
 
-                if (traceDispatchObject != null && !_exceptionThrown && !IsDummyListener) {
+                if (traceDispatchObject != null && !_exceptionThrown && !IsDummyListener && !_inTraceBack) {
                     DispatchTrace(thread, kind, payload, traceDispatch, traceDispatchObject, pyFrame);
                 }
                 if (_profileObject != null
@@ -185,14 +196,21 @@ namespace IronPython.Runtime {
                     DispatchProfile(kind, payload, pyFrame);
                 }
             } finally {
-                if (kind == Debugging.TraceEventKind.FrameExit && thread.Count > 0) {
-                    // don't pop frames we didn't push, nor an entry that the caller of module code pushed (the caller pops it)
-                    FunctionStack top = thread[thread.Count - 1];
-                    if (top.Code == ((PythonDebuggingPayload)customPayload).Code && top.Frame is not { PushedByCaller: true }) {
-                        thread.RemoveAt(thread.Count - 1);
+                    if (kind == Debugging.TraceEventKind.FrameExit && thread.Count > 0) {
+                        // don't pop frames we didn't push, nor an entry that the caller of module code pushed (the caller pops it)
+                        FunctionStack top = thread[thread.Count - 1];
+                        if (top.Code == ((PythonDebuggingPayload)customPayload).Code && top.Frame is not { PushedByCaller: true }) {
+                            try {
+                                PythonOps.RemoveFunctionStackEntry(
+                                    thread,
+                                    thread.Count - 1);
+                            } catch (ArgumentOutOfRangeException) {
+                                // A concurrent suspension already moved the entry.
+                            }
+                        }
                     }
                 }
-            }            
+            }
         }
 
         #endregion
@@ -253,11 +271,27 @@ namespace IronPython.Runtime {
 
             bool traceDispatchThrew = true;
             _inTraceBack = true;
+            TraceBackFrame previousTraceFrame = TraceBackFrame.CurrentTraceFrame;
+            string previousTraceEvent = TraceBackFrame.CurrentTraceEvent;
+            TraceBackFrame.CurrentTraceFrame = pyFrame;
+            TraceBackFrame.CurrentTraceEvent = traceEvent;
             try {
-                TracebackDelegate dlg = traceDispatch(pyFrame, traceEvent, args);
+                object result = PythonCalls.Call(
+                    _pythonContext.SharedContext,
+                    traceDispatchObject,
+                    pyFrame,
+                    traceEvent,
+                    args);
+                TracebackDelegate dlg = result is null
+                    ? null
+                    : (TracebackDelegate)Converter.ConvertToDelegate(
+                        result,
+                        typeof(TracebackDelegate));
                 traceDispatchThrew = false;
                 pyFrame.Setf_trace(dlg);
             } finally {
+                TraceBackFrame.CurrentTraceFrame = previousTraceFrame;
+                TraceBackFrame.CurrentTraceEvent = previousTraceEvent;
                 _inTraceBack = false;
                 if (traceDispatchThrew) {
                     // We're matching CPython's behavior here.  If the trace dispatch throws any exceptions

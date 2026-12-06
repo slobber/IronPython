@@ -57,10 +57,12 @@ namespace IronPython.Runtime {
         private string DeclaringClassAsString() => im_class == null ? "?" : im_class.Name;
 
         public override bool Equals(object obj)
-            => obj is Method other && PythonOps.IsOrEqualsRetBool(__self__, other.__self__) && PythonOps.EqualRetBool(__func__, other.__func__);
+            => obj is Method other
+                && PythonOps.EqualRetBool(__func__, other.__func__)
+                && ReferenceEquals(__self__, other.__self__);
 
         public override int GetHashCode()
-            => PythonOps.Hash(DefaultContext.Default, __self__) ^ PythonOps.Hash(DefaultContext.Default, __func__);
+            => RuntimeHelpers.GetHashCode(__self__) ^ PythonOps.Hash(DefaultContext.Default, __func__);
 
         #endregion
 

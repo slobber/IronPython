@@ -16,8 +16,9 @@ namespace IronPython.Compiler {
         private string _moduleName;
         private int[] _initialIndentation;
         private CompilationMode _compilationMode;
-        private bool _allowLazyImportsInExec = true;
-        private bool _allowIncompleteInput;
+        private int _featureVersion = -1;
+        private bool _futureAnnotations;
+        private bool _allowTopLevelAwait;
 
         /// <summary>
         /// Creates a new PythonCompilerOptions with the default language features enabled.
@@ -36,11 +37,6 @@ namespace IronPython.Compiler {
         public bool DontImplyDedent {
             get { return _dontImplyIndent; }
             set { _dontImplyIndent = value; }
-        }
-
-        public bool AllowIncompleteInput {
-            get { return _allowIncompleteInput; }
-            set { _allowIncompleteInput = value; }
         }
 
         /// <summary>
@@ -125,12 +121,20 @@ namespace IronPython.Compiler {
             set { _skipFirstLine = value; }
         }
 
-        public bool AllowLazyImportsInExec {
-            get { return _allowLazyImportsInExec; }
-            set { _allowLazyImportsInExec = value; }
+        internal bool FutureAnnotations {
+            get => _futureAnnotations;
+            set => _futureAnnotations = value;
         }
 
-        internal bool FutureAnnotations { get; set; }
+        internal bool AllowTopLevelAwait {
+            get => _allowTopLevelAwait;
+            set => _allowTopLevelAwait = value;
+        }
+
+        internal int FeatureVersion {
+            get { return _featureVersion; }
+            set { _featureVersion = value; }
+        }
 
         internal CompilationMode CompilationMode {
             get {

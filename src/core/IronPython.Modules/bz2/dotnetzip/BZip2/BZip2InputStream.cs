@@ -744,12 +744,22 @@ namespace Ionic.BZip2
             int nGroups = GetBits(3);
             int nSelectors = GetBits(15);
 
+            if (nGroups < 2 || nGroups > 6) {
+                throw new IOException("BZ_DATA_ERROR");
+            }
+            if (nSelectors < 1 || nSelectors > 18002) {
+                throw new IOException("BZ_DATA_ERROR");
+            }
+
             for (int i = 0; i < nSelectors; i++)
             {
                 int j = 0;
                 while (bsGetBit())
                 {
                     j++;
+                }
+                if (j >= nGroups) {
+                    throw new IOException("BZ_DATA_ERROR");
                 }
                 s.selectorMtf[i] = (byte) j;
             }

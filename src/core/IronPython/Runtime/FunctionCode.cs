@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -38,6 +39,7 @@ namespace IronPython.Runtime {
         private bool _compilingLight;                               // true if we're compiling for light exceptions
         private int _exceptionCount;
         private FunctionAttributes? _flagsOverride;
+        private PythonTuple _co_consts;
 
         // debugging/tracing support
         private LambdaExpression _tracingLambda;                    // the transformed lambda used for tracing/debugging
@@ -491,11 +493,56 @@ namespace IronPython.Runtime {
         /// </summary>
         public PythonTuple co_consts {
             get {
-                if (_initialDoc != null) {
-                    return PythonTuple.MakeTuple(_initialDoc, null);
+                if (_co_consts is not null) {
+                    return _co_consts;
                 }
 
-                return PythonTuple.MakeTuple((object)null);
+                var constants = new List<object> {
+                    _initialDoc is string doc
+                        ? Compiler.Ast.ConstantExpression
+                            .InternIdentifierText(doc)
+                        : _initialDoc,
+                    null
+                };
+                if (_lambda is Compiler.Ast.ScopeStatement scope) {
+                    var collector = new NestedCodeCollector(scope);
+                    switch (scope) {
+                        case Compiler.Ast.PythonAst ast:
+                            ast.Body?.Walk(collector);
+                            break;
+                        case Compiler.Ast.FunctionDefinition function:
+                            function.Body?.Walk(collector);
+                            break;
+                        case Compiler.Ast.ClassDefinition @class:
+                            @class.Body?.Walk(collector);
+                            break;
+                    }
+                    constants.AddRange(collector.Codes);
+                }
+                return _co_consts = PythonTuple.MakeTuple(constants.ToArray());
+            }
+        }
+
+        private sealed class NestedCodeCollector : Compiler.Ast.PythonWalker {
+            private readonly Compiler.Ast.ScopeStatement _root;
+
+            public NestedCodeCollector(Compiler.Ast.ScopeStatement root) {
+                _root = root;
+            }
+
+            public List<FunctionCode> Codes { get; } = new();
+
+            public override bool Walk(Compiler.Ast.FunctionDefinition node) {
+                if (ReferenceEquals(node, _root)) {
+                    return true;
+                }
+                Codes.Add(node.GetOrMakeFunctionCode());
+                return false;
+            }
+
+            public override bool Walk(Compiler.Ast.ClassDefinition node) {
+                Codes.Add(node.GetOrMakeFunctionCode());
+                return false;
             }
         }
 
@@ -526,7 +573,11 @@ namespace IronPython.Runtime {
         /// </summary>
         public int co_flags {
             get {
-                return (int)Flags;
+                FunctionAttributes flags = Flags;
+                if ((flags & FunctionAttributes.AsyncGenerator) != 0) {
+                    flags &= ~(FunctionAttributes.Coroutine | FunctionAttributes.Generator);
+                }
+                return (int)flags;
             }
         }
 
@@ -577,7 +628,15 @@ namespace IronPython.Runtime {
         /// </summary>
         public PythonTuple co_freevars {
             get {
-                return SymbolListToTuple(_lambda.FreeVariables != null ? CollectionUtils.ConvertAll(_lambda.FreeVariables, x => x.Name) : null);
+                if (_lambda.FreeVariables is null) {
+                    return PythonTuple.EMPTY;
+                }
+                string[] names = CollectionUtils.ConvertAll(
+                        _lambda.FreeVariables,
+                        x => x.Name)
+                    .ToArray();
+                Array.Sort(names, StringComparer.Ordinal);
+                return SymbolListToTuple(names);
             }
         }
 
@@ -672,8 +731,18 @@ namespace IronPython.Runtime {
 
         internal Delegate LightThrowTarget { get; private set; }
 
-        internal object Call(CodeContext/*!*/ context) {
-            if (co_freevars != PythonTuple.EMPTY) {
+        internal Delegate GetPythonFunctionTarget(PythonFunction function)
+            => IsModule
+                ? new Func<PythonFunction, object>(PythonOps.CallModuleFunction)
+                : Target;
+
+        internal object Call(CodeContext/*!*/ context)
+            => Call(context, allowFreeVariables: false);
+
+        internal object Call(
+            CodeContext/*!*/ context,
+            bool allowFreeVariables) {
+            if (!allowFreeVariables && co_freevars != PythonTuple.EMPTY) {
                 throw PythonOps.TypeError("cannot exec code object that contains free variables: {0}", co_freevars.__repr__(context));
             }
 
@@ -708,8 +777,16 @@ namespace IronPython.Runtime {
         /// If the code is being used for compile (vs. exec/eval/execfile) then it needs to be
         /// registered in case our tracing mode changes.
         /// </summary>
-        internal static FunctionCode FromSourceUnit(SourceUnit sourceUnit, PythonCompilerOptions options, bool register) {
-            var code = PythonContext.CompilePythonCode(sourceUnit, options, ThrowingErrorSink.Default);
+        internal static FunctionCode FromSourceUnit(
+            SourceUnit sourceUnit,
+            PythonCompilerOptions options,
+            bool register,
+            string sourceCode = null) {
+            var code = PythonContext.CompilePythonCode(
+                sourceUnit,
+                options,
+                ThrowingErrorSink.Default,
+                sourceCode);
             if (sourceUnit.CodeProperties == ScriptCodeParseResult.Empty) {
                 // source span is made up
                 throw new SyntaxErrorException("unexpected EOF while parsing",
@@ -919,7 +996,7 @@ namespace IronPython.Runtime {
         /// <remarks>
         ///   A function gets a call target that compiles its delegate on the first call. A class body cannot get one, since its
         ///   delegate has a different signature (<c>Func&lt;CodeContext, CodeContext&gt;</c>); it gets a null target instead, as when it
-        ///   has not been compiled yet, which makes <see cref="PythonOps.MakeClass"/> compile it the next time the class is created.
+        ///   has not been compiled yet, which makes <c>PythonOps.MakeClass</c> compile it the next time the class is created.
         /// </remarks>
         private void SetLazyTarget() {
             if (_lambda is Compiler.Ast.ClassDefinition) {

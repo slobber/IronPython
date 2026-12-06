@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 
 using Microsoft.Scripting.Interpreter;
 using Microsoft.Scripting.Runtime;
@@ -17,6 +18,9 @@ namespace IronPython.Compiler.Ast {
     using Ast = MSAst.Expression;
 
     public class ConstantExpression : Expression, IInstructionProvider {
+        [ThreadStatic]
+        private static Dictionary<string, string> _identifierText;
+
         public ConstantExpression(object value) {
             Value = value;
         }
@@ -34,7 +38,7 @@ namespace IronPython.Compiler.Ast {
                 return (bool)Value ? TrueExpr : FalseExpr;
             }
 
-            return GlobalParent.Constant(Value);
+            return GlobalParent.Constant(CompilableValue);
         }
 
         internal override ConstantExpression ConstantFold() => this;
@@ -47,9 +51,8 @@ namespace IronPython.Compiler.Ast {
         }
 
         internal override string CheckAssign() {
-            if (Value == null || Value is bool) {
-                return "can't assign to keyword";
-            }
+            if (Value == null) return "cannot assign to None";
+            if (Value is bool boolean) return $"cannot assign to {boolean}";
 
             return base.CheckAssign();
         }
@@ -64,9 +67,50 @@ namespace IronPython.Compiler.Ast {
 
         internal override bool CanThrow => false;
 
-        internal override object GetConstantValue() => Value;
+        internal override object GetConstantValue() => CompilableValue;
 
         internal override bool IsConstant => true;
+
+        private static bool IsIdentifierText(string value) {
+            if (value.Length == 0
+                || value[0] != '_'
+                    && !char.IsLetter(value[0])) {
+                return false;
+            }
+            for (int i = 1; i < value.Length; i++) {
+                if (value[i] != '_'
+                    && !char.IsLetterOrDigit(value[i])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static string InternIdentifierText(string value) {
+            Dictionary<string, string> cache = _identifierText;
+            if (cache is not null
+                && cache.TryGetValue(value, out string cached)) {
+                return cached;
+            }
+            if (!IsIdentifierText(value)) {
+                return value;
+            }
+
+            cache ??= _identifierText =
+                new Dictionary<string, string>(
+                    StringComparer.Ordinal);
+            cached = string.Intern(value);
+            cache[value] = cached;
+            return cached;
+        }
+
+        private object CompilableValue {
+            get {
+                return Value is string text
+                    ? InternIdentifierText(text)
+                    : Value;
+            }
+        }
 
         #region IInstructionProvider Members
 
@@ -74,7 +118,7 @@ namespace IronPython.Compiler.Ast {
             if (Value is bool) {
                 compiler.Instructions.EmitLoad((bool)Value);
             } else {
-                compiler.Instructions.EmitLoad(Value);
+                compiler.Instructions.EmitLoad(CompilableValue);
             }
         }
 

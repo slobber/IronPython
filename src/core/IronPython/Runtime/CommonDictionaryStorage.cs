@@ -14,6 +14,7 @@ using Microsoft.Scripting.Generation;
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
 
@@ -41,6 +42,9 @@ namespace IronPython.Runtime {
         protected Bucket[] _buckets;
         private int _count;
         private int _version;
+        private int _structuralVersion;
+        private readonly Lock _lock = new();
+        private static readonly object CommonCopyLock = new();
         private NullValue _nullValue;  // value stored in null bucket
         private readonly List<OrderedEntry> _orderedEntries = new List<OrderedEntry>();
 
@@ -116,6 +120,8 @@ namespace IronPython.Runtime {
             }
         }
 
+        public override int StructuralVersion => _structuralVersion;
+
         /// <summary>
         /// Creates a new dictionary storage with the given set of buckets
         /// and size.  Used when cloning the dictionary storage.
@@ -156,7 +162,7 @@ namespace IronPython.Runtime {
         /// Adds a new item to the dictionary, replacing an existing one if it already exists.
         /// </summary>
         public void Add(object key, object value) {
-            lock (this) {
+            lock (_lock) {
                 AddNoLock(key, value);
             }
         }
@@ -193,10 +199,16 @@ namespace IronPython.Runtime {
 
         private void AddOne(object key, object value) {
             int hc = Hash(key);
-            var entry = new OrderedEntry(key, value, hc);
-            if (AddWorker(_buckets, key, value, hc, entry, out _)) {
+            if (AddWorker(
+                    _buckets,
+                    key,
+                    value,
+                    hc,
+                    null,
+                    out _,
+                    out OrderedEntry addedEntry)) {
                 _count++;
-                _orderedEntries.Add(entry);
+                _orderedEntries.Add(addedEntry);
 
                 if (_count >= (_buckets.Length * Load)) {
                     // grow the hash table
@@ -271,7 +283,14 @@ namespace IronPython.Runtime {
             for (int i = 0; i < oldBuckets.Length; i++) {
                 Bucket curBucket = oldBuckets[i];
                 if (curBucket.Key != null && curBucket.Key != _removed) {
-                    AddWorker(newBuckets, curBucket.Key, curBucket.Value, curBucket.HashCode, curBucket.Entry, out _);
+                    AddWorker(
+                        newBuckets,
+                        curBucket.Key,
+                        curBucket.Value,
+                        curBucket.HashCode,
+                        curBucket.Entry,
+                        out _,
+                        out _);
                 }
             }
 
@@ -304,7 +323,8 @@ namespace IronPython.Runtime {
             object value,
             int hc,
             OrderedEntry entry,
-            out int bucketIndex
+            out int bucketIndex,
+            out OrderedEntry addedEntry
         ) {
             Debug.Assert(key != null);
 
@@ -334,6 +354,7 @@ namespace IronPython.Runtime {
                     buckets[index].Value = value;
                     buckets[index].Entry.Value = value;
                     bucketIndex = index;
+                    addedEntry = null;
                     return false;
                 }
 
@@ -349,11 +370,14 @@ namespace IronPython.Runtime {
 
             // the key wasn't found, but we did find a fresh or recycled (unused) bucket
             _version++;
+            _structuralVersion++;
+            entry ??= new OrderedEntry(key, value, hc);
             buckets[firstUsableIndex].HashCode = hc;
             buckets[firstUsableIndex].Value = value;
             buckets[firstUsableIndex].Entry = entry;
             buckets[firstUsableIndex].Key = key;
             bucketIndex = firstUsableIndex;
+            addedEntry = entry;
 
             return true;
         }
@@ -386,7 +410,7 @@ namespace IronPython.Runtime {
         /// if the dictionary has no buckets.
         /// </summary>
         internal bool RemoveAlwaysHash(object key) {
-            lock (this) {
+            lock (_lock) {
                 if (key == null) {
                     return TryRemoveNull(out _);
                 }
@@ -400,7 +424,7 @@ namespace IronPython.Runtime {
         }
 
         public bool TryRemoveValue(object key, out object value) {
-            lock (this) {
+            lock (_lock) {
                 if (key == null) {
                     return TryRemoveNull(out value);
                 }
@@ -465,6 +489,7 @@ namespace IronPython.Runtime {
                     eqFunc(key, bucket.Key))) {
                     value = bucket.Value;
                     _version++;
+                    _structuralVersion++;
                     _orderedEntries.Remove(bucket.Entry);
                     _buckets[index].Key = _removed;
                     Thread.MemoryBarrier();
@@ -586,9 +611,10 @@ namespace IronPython.Runtime {
         }
 
         public void Clear() {
-            lock (this) {
+            lock (_lock) {
                 if (_buckets != null) {
                     _version++;
+                    _structuralVersion++;
                     _buckets = new Bucket[8];
                     _count = 0;
                 }
@@ -598,7 +624,7 @@ namespace IronPython.Runtime {
         }
 
         public override List<KeyValuePair<object, object>> GetItems() {
-            lock (this) {
+            lock (_lock) {
                 List<KeyValuePair<object, object>> res = new List<KeyValuePair<object, object>>(_count + (_nullValue != null ? 1 : 0));
                 foreach (OrderedEntry entry in _orderedEntries) {
                     res.Add(new KeyValuePair<object, object>(entry.Key, entry.Value));
@@ -608,15 +634,22 @@ namespace IronPython.Runtime {
         }
 
         public override IEnumerator<KeyValuePair<object, object>> GetEnumerator() {
-            lock (this) {
-                foreach (OrderedEntry entry in _orderedEntries) {
-                    yield return new KeyValuePair<object, object>(entry.Key, entry.Value);
+            KeyValuePair<object, object>[] items;
+            lock (_lock) {
+                items = new KeyValuePair<object, object>[_orderedEntries.Count];
+                for (int i = 0; i < _orderedEntries.Count; i++) {
+                    OrderedEntry entry = _orderedEntries[i];
+                    items[i] = new KeyValuePair<object, object>(
+                        entry.Key,
+                        entry.Value);
                 }
             }
+            return ((IEnumerable<KeyValuePair<object, object>>)items)
+                .GetEnumerator();
         }
 
         public override IEnumerable<object>/*!*/ GetKeys() {
-            lock (this) {
+            lock (_lock) {
                 object[] res = new object[Count];
                 int index = 0;
                 foreach (OrderedEntry entry in _orderedEntries) {
@@ -628,7 +661,7 @@ namespace IronPython.Runtime {
         }
 
         public override bool HasNonStringAttributes() {
-            lock (this) {
+            lock (_lock) {
                 var nullValue = _nullValue;
                 if (nullValue != null && !(nullValue.Value is string) && !(nullValue.Value is Extensible<string>)) {
                     return true;
@@ -651,7 +684,7 @@ namespace IronPython.Runtime {
         /// Clones the storage returning a new DictionaryStorage object.
         /// </summary>
         public override DictionaryStorage Clone() {
-            lock (this) {
+            lock (_lock) {
                 if (_buckets == null) {
                     if (_nullValue != null) {
                         var entry = new OrderedEntry(null, _nullValue.Value, 0);
@@ -707,11 +740,27 @@ namespace IronPython.Runtime {
             Debug.Assert(into != null);
 
             if (_buckets != null) {
-                using (new OrderedLocker(this, into)) {
-                    if (@into is CommonDictionaryStorage commonInto) {
-                        CommonCopyTo(commonInto);
+                if (into is CommonDictionaryStorage commonInto) {
+                    if (ReferenceEquals(this, commonInto)) {
+                        using (_lock.EnterScope()) {
+                            CommonCopyTo(commonInto);
+                        }
                     } else {
-                        UncommonCopyTo(ref into);
+                        lock (CommonCopyLock) {
+                            using (_lock.EnterScope())
+                            using (commonInto._lock.EnterScope()) {
+                                CommonCopyTo(commonInto);
+                            }
+                        }
+                    }
+                } else {
+                    using (_lock.EnterScope()) {
+                        object lockTarget = into;
+                        lock (lockTarget) {
+                            DictionaryStorage target = into;
+                            UncommonCopyTo(ref target);
+                            into = target;
+                        }
                     }
                 }
             }
@@ -755,6 +804,7 @@ namespace IronPython.Runtime {
                     entry.Value,
                     entry.HashCode,
                     copiedEntry,
+                    out _,
                     out _
                 )) {
                     into._count++;
@@ -777,7 +827,14 @@ namespace IronPython.Runtime {
         private int Hash(object key) {
             if (key is string) return key.GetHashCode() & Int32.MaxValue;
 
-            return _hashFunc(key) & Int32.MaxValue;
+            try {
+                return _hashFunc(key) & Int32.MaxValue;
+            } catch (TypeErrorException error) {
+                throw PythonOps.TypeError(
+                    "cannot use '{0}' as a dict key ({1})",
+                    PythonOps.GetPythonTypeName(key),
+                    error.Message);
+            }
         }
 
         /// <summary>
@@ -818,7 +875,10 @@ namespace IronPython.Runtime {
         }
 
         private static int DoubleHash(object o) {
-            return DoubleOps.__hash__((double)o);
+            double value = (double)o;
+            return double.IsNaN(value)
+                ? o.GetHashCode()
+                : DoubleOps.__hash__(value);
         }
 
         private static int GenericHash(object o) {

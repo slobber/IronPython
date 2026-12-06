@@ -7,6 +7,7 @@
 #if FEATURE_PROCESS
 
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -21,6 +22,8 @@ using Microsoft.Win32.SafeHandles;
 namespace IronPython.Modules {
     [SupportedOSPlatform("windows")]
     public static class PythonWinApi {
+        private static readonly object EnvironmentSync = new object();
+
         #region Public API
 
         public static object? ConnectNamedPipe(BigInteger handle, bool overlapped = false) {
@@ -100,6 +103,7 @@ namespace IronPython.Modules {
             short wShowWindowInt16 = wShowWindow != null ? Converter.ConvertToInt16(wShowWindow) : (short)0;
 
             STARTUPINFO startupInfo = new STARTUPINFO {
+                cb = Marshal.SizeOf<STARTUPINFO>(),
                 dwFlags = dwFlagsInt32,
                 hStdInput = hStdInputIntPtr,
                 hStdOutput = hStdOutputIntPtr,
@@ -123,21 +127,46 @@ namespace IronPython.Modules {
                  * there needs to be some conversion done here...*/
             }
 
-            // If needed convert lpEnvironment Dictionary to lpEnvironmentIntPtr
-            string? lpEnvironment = EnvironmentToNative(context, env_mapping);
+            PROCESS_INFORMATION lpProcessInformation;
+            bool result = false;
+            int win32Error = 0;
 
-            bool result = CreateProcessPI(
-                string.IsNullOrEmpty(application_name) ? null : application_name/*applicationNameHelper*//*processStartInfo.FileName*/,
-                string.IsNullOrEmpty(command_line) ? null : command_line/*commandLineArgsHelper*//*processStartInfo.Arguments*/,
-                ref pSecSA, ref tSecSA,
-                inherit_handles.HasValue && inherit_handles.Value > 0,
-                creation_flags ?? 0,
-                lpEnvironment,
-                current_directory,
-                ref startupInfo,
-                out PROCESS_INFORMATION lpProcessInformation);
+            bool StartProcess() {
+                return CreateProcessPI(
+                    string.IsNullOrEmpty(application_name) ? null : application_name,
+                    string.IsNullOrEmpty(command_line) ? null : command_line,
+                    ref pSecSA, ref tSecSA,
+                    inherit_handles.HasValue && inherit_handles.Value > 0,
+                    creation_flags ?? 0,
+                    null,
+                    current_directory,
+                    ref startupInfo,
+                    out lpProcessInformation);
+            }
 
-            if (!result) throw PythonNT.GetLastWin32Error();
+            if (env_mapping is null) {
+                result = StartProcess();
+                if (!result) {
+                    win32Error = Marshal.GetLastWin32Error();
+                }
+            } else {
+                lock (EnvironmentSync) {
+                    var savedEnvironment = SnapshotEnvironment();
+                    try {
+                        ClearEnvironment();
+                        ApplyEnvironment(context, env_mapping);
+                        result = StartProcess();
+                        if (!result) {
+                            win32Error = Marshal.GetLastWin32Error();
+                        }
+                    } finally {
+                        ClearEnvironment();
+                        RestoreEnvironment(savedEnvironment);
+                    }
+                }
+            }
+
+            if (!result) throw PythonNT.GetWin32Error(win32Error);
 
             IntPtr hp = lpProcessInformation.hProcess;
             IntPtr ht = lpProcessInformation.hThread;
@@ -146,19 +175,33 @@ namespace IronPython.Modules {
 
             return PythonTuple.MakeTuple((BigInteger)(long)hp, (BigInteger)(long)ht, pid, tid);
 
-            static string? EnvironmentToNative(CodeContext context, object? environment) {
-                if (environment == null) {
-                    return null;
+            static Dictionary<string, string> SnapshotEnvironment() {
+                var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string key in Environment.GetEnvironmentVariables().Keys) {
+                    result[key] = Environment.GetEnvironmentVariable(key) ?? string.Empty;
                 }
+                return result;
+            }
+
+            static void ClearEnvironment() {
+                foreach (string key in Environment.GetEnvironmentVariables().Keys) {
+                    Environment.SetEnvironmentVariable(key, null);
+                }
+            }
+
+            static void RestoreEnvironment(Dictionary<string, string> environment) {
+                foreach (var item in environment) {
+                    Environment.SetEnvironmentVariable(item.Key, item.Value);
+                }
+            }
+
+            static void ApplyEnvironment(CodeContext context, object environment) {
                 var dict = environment as PythonDictionary ?? new PythonDictionary(context, environment);
-                var res = new StringBuilder();
-                foreach (var keyValue in dict) {
-                    res.Append(keyValue.Key);
-                    res.Append('=');
-                    res.Append(keyValue.Value);
-                    res.Append('\0');
+                foreach (var item in dict) {
+                    Environment.SetEnvironmentVariable(
+                        Converter.ConvertToString(item.Key),
+                        Converter.ConvertToString(item.Value));
                 }
-                return res.ToString();
             }
         }
 
@@ -220,6 +263,10 @@ namespace IronPython.Modules {
         public static int GetVersion() {
             return GetVersionPI();
         }
+
+        public static bool NeedCurrentDirectoryForExePath(
+            [NotNone] string executable_name)
+            => NeedCurrentDirectoryForExePathPI(executable_name);
 
         public static BigInteger OpenProcess(int desired_access, bool inherit_handle, int process_id) {
             return OpenProcessPI(desired_access, inherit_handle, process_id).ToInt64();
@@ -316,7 +363,7 @@ namespace IronPython.Modules {
         private static extern IntPtr CreateNamedPipePI(string lpName, uint dwOpenMode, uint dwPipeMode, uint nMaxInstances, uint nOutBufferSize, uint nInBufferSize, uint nDefaultTimeOut, IntPtr lpSecurityAttributes);
 
         [return: MarshalAs(UnmanagedType.Bool)]
-        [DllImport("kernel32.dll", EntryPoint = "CreateProcess", SetLastError = true)]
+        [DllImport("kernel32.dll", EntryPoint = "CreateProcessW", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool CreateProcessPI(string? lpApplicationName,
             string? lpCommandLine, ref SECURITY_ATTRIBUTES lpProcessAttributes,
             ref SECURITY_ATTRIBUTES lpThreadAttributes, [MarshalAs(UnmanagedType.Bool)]bool bInheritHandles,
@@ -347,6 +394,10 @@ namespace IronPython.Modules {
 
         [DllImport("kernel32.dll", EntryPoint = "GetVersion")]
         private static extern int GetVersionPI();
+
+        [return: MarshalAs(UnmanagedType.Bool)]
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "NeedCurrentDirectoryForExePathW")]
+        private static extern bool NeedCurrentDirectoryForExePathPI(string executableName);
 
         [return: MarshalAs(UnmanagedType.Bool)]
         [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "CloseHandle")]
@@ -400,7 +451,7 @@ namespace IronPython.Modules {
         public const int PIPE_WAIT = 0x0;
         public const int PROCESS_ALL_ACCESS = 0x1f0fff;
         public const int PROCESS_DUP_HANDLE = 0x40;
-        public const int STARTF_FORCEONFEEDBACK = 0x2;
+        public const int STARTF_FORCEONFEEDBACK = 0x40;
         public const int STARTF_FORCEOFFFEEDBACK = 0x80;
         public const int STARTF_USESHOWWINDOW = 0x1;
         public const int STARTF_USESTDHANDLES = 0x100;

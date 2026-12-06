@@ -11,6 +11,7 @@ using IronPython.Runtime;
 using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
+using Microsoft.Scripting.Runtime;
 
 namespace IronPython.SQLite
 {
@@ -100,6 +101,7 @@ namespace IronPython.SQLite
 
             int errorcode = Sqlite3.sqlite3_errcode(db);
             string errmsg = Sqlite3.sqlite3_errmsg(db);
+            Exception error;
 
             switch(errorcode)
             {
@@ -108,7 +110,8 @@ namespace IronPython.SQLite
 
                 case Sqlite3.SQLITE_INTERNAL:
                 case Sqlite3.SQLITE_NOTFOUND:
-                    return MakeInternalError(errmsg);
+                    error = MakeInternalError(errmsg);
+                    break;
 
                 case Sqlite3.SQLITE_NOMEM:
                     return new OutOfMemoryException();
@@ -126,24 +129,58 @@ namespace IronPython.SQLite
                 case Sqlite3.SQLITE_PROTOCOL:
                 case Sqlite3.SQLITE_EMPTY:
                 case Sqlite3.SQLITE_SCHEMA:
-                    return MakeOperationalError(errmsg);
+                    error = MakeOperationalError(errmsg);
+                    break;
 
                 case Sqlite3.SQLITE_CORRUPT:
-                    return MakeDatabaseError(errmsg);
+                    error = MakeDatabaseError(errmsg);
+                    break;
 
                 case Sqlite3.SQLITE_TOOBIG:
-                    return MakeDataError(errmsg);
+                    error = MakeDataError(errmsg);
+                    break;
 
                 case Sqlite3.SQLITE_CONSTRAINT:
                 case Sqlite3.SQLITE_MISMATCH:
-                    return MakeIntegrityError(errmsg);
+                    error = MakeIntegrityError(errmsg);
+                    break;
 
                 case Sqlite3.SQLITE_MISUSE:
-                    return MakeProgrammingError(errmsg);
+                    error = MakeProgrammingError(errmsg);
+                    break;
 
                 default:
-                    return MakeDatabaseError(errmsg);
+                    error = MakeDatabaseError(errmsg);
+                    break;
             }
+
+            int extendedCode = Sqlite3.sqlite3_extended_errcode(db);
+            int reportedCode = extendedCode != Sqlite3.SQLITE_OK
+                ? extendedCode
+                : errorcode;
+            return AnnotateSqliteError(error, reportedCode);
+        }
+
+        internal static Exception AnnotateSqliteError(
+            Exception error,
+            int reportedCode,
+            string errorName = null)
+        {
+            PythonExceptions.BaseException pythonError =
+                PythonExceptions.ToPython(error);
+            pythonError.__dict__["sqlite_errorcode"] = reportedCode;
+            if (errorName is null
+                && SQLiteErrorNames.TryGetValue(
+                    reportedCode,
+                    out string mappedName))
+            {
+                errorName = mappedName;
+            }
+            if (errorName is not null)
+            {
+                pythonError.__dict__["sqlite_errorname"] = errorName;
+            }
+            return error;
         }
 
         private static Exception CreateThrowable(PythonType type, params object[] args)

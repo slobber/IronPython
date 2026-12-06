@@ -31,7 +31,7 @@ namespace IronPython.Modules {
     /// <summary>
     /// Python regular expression module.
     /// </summary>
-    public static class PythonRegex {
+    public static partial class PythonRegex {
         private static CacheDict<PatternKey, Pattern> _cachedPatterns = new CacheDict<PatternKey, Pattern>(100);
 
         [SpecialName]
@@ -42,6 +42,10 @@ namespace IronPython.Modules {
                 var pickle = PythonOps.GetBoundAttr(context.SharedContext, module, "pickle");
                 PythonCalls.Call(context.SharedContext, pickle, DynamicHelpers.GetPythonTypeFromType(typeof(Pattern)), dict["_pickle"]);
             }
+
+            dict["PatternError"] = dict["error"];
+            dict["prefixmatch"] = dict["match"];
+            dict["__version__"] = "2.2.1";
         }
 
         private static readonly Random r = new Random(DateTime.Now.Millisecond);
@@ -94,31 +98,20 @@ namespace IronPython.Modules {
         public static string escape(string? text) {
             if (text == null) throw PythonOps.TypeError("text must not be None");
 
+            const string special = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f";
+            StringBuilder? sb = null;
             for (int i = 0; i < text.Length; i++) {
                 char ch = text[i];
-                if (!char.IsLetterOrDigit(ch) && ch != '_') {
-                    StringBuilder sb = new StringBuilder(text, 0, i, text.Length);
-
-                    do {
-                        sb.Append('\\');
-                        sb.Append(ch);
-                        i++;
-
-                        int last = i;
-                        while (i < text.Length) {
-                            ch = text[i];
-                            if (!char.IsLetterOrDigit(ch) && ch != '_') {
-                                break;
-                            }
-                            i++;
-                        }
-                        sb.Append(text, last, i - last);
-                    } while (i < text.Length);
-
-                    return sb.ToString();
+                if (special.Contains(ch)) {
+                    if (sb is null) {
+                        sb = new StringBuilder(text.Length + 1);
+                        sb.Append(text, 0, i);
+                    }
+                    sb.Append('\\');
                 }
+                sb?.Append(ch);
             }
-            return text;
+            return sb?.ToString() ?? text;
         }
 
         public static PythonList findall(CodeContext/*!*/ context, object? pattern, object? @string, int flags = 0)
@@ -157,7 +150,7 @@ namespace IronPython.Modules {
         /// Compiled reg-ex pattern
         /// </summary>
         [PythonType]
-        public class Pattern : IWeakReferenceable {
+        public partial class Pattern : IWeakReferenceable {
             internal readonly Regex _re;
             internal readonly string _prePattern;
             private PythonDictionary? _groups;
@@ -231,10 +224,18 @@ namespace IronPython.Modules {
                 return Match.MakeMatch(_re.Match(input), this, input, 0, input.Length);
             }
 
+            public Match? prefixmatch(object? @string) {
+                return match(@string);
+            }
+
             public Match? match(object? @string, int pos) {
                 string input = ValidateString(@string);
                 pos = FixPosition(input, pos);
                 return Match.MakeMatch(_re.Match(input, pos), this, input, pos, input.Length);
+            }
+
+            public Match? prefixmatch(object? @string, int pos) {
+                return match(@string, pos);
             }
 
             public Match? match(object? @string, [DefaultParameterValue(0)] int pos, int endpos) {
@@ -244,14 +245,12 @@ namespace IronPython.Modules {
                 return Match.MakeMatch(_re.Match(input.Substring(0, endpos), pos), this, input, pos, endpos);
             }
 
-            public Match? prefixmatch(object? @string) => match(@string);
-
-            public Match? prefixmatch(object? @string, int pos) => match(@string, pos);
-
             public Match? prefixmatch(
                 object? @string,
                 [DefaultParameterValue(0)] int pos,
-                int endpos) => match(@string, pos, endpos);
+                int endpos) {
+                return match(@string, pos, endpos);
+            }
 
             private Regex? _re_fullmatch;
             private Regex GetRegexFullMatch(CodeContext /*!*/ context) {
@@ -487,7 +486,7 @@ namespace IronPython.Modules {
                         }
                         _groups = d;
                     }
-                    return new MappingProxy(DefaultContext.Default, _groups);
+                    return new MappingProxy(_groups);
                 }
             }
 
@@ -947,6 +946,101 @@ namespace IronPython.Modules {
                 pattern = ApplyVerbose(pattern);
             }
 
+            pattern = ConvertPossessiveQuantifiers(pattern);
+
+            static string ConvertPossessiveQuantifiers(string pattern) {
+                var result = new StringBuilder(pattern.Length);
+                int copied = 0;
+                bool isCharList = false;
+
+                for (int i = 0; i < pattern.Length; i++) {
+                    char c = pattern[i];
+                    if (c == '\\') {
+                        i++;
+                        continue;
+                    }
+                    if (c == '[') {
+                        isCharList = true;
+                        continue;
+                    }
+                    if (c == ']') {
+                        isCharList = false;
+                        continue;
+                    }
+                    if (isCharList
+                        || i + 1 >= pattern.Length
+                        || pattern[i + 1] != '+'
+                        || c is not ('*' or '+' or '?' or '}')) {
+                        continue;
+                    }
+
+                    int atomStart = FindAtomStart(pattern, i - 1);
+                    if (atomStart < copied) {
+                        continue;
+                    }
+
+                    result.Append(pattern, copied, atomStart - copied);
+                    result.Append("(?>");
+                    result.Append(pattern, atomStart, i - atomStart + 1);
+                    result.Append(')');
+                    copied = i + 2;
+                    i++;
+                }
+
+                result.Append(pattern, copied, pattern.Length - copied);
+                return result.ToString();
+            }
+
+            static int FindAtomStart(string pattern, int atomEnd) {
+                if (atomEnd < 0) {
+                    return atomEnd;
+                }
+
+                char last = pattern[atomEnd];
+                if (last == ')') {
+                    int depth = 1;
+                    bool inClass = false;
+                    for (int i = atomEnd - 1; i >= 0; i--) {
+                        if (pattern[i] == '\\') {
+                            i--;
+                            continue;
+                        }
+                        if (pattern[i] == '[') {
+                            inClass = true;
+                        } else if (pattern[i] == ']') {
+                            inClass = false;
+                        } else if (!inClass && pattern[i] == ')') {
+                            depth++;
+                        } else if (!inClass && pattern[i] == '(' && --depth == 0) {
+                            return i;
+                        }
+                    }
+                } else if (last == ']') {
+                    for (int i = atomEnd - 1; i >= 0; i--) {
+                        if (pattern[i] == '\\') {
+                            i--;
+                        } else if (pattern[i] == '[') {
+                            return i;
+                        }
+                    }
+                } else if (last == '}' && atomEnd >= 3) {
+                    int open = pattern.LastIndexOf('{', atomEnd - 1);
+                    if (open >= 2
+                        && pattern[open - 2] == '\\'
+                        && pattern[open - 1] is 'p' or 'P') {
+                        return open - 2;
+                    }
+                }
+
+                if (atomEnd > 0 && pattern[atomEnd - 1] == '\\') {
+                    return atomEnd - 1;
+                }
+                if (char.IsLowSurrogate(last) && atomEnd > 0 && char.IsHighSurrogate(pattern[atomEnd - 1])) {
+                    return atomEnd - 1;
+                }
+                return atomEnd;
+            }
+
             static string ApplyVerbose(string pattern) {
                 var builder = new StringBuilder();
 
@@ -1106,6 +1200,7 @@ namespace IronPython.Modules {
                                             }
                                             break; // grouping construct
                                         case ':': break; // non-capturing
+                                        case '>': break; // atomic group
                                         case '=': break; // look ahead assertion
                                         case '<': break; // positive look behind assertion
                                         case '!': break; // negative look ahead assertion
@@ -1167,13 +1262,15 @@ namespace IronPython.Modules {
                     case 'D':
                     case 'A':
                     case 'B':
-                    case 'z':
                     case '\\':
                         // known escape sequences, leave escaped.
                         break;
                     case 'Z':
+                    case 'z':
                         // /Z matches "end of string" in Python, replace with /z which is the .NET equivalent
-                        pattern = pattern.Remove(cur, 1).Insert(cur, "z");
+                        if (curChar == 'Z') {
+                            pattern = pattern.Remove(cur, 1).Insert(cur, "z");
+                        }
                         break;
                     default:
                         UnicodeCategory charClass = CharUnicodeInfo.GetUnicodeCategory(curChar);

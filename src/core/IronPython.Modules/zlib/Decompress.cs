@@ -1,12 +1,10 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 //
 // Copyright 2008-2010 Jeff Hardy
-//
 
 using System;
-using System.Linq;
 
 using ComponentAce.Compression.Libs.ZLib;
 
@@ -20,18 +18,23 @@ namespace IronPython.Zlib {
     public class Decompress {
         private const int Z_OK = ZlibModule.Z_OK;
         private const int Z_STREAM_END = ZlibModule.Z_STREAM_END;
+        private const int Z_NEED_DICT = ZlibModule.Z_NEED_DICT;
         private const int Z_BUF_ERROR = ZlibModule.Z_BUF_ERROR;
 
-        private const int Z_SYNC_FLUSH = ZlibModule.Z_SYNC_FLUSH;
-        private const int Z_FINISH = ZlibModule.Z_FINISH;
-
         private readonly CodeContext _context;
-        private ZStream zst;
+        private readonly Bytes _zdict;
 
-        internal Decompress(CodeContext context, int wbits) {
+        private ZStream _zst;
+        private Bytes _pendingInput = Bytes.Empty;
+        private bool _ended;
+
+        internal Decompress(CodeContext context, int wbits, Bytes zdict = null) {
             _context = context;
-            zst = new ZStream();
-            int err = zst.inflateInit(wbits);
+            _zdict = zdict;
+            _zst = new ZStream();
+
+            int normalizedWbits = wbits == 0 ? ZlibModule.MAX_WBITS : wbits;
+            int err = _zst.inflateInit(normalizedWbits);
             switch (err) {
                 case ZlibModule.Z_OK:
                     break;
@@ -40,15 +43,21 @@ namespace IronPython.Zlib {
                     throw PythonOps.ValueError("Invalid initialization option");
 
                 default:
-                    throw ZlibModule.zlib_error(_context, this.zst, err, "while creating decompression object");
+                    throw ZlibModule.zlib_error(
+                        context,
+                        _zst,
+                        err,
+                        "while creating decompression object");
             }
 
-            unused_data = Bytes.Empty;
-            unconsumed_tail = Bytes.Empty;
+            if (zdict is not null && normalizedWbits < 0) {
+                SetDictionary();
+            }
         }
 
-        public Bytes unused_data { get; private set; }
-        public Bytes unconsumed_tail { get; private set; }
+        public Bytes unused_data { get; private set; } = Bytes.Empty;
+        public Bytes unconsumed_tail { get; private set; } = Bytes.Empty;
+        public bool eof { get; private set; }
 
         [Documentation(@"decompress(data, max_length) -- Return a bytes object containing the decompressed
 version of the data.
@@ -59,98 +68,213 @@ Call the flush() method to clear these buffers.
 If the max_length parameter is specified then the return value will be
 no longer than max_length.  Unconsumed input data will be stored in
 the unconsumed_tail attribute.")]
-        public Bytes decompress([NotNone] IBufferProtocol data, int max_length = 0) {
-            if (max_length < 0) throw new ArgumentException("max_length must be greater than zero");
-
-            using var buffer = data.GetBuffer();
+        public Bytes decompress(
+            [NotNone] IBufferProtocol source,
+            object max_length = null) {
+            using var buffer = source.GetBuffer();
             byte[] input = buffer.AsUnsafeArray() ?? buffer.ToArray();
-            byte[] output = new byte[max_length > 0 && ZlibModule.DEFAULTALLOC > max_length ? max_length : ZlibModule.DEFAULTALLOC];
 
-            long start_total_out = zst.total_out;
-            zst.next_in = input;
-            zst.next_in_index = 0;
-            zst.avail_in = input.Length;
-            zst.next_out = output;
-            zst.next_out_index = 0;
-            zst.avail_out = output.Length;
-
-            int err = zst.inflate(FlushStrategy.Z_SYNC_FLUSH);
-
-            while (err == Z_OK && zst.avail_out == 0) {
-                if (max_length > 0 && output.Length >= max_length)
-                    break;
-
-                int old_length = output.Length;
-                int new_length = output.Length * 2;
-                if (max_length > 0 && new_length > max_length) new_length = max_length;
-                Array.Resize(ref output, new_length);
-                zst.avail_out = new_length - old_length;
-                zst.next_out = output;
-
-                err = zst.inflate(FlushStrategy.Z_SYNC_FLUSH);
+            if (eof) {
+                unused_data += Bytes.Make(input);
+                unconsumed_tail = Bytes.Empty;
+                _pendingInput = Bytes.Empty;
+                return Bytes.Empty;
             }
 
-            var remaining = GetBytes(zst.next_in, zst.next_in_index, zst.avail_in);
-            if (err == Z_STREAM_END) {
-                unused_data += remaining;
-                unconsumed_tail = Bytes.Empty;
-                eof = true;
-            } else {
-                unconsumed_tail = remaining;
+            int limit = max_length is null
+                ? 0
+                : ZlibModule.ToMaxLength(max_length);
+            int outputLength = limit > 0
+                ? Math.Min(ZlibModule.DEFAULTALLOC, Math.Max(limit, 1))
+                : ZlibModule.DEFAULTALLOC;
+            byte[] output = new byte[outputLength];
+
+            _pendingInput = Bytes.Empty;
+            unconsumed_tail = Bytes.Empty;
+            _zst.next_in = input;
+            _zst.next_in_index = 0;
+            _zst.avail_in = input.Length;
+
+            int written = 0;
+            while (true) {
+                long previousTotalIn = _zst.total_in;
+                long previousTotalOut = _zst.total_out;
+                _zst.next_out = output;
+                _zst.next_out_index = written;
+                _zst.avail_out = output.Length - written;
+
+                int err = _zst.inflate(FlushStrategy.Z_SYNC_FLUSH);
+                written = output.Length - _zst.avail_out;
+
+                if (err == Z_NEED_DICT) {
+                    if (_zdict is null) {
+                        throw ZlibModule.zlib_error(
+                            _context,
+                            _zst,
+                            err,
+                            "while decompressing");
+                    }
+                    SetDictionary();
+                    continue;
+                }
+
+                if (err == Z_STREAM_END) {
+                    eof = true;
+                    break;
+                }
+
                 if (err != Z_OK && err != Z_BUF_ERROR) {
-                    throw ZlibModule.zlib_error(_context, this.zst, err, "while decompressing");
+                    throw ZlibModule.zlib_error(
+                        _context,
+                        _zst,
+                        err,
+                        "while decompressing");
+                }
+
+                if (limit > 0 && written >= limit) {
+                    break;
+                }
+
+                bool madeProgress = previousTotalIn != _zst.total_in
+                    || previousTotalOut != _zst.total_out;
+                if (_zst.avail_out == 0) {
+                    int previousLength = output.Length;
+                    int nextLength = limit > 0
+                        ? Math.Min(limit, output.Length * 2)
+                        : output.Length * 2;
+                    if (nextLength <= previousLength) {
+                        break;
+                    }
+                    Array.Resize(ref output, nextLength);
+                } else if (!madeProgress) {
+                    break;
                 }
             }
 
-            return GetBytes(output, 0, (int)(zst.total_out - start_total_out));
+            Bytes remaining = RemainingInput();
+            if (eof) {
+                unused_data += remaining;
+            } else {
+                unconsumed_tail = remaining;
+                _pendingInput = remaining;
+            }
+
+            return Bytes.Make(output.AsSpan(0, written).ToArray());
         }
 
-        public bool eof { get; set; }
+        public bool needs_input
+            => _pendingInput.Count == 0;
 
         [Documentation(@"flush( [length] ) -- Return a bytes object  containing any remaining
 decompressed data. length, if given, is the initial size of the
 output buffer.
 
 The decompressor object can no longer be used after this call.")]
-        public Bytes flush(int length = ZlibModule.DEFAULTALLOC) {
-            if (length < 1)
-                throw PythonOps.ValueError("length must be greater than 0.");
-
-            byte[] output = new byte[length];
-
-            long start_total_out = zst.total_out;
-            zst.next_out = output;
-            zst.next_out_index = 0;
-            zst.avail_out = output.Length;
-
-            int err = zst.inflate(FlushStrategy.Z_FINISH);
-
-            while ((err == Z_OK || err == Z_BUF_ERROR) && zst.avail_out == 0) {
-                int old_length = output.Length;
-                Array.Resize(ref output, output.Length * 2);
-                zst.next_out = output;
-                zst.avail_out = old_length;
-
-                err = zst.inflate(FlushStrategy.Z_FINISH);
+        public Bytes flush(object length = null) {
+            if (_ended) {
+                return Bytes.Empty;
+            }
+            if (eof) {
+                EndStream();
+                return Bytes.Empty;
             }
 
-            if (err == Z_STREAM_END) {
-                err = zst.inflateEnd();
-                if (err != Z_OK) {
-                    throw ZlibModule.zlib_error(_context, this.zst, err, "from inflateEnd()");
+            int outputLength = length is null
+                ? ZlibModule.DEFAULTALLOC
+                : ZlibModule.ToPositiveBufferSize(length, "length");
+            byte[] output = new byte[outputLength];
+            byte[] input = _pendingInput.Count == 0
+                ? Array.Empty<byte>()
+                : _pendingInput.UnsafeByteArray;
+            _pendingInput = Bytes.Empty;
+            unconsumed_tail = Bytes.Empty;
+
+            _zst.next_in = input;
+            _zst.next_in_index = 0;
+            _zst.avail_in = input.Length;
+
+            int written = 0;
+            while (true) {
+                _zst.next_out = output;
+                _zst.next_out_index = written;
+                _zst.avail_out = output.Length - written;
+
+                int err = _zst.inflate(FlushStrategy.Z_FINISH);
+                written = output.Length - _zst.avail_out;
+
+                if (err == Z_NEED_DICT) {
+                    if (_zdict is null) {
+                        throw ZlibModule.zlib_error(
+                            _context,
+                            _zst,
+                            err,
+                            "while finishing data decompression");
+                    }
+                    SetDictionary();
+                    continue;
                 }
+
+                if (err == Z_STREAM_END) {
+                    eof = true;
+                    EndStream();
+                    break;
+                }
+
+                if (err != Z_OK && err != Z_BUF_ERROR) {
+                    throw ZlibModule.zlib_error(
+                        _context,
+                        _zst,
+                        err,
+                        "while finishing data decompression");
+                }
+
+                if (_zst.avail_in == 0 || _zst.avail_out > 0) {
+                    break;
+                }
+
+                int previousLength = output.Length;
+                Array.Resize(ref output, output.Length * 2);
+                written = previousLength;
             }
 
-            return GetBytes(output, 0, (int)(zst.total_out - start_total_out));
+            return Bytes.Make(output.AsSpan(0, written).ToArray());
         }
 
-        // TODO: needs a deep clone of ZStream (zlib.NET has no deflateCopy/inflateCopy)
-        //public Decompress copy() => throw new NotImplementedException();
+        private void SetDictionary() {
+            int err = _zst.inflateSetDictionary(
+                _zdict.UnsafeByteArray,
+                _zdict.Count);
+            if (err != Z_OK) {
+                throw ZlibModule.zlib_error(
+                    _context,
+                    _zst,
+                    err,
+                    "while setting the decompression dictionary");
+            }
+        }
 
-        private static Bytes GetBytes(byte[] bytes, int index, int count) {
-            var res = new byte[count];
-            Array.Copy(bytes, index, res, 0, count);
-            return Bytes.Make(res);
+        private Bytes RemainingInput()
+            => _zst.avail_in == 0
+                ? Bytes.Empty
+                : Bytes.Make(
+                    _zst.next_in.AsSpan(
+                        _zst.next_in_index,
+                        _zst.avail_in).ToArray());
+
+        private void EndStream() {
+            if (_ended) {
+                return;
+            }
+
+            int err = _zst.inflateEnd();
+            if (err != Z_OK) {
+                throw ZlibModule.zlib_error(
+                    _context,
+                    _zst,
+                    err,
+                    "from inflateEnd()");
+            }
+            _ended = true;
         }
     }
 }

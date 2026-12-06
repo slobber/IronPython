@@ -182,6 +182,12 @@ namespace IronPython.Runtime.Binding {
                 );
             }
 
+            if (target.Value is int or long or double or bool or string) {
+                return new DynamicMetaObject(
+                    GetCallError(call, self),
+                    self.Restrictions);
+            }
+
             return null;
         }
 
@@ -207,7 +213,7 @@ namespace IronPython.Runtime.Binding {
             );
         }
 
-        private static Expression/*!*/ GetCallError(DynamicMetaObjectBinder binder, DynamicMetaObject/*!*/ self) {
+        internal static Expression/*!*/ GetCallError(DynamicMetaObjectBinder binder, DynamicMetaObject/*!*/ self) {
             Assert.NotNull(self);
 
             return binder.Throw(

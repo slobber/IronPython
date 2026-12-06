@@ -5,16 +5,30 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace IronPython.Compiler.Ast {
     public class FormattedValueExpression : Expression {
-        public FormattedValueExpression(Expression value, char? conversion, JoinedStringExpression? formatSpec) {
+        public FormattedValueExpression(
+            Expression value,
+            char? conversion,
+            JoinedStringExpression? formatSpec,
+            int valueOffset = -1,
+            int valueEndOffset = -1,
+            int formatOffset = -1,
+            int formatEndOffset = -1,
+            string? debugText = null) {
             if (value is null) throw new ArgumentNullException(nameof(value));
 
             Value = value;
             Conversion = conversion;
             FormatSpec = formatSpec;
+            ValueOffset = valueOffset;
+            ValueEndOffset = valueEndOffset;
+            FormatOffset = formatOffset;
+            FormatEndOffset = formatEndOffset;
+            DebugText = debugText;
         }
 
         public Expression Value { get; }
@@ -23,8 +37,30 @@ namespace IronPython.Compiler.Ast {
 
         public JoinedStringExpression? FormatSpec { get; }
 
+        public int ValueOffset { get; }
+
+        public int ValueEndOffset { get; }
+
+        public int FormatOffset { get; }
+
+        public int FormatEndOffset { get; }
+
+        public string? DebugText { get; }
+
         public override System.Linq.Expressions.Expression Reduce() {
-            System.Linq.Expressions.Expression expr = Convert(Value, typeof(object));
+            var variables = new List<System.Linq.Expressions.ParameterExpression>();
+            var expressions = new List<System.Linq.Expressions.Expression>();
+
+            var valueVariable = System.Linq.Expressions.Expression.Variable(
+                typeof(object),
+                "$formattedValue");
+            variables.Add(valueVariable);
+            expressions.Add(
+                System.Linq.Expressions.Expression.Assign(
+                    valueVariable,
+                    Convert(Value, typeof(object))));
+
+            System.Linq.Expressions.Expression expr = valueVariable;
 
             if (Conversion == 'a') {
                 expr = Expression.Call(AstMethods.Ascii, Parent.LocalContext, expr);
@@ -36,12 +72,31 @@ namespace IronPython.Compiler.Ast {
                 Debug.Assert(Conversion is null);
             }
 
-            return Expression.Call(
+            System.Linq.Expressions.Expression formatSpec;
+            if (FormatSpec is null) {
+                formatSpec = Expression.Constant(string.Empty);
+            } else {
+                var formatVariable =
+                    System.Linq.Expressions.Expression.Variable(
+                        typeof(string),
+                        "$formatSpec");
+                variables.Add(formatVariable);
+                expressions.Add(
+                    System.Linq.Expressions.Expression.Assign(
+                        formatVariable,
+                        Convert(FormatSpec, typeof(string))));
+                formatSpec = formatVariable;
+            }
+
+            expressions.Add(Expression.Call(
                     AstMethods.Format,
                     Parent.LocalContext,
                     expr,
-                    Convert((System.Linq.Expressions.Expression?)FormatSpec ?? Expression.Constant(string.Empty), typeof(string))
-                );
+                    formatSpec));
+            return System.Linq.Expressions.Expression.Block(
+                typeof(string),
+                variables,
+                expressions);
         }
 
         public override void Walk(PythonWalker walker) {

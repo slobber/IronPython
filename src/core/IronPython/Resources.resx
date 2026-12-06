@@ -124,7 +124,7 @@
     <value>non-default argument follows default argument</value>
   </data>
   <data name="DuplicateArgumentInFuncDef" xml:space="preserve">
-    <value>duplicate argument '{0}' in function definition</value>
+    <value>duplicate parameter '{0}' in function definition</value>
   </data>
   <data name="DuplicateKeywordArg" xml:space="preserve">
     <value>keyword argument repeated</value>
@@ -133,7 +133,7 @@
     <value>&lt;eof&gt; while reading string</value>
   </data>
   <data name="EofInTripleQuotedString" xml:space="preserve">
-    <value>EOF while scanning triple-quoted string literal</value>
+    <value>unterminated triple-quoted string literal</value>
   </data>
   <data name="EolInSingleQuotedString" xml:space="preserve">
     <value>EOL while scanning string literal</value>

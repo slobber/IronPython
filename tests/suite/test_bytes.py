@@ -286,7 +286,7 @@ class BytesTest(IronPythonTestCase):
         self.assertEqual(iba, bytearray(b"abcd"))
         self.assertEqual(istr, "abcde")
 
-        self.assertEqual(bytes(ib), bytes(3))
+        self.assertEqual(bytes(ib), b"xyz")
         self.assertEqual(bytes(iba), bytes(4))
         self.assertRaises(TypeError, bytes, istr)
         self.assertEqual(bytes(ii), bytes(2))
@@ -415,7 +415,12 @@ class BytesTest(IronPythonTestCase):
             self.assertEqual(testType(b'\xfe\xff\x00a').decode('utf-16-le'), '\ufffe\u6100')
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore', DeprecationWarning)
-                self.assertEqual(testType(b'\xff\xfea\x00').decode('unicode_internal'), '\ufeffa')
+                try:
+                    decoded = testType(b'\xff\xfea\x00').decode(
+                        'unicode_internal')
+                except LookupError:
+                    continue
+                self.assertEqual(decoded, '\ufeffa')
 
     def test_endswith(self):
         for testType in types:

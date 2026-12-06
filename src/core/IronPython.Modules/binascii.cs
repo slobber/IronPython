@@ -277,7 +277,9 @@ namespace IronPython.Modules {
             }
             if (alphabet is not null) {
                 for (int i = 0; i < length; i++) {
-                    encoded[i] = alphabet[GetBase64Index(encoded[i])];
+                    if (encoded[i] != '=') {
+                        encoded[i] = alphabet[GetBase64Index(encoded[i])];
+                    }
                 }
             }
             if (wrapcol <= 0 || length <= wrapcol) {
@@ -839,17 +841,18 @@ both encoded.  When quotetabs is set, space and tabs are encoded.")]
 
             int byteCount = buffer.NumBytes();
             bool fromRight = bytes_per_sep < 0;
+            int groupSize = Math.Abs(bytes_per_sep);
+            int firstGroupSize = fromRight ? 0 : byteCount % groupSize;
             using var output = new MemoryStream(encoded.Length + byteCount / Math.Abs(bytes_per_sep));
             for (int index = 0; index < encoded.Length; index += 2) {
-                int bytesBefore = index / 2;
-                if (bytesBefore != 0) {
-                    int distance = fromRight ? byteCount - bytesBefore : bytesBefore;
-                    if (distance % Math.Abs(bytes_per_sep) == 0) {
-                        output.WriteByte(separator[0]);
-                    }
-                }
                 output.WriteByte(encoded[index]);
                 output.WriteByte(encoded[index + 1]);
+
+                int bytesWritten = index / 2 + 1;
+                if (bytesWritten != byteCount
+                    && (bytesWritten - firstGroupSize) % groupSize == 0) {
+                    output.WriteByte(separator[0]);
+                }
             }
             return Bytes.Make(output.ToArray());
 

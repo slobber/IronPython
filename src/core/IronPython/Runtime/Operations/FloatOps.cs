@@ -5,6 +5,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -15,6 +16,7 @@ using System.Text.RegularExpressions;
 using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Types;
 
+using Microsoft.Scripting;
 using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
@@ -63,14 +65,58 @@ namespace IronPython.Runtime.Operations {
         }
 
         [StaticExtensionMethod]
-        public static object __new__(CodeContext/*!*/ context, PythonType cls, object x) {
-            object value = NewFloat(context, TypeCache.Double, x);
+        public static object __new__(CodeContext/*!*/ context, PythonType cls, object x\u00F8) {
+            object value = NewFloat(context, TypeCache.Double, x\u00F8);
 
             if (cls == TypeCache.Double) {
                 return value;
             } else {
                 return cls.CreateInstance(context, value);
             }
+        }
+
+        [StaticExtensionMethod]
+        public static object __new__(
+            CodeContext/*!*/ context,
+            PythonType cls,
+            [ParamDictionary] IDictionary<object, object> keywordArguments,
+            [NotNone] params object[] args) {
+            if (cls == TypeCache.Double || keywordArguments.ContainsKey("x")) {
+                string name = "x";
+                foreach (object key in keywordArguments.Keys) {
+                    name = key.ToString() ?? name;
+                    break;
+                }
+                throw PythonOps.TypeError(
+                    "{0}() got an unexpected keyword argument '{1}'",
+                    cls.Name,
+                    name);
+            }
+            if (args.Length == 0) {
+                return __new__(context, cls);
+            }
+            if (args.Length == 1) {
+                return __new__(context, cls, args[0]);
+            }
+            throw PythonOps.TypeError(
+                "{0}() takes at most 1 argument ({1} given)",
+                cls.Name,
+                args.Length);
+        }
+
+        [ClassMethod]
+        public static object from_number(CodeContext/*!*/ context, PythonType cls, object value\u00F8) {
+            if (!TryToFloat(context, value\u00F8, out double result)) {
+                throw PythonOps.TypeError("from_number() argument must be a number");
+            }
+
+            if (cls == TypeCache.Double) {
+                return value\u00F8.GetType() == typeof(double)
+                    ? value\u00F8
+                    : result;
+            }
+
+            return cls.CreateInstance(context, result);
         }
 
         internal static bool TryToFloat(CodeContext context, object? value, out double result) {
@@ -492,6 +538,26 @@ namespace IronPython.Runtime.Operations {
             }
         }
 
+        public static object __ceil__(double d) {
+            if (double.IsNaN(d)) {
+                throw PythonOps.ValueError("cannot convert float NaN to integer");
+            }
+            if (double.IsInfinity(d)) {
+                throw PythonOps.OverflowError("cannot convert float infinity to integer");
+            }
+            return __int__(Math.Ceiling(d));
+        }
+
+        public static object __floor__(double d) {
+            if (double.IsNaN(d)) {
+                throw PythonOps.ValueError("cannot convert float NaN to integer");
+            }
+            if (double.IsInfinity(d)) {
+                throw PythonOps.OverflowError("cannot convert float infinity to integer");
+            }
+            return __int__(Math.Floor(d));
+        }
+
         public static object __getnewargs__(CodeContext context, double self) {
             return PythonTuple.MakeTuple(DoubleOps.__new__(context, TypeCache.Double, self));
         }
@@ -520,7 +586,7 @@ namespace IronPython.Runtime.Operations {
             // Special values
             if (double.IsPositiveInfinity(d)) return 314159;
             if (double.IsNegativeInfinity(d)) return -314159;
-            if (double.IsNaN(d)) return 0;
+            if (double.IsNaN(d)) return d.GetHashCode();
             if (d == 0) return 0;
 
             // Python defines hash(d) as s * (m * 2**e mod P) with P = 2**31 - 1 for 32-bit hashes.
@@ -608,26 +674,32 @@ namespace IronPython.Runtime.Operations {
 
         [SpecialName]
         public static bool LessThan(double x, BigInteger y) {
+            if (Double.IsNaN(x)) return false;
             return Compare(x, y) < 0;
         }
         [SpecialName]
         public static bool LessThanOrEqual(double x, BigInteger y) {
+            if (Double.IsNaN(x)) return false;
             return Compare(x, y) <= 0;
         }
         [SpecialName]
         public static bool GreaterThan(double x, BigInteger y) {
+            if (Double.IsNaN(x)) return false;
             return Compare(x, y) > 0;
         }
         [SpecialName]
         public static bool GreaterThanOrEqual(double x, BigInteger y) {
+            if (Double.IsNaN(x)) return false;
             return Compare(x, y) >= 0;
         }
         [SpecialName]
         public static bool Equals(double x, BigInteger y) {
+            if (Double.IsNaN(x)) return false;
             return Compare(x, y) == 0;
         }
         [SpecialName]
         public static bool NotEquals(double x, BigInteger y) {
+            if (Double.IsNaN(x)) return true;
             return Compare(x, y) != 0;
         }
 
@@ -772,11 +844,18 @@ namespace IronPython.Runtime.Operations {
         public static string __format__(CodeContext/*!*/ context, double self, [NotNone] string/*!*/ formatSpec) {
             if (formatSpec == string.Empty) return __str__(context, self);
 
-            StringFormatSpec spec = StringFormatSpec.FromString(formatSpec);
+            StringFormatSpec spec = StringFormatSpec.FromString(
+                formatSpec,
+                "float");
             string digits = DoubleToFormatString(context, self, spec);
+            bool coercedZero = spec.NegativeZeroCoercion
+                && IsZeroDigits(digits);
 
             // nan never gets a "-"; isZero is false so that -0.0 keeps its sign
-            return spec.AlignNumericText(digits, false, Double.IsNaN(self) || Sign(self) > 0);
+            return spec.AlignNumericText(
+                digits,
+                false,
+                Double.IsNaN(self) || Sign(self) > 0 || coercedZero);
         }
 
         /// <summary>
@@ -819,11 +898,59 @@ namespace IronPython.Runtime.Operations {
             }
 
             if (spec.ThousandsComma) {
-                digits = FloatFormatter.AddGrouping(digits, ",", minWidth);
+                int groupingWidth = Math.Max(
+                    minWidth - FractionalSeparatorCount(spec, precision),
+                    0);
+                digits = FloatFormatter.AddGrouping(digits, ",", groupingWidth);
             } else if (spec.ThousandsUnderscore) {
-                digits = FloatFormatter.AddGrouping(digits, "_", minWidth);
+                int groupingWidth = Math.Max(
+                    minWidth - FractionalSeparatorCount(spec, precision),
+                    0);
+                digits = FloatFormatter.AddGrouping(digits, "_", groupingWidth);
+            }
+            if (spec.FractionalComma) {
+                digits = AddFractionalSeparator(digits, ',');
+            } else if (spec.FractionalUnderscore) {
+                digits = AddFractionalSeparator(digits, '_');
             }
             return digits;
+        }
+
+        private static string AddFractionalSeparator(string digits, char separator) {
+            int decimalPoint = digits.IndexOf('.');
+            if (decimalPoint < 0) return digits;
+
+            int exponent = digits.IndexOfAny(new[] { 'e', 'E' }, decimalPoint + 1);
+            int end = exponent < 0 ? digits.Length : exponent;
+            var result = new StringBuilder(digits.Length + (end - decimalPoint) / 3);
+            result.Append(digits, 0, decimalPoint + 1);
+            for (int i = decimalPoint + 1; i < end; i++) {
+                if (i > decimalPoint + 1
+                    && (i - decimalPoint - 1) % 3 == 0) {
+                    result.Append(separator);
+                }
+                result.Append(digits[i]);
+            }
+            result.Append(digits, end, digits.Length - end);
+            return result.ToString();
+        }
+
+        private static int FractionalSeparatorCount(
+            StringFormatSpec spec,
+            int precision) {
+            return (spec.FractionalComma || spec.FractionalUnderscore)
+                && precision > 3
+                ? (precision - 1) / 3
+                : 0;
+        }
+
+        internal static bool IsZeroDigits(string digits) {
+            bool seenDigit = false;
+            foreach (char ch in digits) {
+                if (ch is >= '1' and <= '9') return false;
+                if (ch == '0') seenDigit = true;
+            }
+            return seenDigit;
         }
 
         private static string DefaultFloatFormat() {
@@ -908,7 +1035,7 @@ namespace IronPython.Runtime.Operations {
                 return self;
             }
 
-            return ndigits > 0 ? self : 0.0;
+            return ndigits > 0 ? self : CopySign(0.0, self);
         }
 
         public static double __round__(double self, object ndigits) {

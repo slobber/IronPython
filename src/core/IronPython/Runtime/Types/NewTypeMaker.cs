@@ -87,11 +87,11 @@ namespace IronPython.Runtime.Types {
 
             if (typeInfo.BaseType.IsValueType) {
                 throw PythonOps.TypeError(
-                    "{0} is not an acceptable base type",
+                    "cannot derive from {0} because it is a value type",
                     typeInfo.BaseType.FullName);
             } else if (typeInfo.BaseType.IsSealed) {
                 throw PythonOps.TypeError(
-                    "{0} is not an acceptable base type",
+                    "cannot derive from {0} because it is sealed",
                     typeInfo.BaseType.FullName);
             }
 

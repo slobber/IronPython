@@ -11,6 +11,7 @@ using Microsoft.Scripting.Runtime;
 using Microsoft.Scripting.Utils;
 
 using IronPython.Compiler;
+using IronPython.Runtime.Operations;
 
 namespace IronPython.Runtime {
 
@@ -81,20 +82,11 @@ namespace IronPython.Runtime {
         /// global scope then built-ins is consulted.
         /// </summary>
         internal bool TryLookupBuiltin(string name, out object? value) {
-            object builtins;
-            if (!GlobalDict.TryGetValue("__builtins__", out builtins)) {
-                value = null;
-                return false;
-            }
-
-            if (builtins is PythonModule builtinsScope && builtinsScope.__dict__.TryGetValue(name, out value)) {
+            PythonDictionary? builtins = GetBuiltinsDict();
+            if (builtins is not null
+                && builtins.TryGetValue(name, out value)) {
                 return true;
             }
-
-            if (builtins is PythonDictionary dict && dict.TryGetValue(name, out value)) {
-                return true;
-            }
-
             value = null;
             return false;
         }
@@ -158,7 +150,15 @@ namespace IronPython.Runtime {
                     return builtinsScope.__dict__;
                 }
 
-                return builtins as PythonDictionary;
+                if (builtins is PythonDictionary dictionary) {
+                    return dictionary;
+                }
+
+                if (PythonOps.IsMappingType(DefaultContext.Default, builtins)) {
+                    return PythonDictionary.MakeDictFromIAC(
+                        DefaultContext.Default,
+                        builtins!);
+                }
             }
 
             return null;

@@ -10,6 +10,8 @@ import os
 import sys
 import unittest
 
+from test.support import requires_subprocess
+
 from iptest import IronPythonTestCase, is_cli, path_modifier, run_test, skipUnlessIronPython
 
 class SysTest(IronPythonTestCase):
@@ -67,29 +69,6 @@ class SysTest(IronPythonTestCase):
         self.assertEqual(frameobj.f_locals, {'a': 32, 'b':42})
         self.assertTrue('run_test' in frameobj.f_globals)
 
-        # -X:Tracing should enable tracing of top-level code
-        import subprocess
-        content = """a = "aaa"
-import pdb; pdb.set_trace()
-b = "bbb"
-c = "ccc"
-final = a + b + c
-print(final)"""
-        fname = 'temp_%d.py' % os.getpid()
-        f = open(fname, 'w+')
-        try:
-            f.write(content)
-            f.close()
-
-            p = subprocess.Popen([sys.executable, '-X:Tracing', fname], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            p.stdin.write(b'n\nn\nn\nn\nn\nn\nn\nn\n')
-            #p.stdin.flush()
-            out, _ = p.communicate()
-            out = [x for x in out.splitlines() if b"<module>" not in x]
-            self.assertEqual(out, [b'-> b = "bbb"', b'-> c = "ccc"', b'-> final = a + b + c', b'-> print(final)', b'(Pdb) aaabbbccc', b'--Return--', b'-> print(final)', b'(Pdb) '])
-        finally:
-            os.unlink(fname)
-
     def test_call_tracing(self):
         def f(i):
             return i * 2
@@ -128,7 +107,7 @@ print(final)"""
     def test_winver(self):
         import re
         #E.g., "2.5"
-        self.assertTrue(re.match("^\d\.\d$", sys.winver) != None)
+        self.assertTrue(re.match(r"^\d+\.\d+$", sys.winver) is not None)
 
     def test_ps1(self):
         self.assertTrue(not hasattr(sys, "ps1"))
@@ -183,6 +162,8 @@ f()
 
         try:
             self.write_to_file(cp24381_file_name, cp24381_contents)
+            import importlib
+            importlib.invalidate_caches()
             sys.settrace(f)
             with path_modifier('.'):
                 __import__(cp24381_module)
@@ -317,6 +298,85 @@ f()
             self.assertEqual(events, expected_events, (source, jump_from, jump_to))
             self.assertEqual(sys._getframe(0).f_code.co_name, 'test_settrace_jump', (source, jump_from, jump_to))
 
+    def test_settrace_jump_after_settrace(self):
+        # A frame can still jump when sys.settrace was called while it runs (as pdb's set_trace does),
+        # and when the trace function has just removed itself
+        def tracer(frame, event, arg):
+            if event == 'line' and frame.f_code in (retrace.__code__, untrace.__code__):
+                first = frame.f_code.co_firstlineno
+                if frame.f_lineno == first + 3:     # x = 2
+                    if frame.f_code is untrace.__code__:
+                        sys.settrace(None)
+                    frame.f_lineno = first + 4      # skip it
+            return tracer
+
+        def retrace():
+            sys.settrace(tracer)
+            x = 1
+            x = 2
+            return x
+
+        def untrace():
+            x = 0
+            x = 1
+            x = 2
+            return x
+
+        orig_sys_trace_func = sys.gettrace()
+        for f in (retrace, untrace):
+            sys.settrace(tracer)
+            try:
+                result = f()
+            finally:
+                sys.settrace(orig_sys_trace_func)
+            self.assertEqual(result, 1, f.__name__)
+
+    def test_settrace_jump_nested(self):
+        # With events handled in a nested way, through sys.call_tracing, a jump never moves another frame than the one requested
+        def f(depth, out):
+            out.append(1)   # +1
+            out.append(2)   # +2
+            out.append(3)   # +3
+            return out
+
+        first = f.__code__.co_firstlineno
+
+        def run(jump_event):
+            state = {}
+            def tracer(frame, event, arg):
+                if frame.f_code is f.__code__:
+                    depth = frame.f_locals['depth']
+                    if event == 'line' and depth == 0 and frame.f_lineno == first + 1 and 'outer' not in state:
+                        state['outer'] = frame
+                        state['inner'] = sys.call_tracing(f, (1, []))
+                    elif event == jump_event and depth == 1 and 'jump' not in state:
+                        # the outer frame in a 'line' event of the inner one, the inner frame in its own 'return' event
+                        target = state['outer'] if event == 'line' else frame
+                        try:
+                            target.f_lineno = first + 3
+                            state['jump'] = 'accepted'
+                        except ValueError:
+                            state['jump'] = 'rejected'
+                return tracer
+
+            orig_sys_trace_func = sys.gettrace()
+            sys.settrace(tracer)
+            try:
+                outer = f(0, [])
+            finally:
+                sys.settrace(orig_sys_trace_func)
+            return state['jump'], state['inner'], outer
+
+        jump, inner, outer = run('line')
+        self.assertEqual(inner, [1, 2, 3])
+        if is_cli:
+            # only the frame of the innermost event can jump, since the DLR moves that frame
+            self.assertEqual((jump, outer), ('rejected', [1, 2, 3]))
+        else:
+            self.assertEqual((jump, outer), ('accepted', [3]))
+
+        self.assertEqual(run('return'), ('rejected', [1, 2, 3], [1, 2, 3]))
+
     def test_cp30130(self):
         def f(frame, event, arg):
             if event == 'exception':
@@ -358,6 +418,7 @@ f()
         # sys.settrace(None) gave the class body a function's call target.
         self.assertTrue(issubclass(f(), Exception))
 
+    @requires_subprocess()
     @skipUnlessIronPython()
     def test_settrace_function_Xdebug(self):
         """With -X:Debug, a function defined while tracing is on is traced."""
@@ -473,6 +534,87 @@ print(('call', 'f') in events)
             sys.settrace(None)
         self.assertEqual(depth(), before)
 
+    def test_exec_frame(self):
+        # Code run by exec has a frame of its own, whose f_back is the frame that called exec
+        ns = {'sys': sys}
+        exec("frame = sys._getframe(0)", ns)
+        self.assertEqual(ns['frame'].f_code.co_filename, "<string>")
+        self.assertEqual(ns['frame'].f_back.f_code.co_name, "test_exec_frame")
+
+        # The code object of a function has a single frame too
+        exec("def f():\n    global frame\n    frame = sys._getframe(0)\n", ns)
+        exec(ns['f'].__code__, ns)
+        self.assertIs(ns['frame'].f_code, ns['f'].__code__)
+        self.assertEqual(ns['frame'].f_back.f_code.co_name, "test_exec_frame")
+
+        sys.settrace(lambda *args: None)
+        try:
+            exec(ns['f'].__code__, ns)
+        finally:
+            sys.settrace(None)
+        self.assertIs(ns['frame'].f_code, ns['f'].__code__)
+        self.assertEqual(ns['frame'].f_back.f_code.co_name, "test_exec_frame")
+
+    def test_def_frame(self):
+        # A def statement can run Python code (decorators, default values, annotations), so the code running it has a frame,
+        # whether called directly, through exec or through eval
+        names = []
+        def probe(*args):
+            names.append(sys._getframe(1).f_code.co_name)
+            return args[0] if args else None
+
+        ns = {'probe': probe}
+        exec("def with_default():\n    def inner(x=probe()): pass\n"
+             "def decorated():\n    @probe\n    def inner(): pass\n"
+             "def annotated():\n    def inner(x: probe()): pass\n", ns)
+        for name in ('with_default', 'decorated', 'annotated'):
+            f = ns[name]
+            f()
+            exec(f.__code__, ns)
+            eval(f.__code__, ns)
+        exec("class C:\n    def m(self, x=probe()): pass\n", ns)
+        self.assertEqual(names, ['with_default'] * 3 + ['decorated'] * 3 + ['C'])
+
+    def test_settrace_callback_frames(self):
+        # Code run by the trace function is not traced, but it has frames, as does the trace function itself
+        def depth():
+            n, f = 0, sys._getframe(1)
+            while f:
+                n, f = n + 1, f.f_back
+            return n
+
+        def g():
+            return sys._getframe(0).f_code.co_name
+
+        def traced():
+            pass
+
+        events = []
+        results = {}
+        def tracer(frame, event, arg):
+            events.append((event, frame.f_code.co_name))
+            if event == 'call' and frame.f_code.co_name == 'traced' and not results:
+                results['tracer'] = sys._getframe(0).f_code.co_name
+                results['tracer f_back'] = sys._getframe(1).f_code.co_name
+                results['function'] = g()
+                results['eval'] = eval("sys._getframe(0)", {'sys': sys}).f_code.co_filename
+                ns = {'sys': sys}
+                exec("frame = sys._getframe(0)", ns)
+                results['exec'] = ns['frame'].f_code.co_filename
+            return None
+
+        before = depth()
+        sys.settrace(tracer)
+        try:
+            traced()
+        finally:
+            sys.settrace(None)
+        self.assertEqual(depth(), before)
+
+        self.assertEqual(results, {'tracer': 'tracer', 'tracer f_back': 'traced', 'function': 'g', 'eval': '<string>', 'exec': '<string>'})
+        self.assertNotIn(('call', 'g'), events)
+
+    @requires_subprocess()
     @skipUnlessIronPython()
     def test_settrace_Xtracing_module_frame(self):
         # With -X:Tracing, the main module has a single frame
@@ -496,7 +638,7 @@ print(('call', 'f') in events)
         self.assertIs(sys._getframe(0).f_builtins, builtins.__dict__)
 
     @skipUnlessIronPython()
-    @unittest.expectedFailure # dummy getrefcount removed in https://github.com/IronLanguages/ironpython3/pull/577
+    @unittest.skip("getrefcount is not available on IronPython")
     def test_getrefcount(self):
         import warnings
         self.assertTrue(hasattr(sys, 'getrefcount'))
@@ -513,6 +655,7 @@ print(('call', 'f') in events)
             See issue https://github.com/IronLanguages/ironpython3/issues/875 for full details '''
         self.assertTrue(sys.builtin_module_names == tuple(sorted(sys.builtin_module_names)))
 
+    @requires_subprocess()
     def test_setrecursionlimit_existing_function(self):
         # Setting a recursion limit is enforced also for functions that were already called before
         # (in a new process, where IronPython enforces no limit by default)

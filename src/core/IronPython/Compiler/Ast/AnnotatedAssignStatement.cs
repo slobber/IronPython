@@ -6,61 +6,62 @@
 
 using System;
 
+using IronPython.Runtime;
 using IronPython.Runtime.Binding;
 
 using MSAst = System.Linq.Expressions;
 
 namespace IronPython.Compiler.Ast {
+    using Ast = MSAst.Expression;
+    using AstUtils = Microsoft.Scripting.Ast.Utils;
 
     public class AnnotatedAssignStatement : Statement {
-        public AnnotatedAssignStatement(
-            Expression target,
-            Expression annotation,
-            Expression? value,
-            bool simple,
-            string? annotationSource = null) {
+        public AnnotatedAssignStatement(Expression target, Expression annotation, Expression? value, bool simple) {
             Target = target;
             Annotation = annotation;
             Value = value;
             Simple = simple;
-            AnnotationSource = annotationSource;
         }
 
         public Expression Target { get; }
 
         public Expression Annotation { get; }
-        public string? AnnotationSource { get; }
 
         public Expression? Value { get; }
 
         public bool Simple { get; }
 
+        internal string? AnnotationSource { get; set; }
+
         public override MSAst.Expression Reduce() {
-            if (Simple && (Parent is PythonAst || Parent is ClassDefinition)) {
-                if (Target is NameExpression name) {
-                    MSAst.Expression annotation = MSAst.Expression.Call(
-                        AstMethods.SetAnnotation,
-                        Parent.LocalContext,
-                        MSAst.Expression.Constant(Parent is PythonAst),
-                        MSAst.Expression.Constant(name.Name),
-                        MSAst.Expression.Constant(
-                            AnnotationSource ?? GlobalParent.GetSourceText(Annotation.IndexSpan)),
-                        MSAst.Expression.Lambda<Func<object>>(
-                            MSAst.Expression.Convert(Annotation, typeof(object))),
-                        MSAst.Expression.Constant(GlobalParent.FutureAnnotations));
-                    if (Value is not null) {
-                        annotation = MSAst.Expression.Block(
-                            annotation,
-                            MSAst.Expression.Empty(),
-                            Target.TransformSet(Span, Value, PythonOperationKind.None));
-                    }
-                    return annotation;
-                }
+            if (Parent is PythonAst or ClassDefinition
+                && Target is NameExpression name) {
+                MSAst.Expression annotation = Ast.Call(
+                    AstMethods.SetAnnotation,
+                    Parent.LocalContext,
+                    Ast.Constant(Parent is PythonAst),
+                    Ast.Constant(name.Name),
+                    Ast.Constant(
+                        GlobalParent.GetSourceText(Annotation.IndexSpan)),
+                    Ast.Lambda<Func<object>>(
+                        AstUtils.Convert(Annotation, typeof(object))),
+                    Ast.Constant(GlobalParent.FutureAnnotations));
+                return Value is null
+                    ? annotation
+                    : Ast.Block(
+                        annotation,
+                        Target.TransformSet(
+                            Span,
+                            Value,
+                            PythonOperationKind.None));
             }
 
             return Value is null
                 ? Empty()
-                : Target.TransformSet(Span, Value, PythonOperationKind.None);
+                : Target.TransformSet(
+                    Span,
+                    Value,
+                    PythonOperationKind.None);
         }
 
         public override void Walk(PythonWalker walker) {

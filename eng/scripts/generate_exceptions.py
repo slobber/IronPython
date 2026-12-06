@@ -82,10 +82,10 @@ exceptionHierarchy = ExceptionInfo('BaseException', 'IronPython.Runtime.Exceptio
         ExceptionInfo('SystemExit', 'IronPython.Runtime.Exceptions.SystemExitException', None, ('code',), ()),
         ExceptionInfo('KeyboardInterrupt', 'Microsoft.Scripting.KeyboardInterruptException', None, (), ()),
         ExceptionInfo('GeneratorExit', 'IronPython.Runtime.Exceptions.GeneratorExitException', None, (), ()),
+        ExceptionInfo('CancelledError', 'System.OperationCanceledException', None, (), ()),
         ExceptionInfo('Exception', 'IronPython.Runtime.Exceptions.PythonException', None, (), (
                 ExceptionInfo('StopIteration', 'IronPython.Runtime.Exceptions.StopIterationException', None, ('value',), ()),
                 ExceptionInfo('StopAsyncIteration', 'IronPython.Runtime.Exceptions.StopAsyncIterationException', None, ('value',), ()),
-                ExceptionInfo('CancelledError', 'System.OperationCanceledException', None, (), ()),
                 ExceptionInfo('ArithmeticError', 'System.ArithmeticException', None, (), (
                         ExceptionInfo('FloatingPointError', 'IronPython.Runtime.Exceptions.FloatingPointException', None, (), ()),
                         ExceptionInfo('OverflowError', 'System.OverflowException', None, (), ()),
@@ -96,7 +96,7 @@ exceptionHierarchy = ExceptionInfo('BaseException', 'IronPython.Runtime.Exceptio
                 ExceptionInfo('AttributeError', 'IronPython.Runtime.Exceptions.AttributeErrorException', None, (), (), baseMapping = 'System.MissingMemberException'),
                 ExceptionInfo('BufferError', 'IronPython.Runtime.Exceptions.BufferException', None, (), ()),
                 ExceptionInfo('EOFError', 'System.IO.EndOfStreamException', None, (), ()),
-                ExceptionInfo('ImportError', 'IronPython.Runtime.Exceptions.ImportException', None, ('name', 'path'), (
+                ExceptionInfo('ImportError', 'IronPython.Runtime.Exceptions.ImportException', None, ('name', 'path', 'name_from'), (
                         ExceptionInfo('ModuleNotFoundError', 'IronPython.Runtime.Exceptions.ModuleNotFoundException', None, (), ()),
                     ),
                 ),
@@ -136,7 +136,7 @@ exceptionHierarchy = ExceptionInfo('BaseException', 'IronPython.Runtime.Exceptio
                         ExceptionInfo('RecursionError', 'IronPython.Runtime.Exceptions.RecursionException', None, (), ()),
                     ),
                 ),
-                ExceptionInfo('SyntaxError', 'Microsoft.Scripting.SyntaxErrorException', None, ('text', 'print_file_and_line', 'filename', 'lineno', 'offset', 'msg'), (
+                ExceptionInfo('SyntaxError', 'Microsoft.Scripting.SyntaxErrorException', None, ('text', 'print_file_and_line', 'filename', 'lineno', 'offset', 'msg', '_metadata'), (
                         ExceptionInfo('IndentationError', 'IronPython.Runtime.Exceptions.IndentationException', None, (), (
                                 ExceptionInfo('TabError', 'IronPython.Runtime.Exceptions.TabException', None, (), ()),
                             ),
@@ -387,7 +387,8 @@ def gen_one_new_exception(cw, exception, parent):
 
         for field in exception.fields:
             cw.writeline()
-            cw.writeline('public object %s { get; set; }' % fix_object(field))
+            new_modifier = " new" if exception.name == "ImportError" and field == "name" else ""
+            cw.writeline('public%s object %s { get; set; }' % (new_modifier, fix_object(field)))
 
         cw.exit_block()
         cw.writeline()
@@ -424,6 +425,9 @@ def module_gen(cw):
         gen_one_exception_module_entry(cw, child, exceptionHierarchy)
 
 def gen_one_exception_builtin_entry(cw, exception, parent):
+    if exception.name == 'CancelledError':
+        return
+
     cw.writeline("public static PythonType %s => %s;" % (exception.name, exception.InternalPythonType))
 
     for child in exception.subclasses:

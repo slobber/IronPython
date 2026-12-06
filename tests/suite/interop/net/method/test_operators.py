@@ -261,8 +261,8 @@ class OperatorsTest(IronPythonTestCase):
         z = AllOpsClass.__ror__(y, x); self.AreValueFlagEqual(z, 7, 270)
 
         # bad msg? 'type'
-        self.assertRaisesMessage(AttributeError, "'type' object has no attribute '__rlshift__'", lambda: AllOpsClass.__rlshift__(2, x))
-        self.assertRaisesMessage(AttributeError, "'type' object has no attribute '__rrshift__'", lambda: AllOpsClass.__rrshift__(2, x))
+        self.assertRaisesMessage(AttributeError, "type object 'AllOpsClass' has no attribute '__rlshift__'", lambda: AllOpsClass.__rlshift__(2, x))
+        self.assertRaisesMessage(AttributeError, "type object 'AllOpsClass' has no attribute '__rrshift__'", lambda: AllOpsClass.__rrshift__(2, x))
 
         z = AllOpsClass.__iadd__(x, y); self.AreValueFlagEqual(z, 9, 450)
         z = AllOpsClass.__isub__(x, y); self.AreValueFlagEqual(z, 5, 390)

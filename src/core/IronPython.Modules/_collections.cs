@@ -31,14 +31,15 @@ namespace IronPython.Modules {
             private object[] _data;
             private readonly object _lockObj = new object();
             private int _head, _tail;
-            private int _itemCnt, _maxLen, _version;
+            private int _itemCnt, _version;
+            private long _maxLen;
 
             public deque() : this(-1) { }
 
-            private deque(int maxlen) {
+            private deque(long maxlen) {
                 // internal private constructor accepts maxlen < 0
                 _maxLen = maxlen;
-                _data = _maxLen < 0 ? new object[8] : new object[Math.Min(_maxLen, 8)];
+                _data = _maxLen < 0 ? new object[8] : new object[(int)Math.Min(_maxLen, 8)];
             }
 
             public static object __new__(CodeContext/*!*/ context, PythonType cls, [ParamDictionary] IDictionary<object, object> dict, [NotNone] params object[] args) {
@@ -77,7 +78,7 @@ namespace IronPython.Modules {
                 }
             }
 
-            private static int VerifyMaxLen(IDictionary<object, object> dict) {
+            private static long VerifyMaxLen(IDictionary<object, object> dict) {
                 if (dict.Count != 1) {
                     throw PythonOps.TypeError("deque() takes at most 1 keyword argument ({0} given)", dict.Count);
                 }
@@ -93,15 +94,15 @@ namespace IronPython.Modules {
                 return VerifyMaxLenValue(value);
             }
 
-            private static int VerifyMaxLenValue(object value) {
+            private static long VerifyMaxLenValue(object value) {
                 if (value is null) {
                     return -1;
                 }
 
-                int res = value switch {
+                long res = value switch {
                     int i32 => i32,
-                    BigInteger bi => (int)bi,
-                    Extensible<BigInteger> ebi => (int)ebi.Value,
+                    BigInteger bi => checked((long)bi),
+                    Extensible<BigInteger> ebi => checked((long)ebi.Value),
                     _ => throw PythonOps.TypeError("an integer is required")
                 };
 
@@ -180,7 +181,7 @@ namespace IronPython.Modules {
                     _head = _tail = 0;
                     _itemCnt = 0;
                     if (_maxLen < 0) _data = new object[8];
-                    else _data = new object[Math.Min(_maxLen, 8)];
+                    else _data = new object[(int)Math.Min(_maxLen, 8)];
                 }
             }
 
@@ -482,7 +483,7 @@ namespace IronPython.Modules {
                 return null;
             }
 
-            public object maxlen => _maxLen == -1 ? null : (object)_maxLen;
+            public object maxlen => _maxLen == -1 ? null : PythonOps.ConvertToPythonPrimitive(_maxLen);
 
             #endregion
 
@@ -509,13 +510,26 @@ namespace IronPython.Modules {
             }
 
             public object __copy__(CodeContext/*!*/ context) {
+                object result;
                 if (GetType() == typeof(deque)) {
                     deque res = new deque(_maxLen);
                     res.extend(context, ((IEnumerable)this).GetEnumerator());
-                    return res;
+                    result = res;
                 } else {
-                    return PythonCalls.Call(context, DynamicHelpers.GetPythonType(this), ((IEnumerable)this).GetEnumerator());
+                    PythonType type = DynamicHelpers.GetPythonType(this);
+                    result = _maxLen < 0
+                        ? PythonCalls.Call(
+                            context,
+                            type,
+                            ((IEnumerable)this).GetEnumerator())
+                        : PythonCalls.Call(
+                            context,
+                            type,
+                            ((IEnumerable)this).GetEnumerator(),
+                            maxlen);
                 }
+                CopyInstanceState(context, result);
+                return result;
             }
 
             public void __delitem__(CodeContext/*!*/ context, object index) {
@@ -554,9 +568,43 @@ namespace IronPython.Modules {
                 return PythonTuple.MakeTuple(
                     DynamicHelpers.GetPythonType(this),
                     _maxLen == -1 ? PythonTuple.EMPTY : PythonTuple.MakeTuple(PythonTuple.EMPTY, maxlen),
-                    GetType() == typeof(deque) ? null : PythonOps.GetBoundAttr(context, this, "__dict__"),
+                    GetType() == typeof(deque)
+                        ? null
+                        : ObjectOps.__getstate__(context, this),
                     PythonOps.GetEnumeratorObject(context, this)
                 );
+            }
+
+            private void CopyInstanceState(CodeContext context, object target) {
+                object state = ObjectOps.__getstate__(context, this);
+                PythonDictionary dict = null;
+                PythonDictionary slots = null;
+                if (state is PythonDictionary dictionary) {
+                    dict = dictionary;
+                } else if (state is PythonTuple tuple) {
+                    dict = tuple[0] as PythonDictionary;
+                    slots = tuple[1] as PythonDictionary;
+                }
+
+                if (dict is not null) {
+                    object targetDict = PythonOps.GetBoundAttr(
+                        context,
+                        target,
+                        "__dict__");
+                    PythonCalls.Call(
+                        context,
+                        PythonOps.GetBoundAttr(context, targetDict, "update"),
+                        dict);
+                }
+                if (slots is not null) {
+                    foreach (KeyValuePair<object, object> item in slots) {
+                        PythonOps.SetAttr(
+                            context,
+                            target,
+                            item.Key as string,
+                            item.Value);
+                    }
+                }
             }
 
             public int __len__() {
@@ -582,7 +630,7 @@ namespace IronPython.Modules {
             public static deque Add(CodeContext context, [NotNone] deque x, [NotNone] deque y) {
                 var d = (deque)__new__(context, DynamicHelpers.GetPythonType(x), null, null);
                 if (x._maxLen > 0) {
-                    d.__init__(context, x, x._maxLen);
+                    d.__init__(context, x, PythonOps.ConvertToPythonPrimitive(x._maxLen));
                 } else {
                     d.__init__(context, x);
                 }
@@ -603,9 +651,11 @@ namespace IronPython.Modules {
                     Debug.Assert(d._head == 0);
                     d._tail = 0;
                 } else {
-                    var tempdata = ArrayOps.Multiply(d._data, d._itemCnt, (d._maxLen + (d._itemCnt - 1)) / d._itemCnt);
-                    var data = new object[d._maxLen];
-                    Array.Copy(tempdata, tempdata.Length - d._maxLen, data, 0, data.Length);
+                    int maxLen = checked((int)d._maxLen);
+                    int repeatCount = checked((int)((d._maxLen + (d._itemCnt - 1)) / d._itemCnt));
+                    var tempdata = ArrayOps.Multiply(d._data, d._itemCnt, repeatCount);
+                    var data = new object[maxLen];
+                    Array.Copy(tempdata, tempdata.Length - maxLen, data, 0, data.Length);
                     d._data = data;
                     d._itemCnt = data.Length;
                     Debug.Assert(d._head == 0);
@@ -845,7 +895,7 @@ namespace IronPython.Modules {
 
                 object[] newData;
                 if (_maxLen < 0) newData = new object[_data.Length * 2];
-                else newData = new object[Math.Min(_maxLen, _data.Length * 2)];
+                else newData = new object[(int)Math.Min(_maxLen, _data.Length * 2)];
 
                 // make the array completely sequential again
                 // by starting head back at 0.
@@ -1157,7 +1207,7 @@ namespace IronPython.Modules {
         }
 
         [PythonType]
-        public class defaultdict : PythonDictionary {
+        public class defaultdict : PythonDictionary, IDictionaryUnionRhs {
             private readonly CallSite<Func<CallSite, CodeContext, object, object>> _missingSite;
 
             public defaultdict(CodeContext/*!*/ context) {
@@ -1194,6 +1244,17 @@ namespace IronPython.Modules {
 
             public object default_factory { get; set; }
 
+            [SpecialName, PropertyMethod]
+            public void Deletedefault_factory() {
+                default_factory = null;
+            }
+
+            public object _get_default_factory() => default_factory;
+
+            public void _set_default_factory(object value) => default_factory = value;
+
+            public void _delete_default_factory() => default_factory = null;
+
             public object __missing__(CodeContext context, object key) {
                 object factory = default_factory;
 
@@ -1201,7 +1262,39 @@ namespace IronPython.Modules {
                     throw PythonOps.KeyError(key);
                 }
 
-                return this[key] = _missingSite.Target.Invoke(_missingSite, context, factory);
+                object value = _missingSite.Target.Invoke(_missingSite, context, factory);
+                if (ContainsKey(key)) {
+                    return this[key];
+                }
+
+                this[key] = value;
+                return value;
+            }
+
+            public new object __or__(CodeContext context, object other) {
+                object result = base.__or__(context, other);
+                return result is NotImplementedType
+                    ? result
+                    : CopyResult(context, result);
+            }
+
+            public new object __ror__(CodeContext context, object other) {
+                object result = base.__ror__(context, other);
+                return result is NotImplementedType
+                    ? result
+                    : CopyResult(context, result);
+            }
+
+            object IDictionaryUnionRhs.UnionFromLeft(CodeContext context, object left) {
+                return __ror__(context, left);
+            }
+
+            private defaultdict CopyResult(CodeContext context, object result) {
+                defaultdict copy = new defaultdict(context) {
+                    default_factory = default_factory
+                };
+                copy.update(context, result);
+                return copy;
             }
 
             public object __copy__(CodeContext/*!*/ context) {

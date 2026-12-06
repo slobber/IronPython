@@ -35,18 +35,18 @@ def test_compile(self):
         ("global 1", "invalid syntax", 1),
         ("x=10\nyield x\n", "'yield' outside function", 2),
         ("return\n", "'return' outside function", 1),
-        ("def f(x=10, y):\n    pass", "non-default argument follows default argument", 1),
+        ("def f(x=10, y):\n    pass", "parameter without a default follows parameter with a default", 1),
         ("def f(for):\n    pass", "invalid syntax", 1),
         ("f(3 = )", 'expression cannot contain assignment, perhaps you meant "=="?' if sys.version_info >= (3,9) else "expected name" if is_cli else "invalid syntax", 1),
         ("dict(a=1,a=2)", "keyword argument repeated: a" if sys.version_info >= (3,9) else "keyword argument repeated", 1),
-        ("def f(a,a): pass", "duplicate argument 'a' in function definition", 1),
-        ("def f((a,b),(c,b)): pass", "invalid syntax", 1),
+        ("def f(a,a): pass", "duplicate parameter 'a' in function definition", 1),
+        ("def f((a,b),(c,b)): pass", "Function parameters cannot be parenthesized", 1),
         ("x = 10\nx = x[]", "invalid syntax", 2),
         ("break", "'break' outside loop", 1),
         ("if 1:\n\tbreak", "'break' outside loop", 2),
-        ("if 1:\n\tx+y=22", "can't assign to operator", 2),
+        ("if 1:\n\tx+y=22", "cannot assign to expression here. Maybe you meant '==' instead of '='?", 2),
         ("if 1:\n\tdel f()", "can't delete function call", 2),
-        ("if 1:\nfoo()\n", "expected an indented block", 2),
+        ("if 1:\nfoo()\n", "expected an indented block after 'if' statement on line 1", 2),
         ("'abc'.1", "invalid syntax", 1),
         ("'abc'.1L", "invalid syntax", 1),
         ("'abc'.1j", "invalid syntax", 1),
@@ -60,8 +60,8 @@ def test_compile(self):
         ("x = 'abc'\nx 0j", "invalid syntax", 2),
         ('def f():\n    del (yield 5)\n', "can't delete yield expression", 2),
         ('a,b,c += 1,2,3', "'tuple' is an illegal expression for augmented assignment" if sys.version_info >= (3,9) else "illegal expression for augmented assignment", 1),
-        ('def f():\n    a = yield 3 = yield 4', "can't assign to yield expression" if is_cli else "assignment to yield expression not possible", 2),
-        ('((yield a), 2,3) = (2,3,4)', "can't assign to yield expression", 1),
+        ('def f():\n    a = yield 3 = yield 4', "assignment to yield expression not possible", 2),
+        ('((yield a), 2,3) = (2,3,4)', "assignment to yield expression not possible", 1),
         ('(2,3) = (3,4)', "can't assign to literal", 1),
         ("def e():\n    break", "'break' outside loop", 2),
         ("def g():\n    for x in range(10):\n        print(x)\n    break\n", "'break' outside loop", 4),
@@ -707,24 +707,27 @@ class HasASyntaxException:
                 self.assertEqual(e.text, expectedText)
 
     def test_error_parameters(self):
-        tests = [("if 1:", 0x200, ('expected an indented block' if sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 1, 6 if is_cli else 5, 'if 1:')) ),
-                ("if 1:\n", 0x200, ('expected an indented block' if sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 1, 6, 'if 1:\n')) ),
-                ("if 1:", 0x000, ('expected an indented block' if sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 1, 6 if is_cli else 5, 'if 1:')) ),
-                ("if 1:\n", 0x000, ('expected an indented block' if sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 1, 6, 'if 1:\n')) ),
-                ("if 1:\n\n", 0x200, ('expected an indented block' if sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 1, 6, 'if 1:\n') if is_cli else ('dummy', 2, 1, '\n')) ),
-                ("if 1:\n\n", 0x000, ('expected an indented block' if sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 1, 6, 'if 1:\n') if is_cli else ('dummy', 2, 1, '\n')) ),
-                ("if 1:\n  if 1:", 0x200, ('expected an indented block' if sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 2, 8 if is_cli else 7, '  if 1:')) ),
-                ("if 1:\n  if 1:\n", 0x200, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 2, 8, '  if 1:\n')) ),
-                ("if 1:\n  if 1:", 0x000, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 2, 8 if is_cli else 7, '  if 1:')) ),
-                ("if 1:\n  if 1:\n", 0x000, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 2, 8, '  if 1:\n')) ),
-                ("if 1:\n  if 1:\n\n", 0x200, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 2, 8, '  if 1:\n') if is_cli else ('dummy', 3, 1, '\n')) ),
-                ("if 1:\n  if 1:\n\n", 0x000, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 2, 8, '  if 1:\n') if is_cli else ('dummy', 3, 1, '\n')) ),
-                ("class MyClass(object):\n\tabc = 42\n\tdef __new__(cls):\n", 0x200, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 3, 19, '\tdef __new__(cls):\n')) ),
-                ("class MyClass(object):\n\tabc = 42\n\tdef __new__(cls):\n", 0x000, ('expected an indented block' if is_cli or sys.version_info >= (3,9) else 'unexpected EOF while parsing', ('dummy', 3, 19, '\tdef __new__(cls):\n')) ),
-                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n  ", 0x000, ('unindent does not match any outer indentation level', ('dummy', 9, 2, '  '))),
-                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n  ", 0x200, ('unindent does not match any outer indentation level', ('dummy', 9, 2, '  '))),
-                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n   ", 0x000, ('unindent does not match any outer indentation level', ('dummy', 9, 3, '   '))),
-                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n   ", 0x200, ('unindent does not match any outer indentation level', ('dummy', 9, 3, '   '))),
+        if_error = "expected an indented block after 'if' statement on line 1"
+        nested_if_error = "expected an indented block after 'if' statement on line 2"
+        function_error = "expected an indented block after function definition on line 3"
+        tests = [("if 1:", 0x200, (if_error, ('dummy', 1, 6 if is_cli else 5, 'if 1:')) ),
+                ("if 1:\n", 0x200, (if_error, ('dummy', 1, 6, 'if 1:\n')) ),
+                ("if 1:", 0x000, (if_error, ('dummy', 1, 6 if is_cli else 5, 'if 1:')) ),
+                ("if 1:\n", 0x000, (if_error, ('dummy', 1, 6, 'if 1:\n')) ),
+                ("if 1:\n\n", 0x200, (if_error, ('dummy', 1, 6, 'if 1:\n') if is_cli else ('dummy', 2, 1, '\n')) ),
+                ("if 1:\n\n", 0x000, (if_error, ('dummy', 1, 6, 'if 1:\n') if is_cli else ('dummy', 2, 1, '\n')) ),
+                ("if 1:\n  if 1:", 0x200, (nested_if_error, ('dummy', 2, 8 if is_cli else 7, '  if 1:')) ),
+                ("if 1:\n  if 1:\n", 0x200, (nested_if_error, ('dummy', 2, 8, '  if 1:\n')) ),
+                ("if 1:\n  if 1:", 0x000, (nested_if_error, ('dummy', 2, 8 if is_cli else 7, '  if 1:')) ),
+                ("if 1:\n  if 1:\n", 0x000, (nested_if_error, ('dummy', 2, 8, '  if 1:\n')) ),
+                ("if 1:\n  if 1:\n\n", 0x200, (nested_if_error, ('dummy', 2, 8, '  if 1:\n') if is_cli else ('dummy', 3, 1, '\n')) ),
+                ("if 1:\n  if 1:\n\n", 0x000, (nested_if_error, ('dummy', 2, 8, '  if 1:\n') if is_cli else ('dummy', 3, 1, '\n')) ),
+                ("class MyClass(object):\n\tabc = 42\n\tdef __new__(cls):\n", 0x200, (function_error, ('dummy', 3, 19, '\tdef __new__(cls):\n')) ),
+                ("class MyClass(object):\n\tabc = 42\n\tdef __new__(cls):\n", 0x000, (function_error, ('dummy', 3, 19, '\tdef __new__(cls):\n')) ),
+                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n  ", 0x000, ('unindent does not match any outer indentation level', ('dummy', 9, 1, '  '))),
+                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n  ", 0x200, ('unindent does not match any outer indentation level', ('dummy', 9, 1, '  '))),
+                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n   ", 0x000, ('unindent does not match any outer indentation level', ('dummy', 9, 1, '   '))),
+                ("def  Foo():\n\n    # comment\n\n    Something = -1\n\n\n\n   ", 0x200, ('unindent does not match any outer indentation level', ('dummy', 9, 1, '   '))),
                 ]
 
         for input, flags, res in tests:
@@ -834,17 +837,17 @@ def x(self):
 
 def x(self):
     pass
-    """, ["invalid syntax"])
+    """, ["expected ':'"])
 
         TestErrors("""class x(
 
 def x(self):
-    pass""", ["invalid syntax", "invalid syntax", "invalid syntax"]) # https://github.com/IronLanguages/ironpython3/issues/1034
+    pass""", ["invalid syntax", "'(' was never closed", "expected ':'"])
 
         TestErrors("""class X:
     if x:
 
-    def x(): pass""", ['expected an indented block'])
+    def x(): pass""", ["expected an indented block after 'if' statement on line 2"])
 
         TestErrors("""class X:
     if x is None:
@@ -876,7 +879,7 @@ def x(self):
 
     def g(self): pass""", ["invalid syntax"])
 
-        TestErrors("""f() += 1""", ["can't assign to function call"])
+        TestErrors("""f() += 1""", ["'function call' is an illegal expression for augmented assignment"])
 
     def test_syntax_warnings(self):
         if is_cli or sys.version_info >= (3,6):

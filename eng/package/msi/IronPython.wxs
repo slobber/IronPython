@@ -1,5 +1,5 @@
 ﻿<?include Version.wxi ?>
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Fragment>
     <DirectoryRef Id="INSTALLDIR">
 
@@ -12,44 +12,68 @@
       </Component>
 
       <Component>
-        <File Id="ipy.exe" Source="$(var.PlatformDir)\ipy.exe">
-          <netfx:NativeImage Id="ngen_ipy.exe" Platform="all" AppBaseDirectory="INSTALLDIR" />
-        </File>
+        <File Id="ipy.exe" Source="$(var.PlatformDir)\ipy.exe" />
       </Component>
       <Component>
-        <File Id="ipyc.exe" Source="$(var.PlatformDir)\ipyc.exe">
-          <netfx:NativeImage Id="ngen_ipyc.exe" Platform="all" AppBaseDirectory="INSTALLDIR" />
-        </File>
+        <File Id="ipyc.exe" Source="$(var.PlatformDir)\ipyc.exe" />
       </Component>
       <Component>
         <File Id="IKVM.Reflection.dll" Source="$(var.PlatformDir)\IKVM.Reflection.dll" />
       </Component>
 
       <Component>
-        <File Id="ipyw.exe" Source="$(var.PlatformDir)\ipyw.exe">
-          <netfx:NativeImage Id="ngen_ipyw.exe" Platform="all" AppBaseDirectory="INSTALLDIR" />
-        </File>
+        <File Id="ipyw.exe" Source="$(var.PlatformDir)\ipyw.exe" />
+      </Component>
+      <Component>
+        <File Id="ipy.deps.json" Source="$(var.PlatformDir)\ipy.deps.json" />
+      </Component>
+      <Component>
+        <File Id="ipy.runtimeconfig.json" Source="$(var.PlatformDir)\ipy.runtimeconfig.json" />
+      </Component>
+      <Component>
+        <File Id="ipyc.deps.json" Source="$(var.PlatformDir)\ipyc.deps.json" />
+      </Component>
+      <Component>
+        <File Id="ipyc.runtimeconfig.json" Source="$(var.PlatformDir)\ipyc.runtimeconfig.json" />
+      </Component>
+      <Component>
+        <File Id="ipyw.deps.json" Source="$(var.PlatformDir)\ipyw.deps.json" />
+      </Component>
+      <Component>
+        <File Id="ipyw.runtimeconfig.json" Source="$(var.PlatformDir)\ipyw.runtimeconfig.json" />
       </Component>
       <Directory Id="IronPython_DLLs" Name="DLLs">
+        <Component>
+          <File Id="SQLitePCLRaw.batteries_v2.dll" Source="$(var.PlatformDir)\DLLs\SQLitePCLRaw.batteries_v2.dll" />
+        </Component>
+        <Component>
+          <File Id="SQLitePCLRaw.core.dll" Source="$(var.PlatformDir)\DLLs\SQLitePCLRaw.core.dll" />
+        </Component>
+        <Component>
+          <File Id="SQLitePCLRaw.provider.e_sqlite3.dll" Source="$(var.PlatformDir)\DLLs\SQLitePCLRaw.provider.e_sqlite3.dll" />
+        </Component>
         <Component>
           <File Id="IronPython.Wpf.dll" Source="$(var.PlatformDir)\DLLs\IronPython.Wpf.dll" />
         </Component>
         <Component>
           <File Id="IronPython.SQLite.dll" Source="$(var.PlatformDir)\DLLs\IronPython.SQLite.dll" />
         </Component>
+        <Directory Id="IronPython_Runtimes" Name="runtimes">
+          <Directory Id="IronPython_Runtime_WinX64" Name="win-x64">
+            <Directory Id="IronPython_Runtime_WinX64_Native" Name="native">
+              <Component>
+                <File Id="e_sqlite3.dll" Source="$(var.PlatformDir)\DLLs\runtimes\win-x64\native\e_sqlite3.dll" />
+              </Component>
+            </Directory>
+          </Directory>
+        </Directory>
       </Directory>
 
       <Component>
-        <File Id="System.Buffers.dll" Source="$(var.PlatformDir)\System.Buffers.dll" />
+        <File Id="System.CodeDom.dll" Source="$(var.PlatformDir)\System.CodeDom.dll" />
       </Component>
       <Component>
-        <File Id="System.Memory.dll" Source="$(var.PlatformDir)\System.Memory.dll" />
-      </Component>
-      <Component>
-        <File Id="System.Numerics.Vectors.dll" Source="$(var.PlatformDir)\System.Numerics.Vectors.dll" />
-      </Component>
-      <Component>
-        <File Id="System.Runtime.CompilerServices.Unsafe.dll" Source="$(var.PlatformDir)\System.Runtime.CompilerServices.Unsafe.dll" />
+        <File Id="ZstdSharp.dll" Source="$(var.PlatformDir)\ZstdSharp.dll" />
       </Component>
 
       <Component>
@@ -102,15 +126,23 @@
       <ComponentRef Id="IronPython.Modules.dll" />
       <ComponentRef Id="IronPython.Wpf.dll" />
       <ComponentRef Id="IronPython.SQLite.dll" />
+      <ComponentRef Id="SQLitePCLRaw.batteries_v2.dll" />
+      <ComponentRef Id="SQLitePCLRaw.core.dll" />
+      <ComponentRef Id="SQLitePCLRaw.provider.e_sqlite3.dll" />
+      <ComponentRef Id="e_sqlite3.dll" />
       <ComponentRef Id="ipy.exe" />
       <ComponentRef Id="ipyw.exe" />
       <ComponentRef Id="ipyc.exe" />
+      <ComponentRef Id="ipy.deps.json" />
+      <ComponentRef Id="ipy.runtimeconfig.json" />
+      <ComponentRef Id="ipyc.deps.json" />
+      <ComponentRef Id="ipyc.runtimeconfig.json" />
+      <ComponentRef Id="ipyw.deps.json" />
+      <ComponentRef Id="ipyw.runtimeconfig.json" />
       <ComponentRef Id="IKVM.Reflection.dll" />
       <ComponentRef Id="README.md" />
-      <ComponentRef Id="System.Buffers.dll" />
-      <ComponentRef Id="System.Memory.dll" />
-      <ComponentRef Id="System.Numerics.Vectors.dll" />
-      <ComponentRef Id="System.Runtime.CompilerServices.Unsafe.dll" />
+      <ComponentRef Id="System.CodeDom.dll" />
+      <ComponentRef Id="ZstdSharp.dll" />
       <ComponentRef Id="LICENSE" />
       <ComponentRef Id="InstallationKey" />
       <ComponentRef Id="CommonPythonRegistration" />

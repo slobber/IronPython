@@ -7,12 +7,6 @@
   <Folder Name="/DLR/Tests/">
     <Project Path="src/dlr/tests/ClrAssembly/ClrAssembly.csproj" />
   </Folder>
-  <Folder Name="/Compiler/">
-    <Project Path="src/compiler/IronPython.Compiler.Syntax/IronPython.Compiler.Syntax.csproj" />
-    <Project Path="src/compiler/IronPython.ParserGenerator.Core/IronPython.ParserGenerator.Core.csproj" />
-    <Project Path="src/compiler/IronPython.ParserGenerator.Cli/IronPython.ParserGenerator.Cli.csproj" />
-    <Project Path="src/compiler/IronPython.ParserGenerator.SourceGenerator/IronPython.ParserGenerator.SourceGenerator.csproj" />
-  </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
     <File Path=".gitignore" />
@@ -67,6 +61,7 @@
   <Project Path="src/extensions/IronPython.Wpf/IronPython.Wpf.csproj" />
   <Project Path="src/roslyn/IronPython.Analyzer/IronPython.Analyzer.csproj" />
   <Project Path="src/roslyn/IronPython.SourceGenerator/IronPython.SourceGenerator.csproj" />
+  <Project Path="tests/IronPython.Benchmarks/IronPython.Benchmarks.csproj" />
   <Project Path="tests/IronPython.Tests/IronPython.Tests.csproj" />
   <Project Path="tests/IronPythonTest/IronPythonTest.csproj" />
 </Solution>

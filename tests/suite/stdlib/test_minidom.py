@@ -20,7 +20,8 @@ def load_tests(loader, standard_tests, pattern):
         if sys.version_info >= (3, 6):
             failing_tests += [
                 test.test_minidom.MinidomTest('testCloneNodeEntity'), # https://github.com/IronLanguages/ironpython2/issues/464
-                test.test_minidom.MinidomTest('testEncodings'), # https://github.com/IronLanguages/ironpython2/issues/464
+                test.test_minidom.MinidomTest('test_isWhitespaceInElementContent'),
+                test.test_minidom.MinidomTest('test_remove_whitespace_in_element_content'),
             ]
 
         skip_tests = []

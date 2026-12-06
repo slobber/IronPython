@@ -2,8 +2,6 @@
 // The .NET Foundation licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
-using System.Linq;
-
 using MSAst = System.Linq.Expressions;
 
 using Microsoft.Scripting;
@@ -22,15 +20,6 @@ namespace IronPython.Compiler.Ast {
 
         public string Name { get; }
 
-        /// <summary>
-        /// True when this name is a compiler temporary rather than a name
-        /// visible in Python source. Such names participate in code generation
-        /// but are omitted from locals(), co_varnames, and closure dictionaries.
-        /// </summary>
-        internal bool IsCompilerGenerated { get; set; }
-
-        internal bool SuppressDebugInfo { get; set; }
-
         internal PythonReference Reference { get; set; }
 
         /// <summary>
@@ -43,13 +32,7 @@ namespace IronPython.Compiler.Ast {
         public override MSAst.Expression Reduce() {
             MSAst.Expression read;
 
-            if (Name is "__build_type_alias__" or "__build_generic_base__" or "__build_type_parameter__") {
-                read = Ast.Call(
-                    typeof(IronPython.Runtime.Operations.PythonOps).GetMethod(
-                        nameof(IronPython.Runtime.Operations.PythonOps.GetCompilerIntrinsic))!,
-                    Parent.LocalContext,
-                    Ast.Constant(Name));
-            } else if (Reference.PythonVariable == null) {
+            if (Reference.PythonVariable == null) {
                 read = Ast.Call(
                     AstMethods.LookupName,
                     Parent.LocalContext,
@@ -84,36 +67,13 @@ namespace IronPython.Compiler.Ast {
                 );
             }
 
-            SourceSpan aspan = span.IsValid && !SuppressDebugInfo
-                ? new SourceSpan(Span.Start, span.End)
-                : SourceSpan.None;
+            SourceSpan aspan = span.IsValid ? new SourceSpan(Span.Start, span.End) : SourceSpan.None;
 
             if (Reference.PythonVariable != null) {
                 assignment = AssignValue(
                     Parent.GetVariableExpression(Reference.PythonVariable),
                     ConvertIfNeeded(right, typeof(object))
                 );
-                if (Parent is ClassDefinition classDefinition
-                    && classDefinition.IsExposedLocal(Reference.PythonVariable)) {
-                    assignment = Ast.Block(
-                        assignment,
-                        Ast.Call(
-                            null,
-                            AstMethods.SetName,
-                            Parent.LocalContext,
-                            Ast.Constant(Name),
-                            AstUtils.Convert(right, typeof(object))));
-                    if (classDefinition.TypeParameterNames.Contains(Name)) {
-                        assignment = Ast.Block(
-                            assignment,
-                            Ast.Call(
-                                typeof(IronPython.Runtime.Operations.PythonOps).GetMethod(
-                                    nameof(IronPython.Runtime.Operations.PythonOps.SetShadowedTypeParameter))!,
-                                Parent.LocalContext,
-                                Ast.Constant(Name),
-                                AstUtils.Convert(right, typeof(object))));
-                    }
-                }
             } else {
                 assignment = Ast.Call(
                     null,
@@ -127,9 +87,17 @@ namespace IronPython.Compiler.Ast {
             return GlobalParent.AddDebugInfoAndVoid(assignment, aspan);
         }
 
-        internal override string CheckAssign() => null;
+        internal override string CheckAssign() {
+            return Name == "__debug__"
+                ? "cannot assign to __debug__"
+                : null;
+        }
 
-        internal override string CheckDelete() => null;
+        internal override string CheckDelete() {
+            return Name == "__debug__"
+                ? "cannot delete __debug__"
+                : null;
+        }
 
         internal override MSAst.Expression TransformDelete() {
             if (Reference.PythonVariable != null) {

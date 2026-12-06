@@ -58,7 +58,7 @@ class ArgumentsTest(IronPythonTestCase):
         self.assertRaisesMessage(TypeError, "M200() takes exactly 1 argument (2 given)", lambda: f(1, other = 1))
         self.assertRaisesMessage(TypeError, "M200() takes exactly 1 argument (2 given)", lambda: f(other = 1, arg = 2))
         self.assertRaisesMessage(TypeError, "M200() takes exactly 1 argument (2 given)", lambda: f(arg = 1, other = 2))
-        self.assertRaisesMessage(TypeError, "M200() takes exactly 1 argument (2 given)", lambda: f(arg = 1, **{'arg' : 2})) # msg
+        self.assertRaisesMessage(TypeError, "function got multiple values for keyword argument 'arg'", lambda: f(arg = 1, **{'arg' : 2})) # msg
 
         # public void M201([DefaultParameterValue(20)] int arg) { Flag.Set(arg); }
         f = self.o.M201
@@ -111,7 +111,7 @@ class ArgumentsTest(IronPythonTestCase):
         f(**{})
         f(**{'a':2, 'b':3})
         f(a=1, **{'b':2, 'c':5})
-        self.assertRaisesMessage(TypeError, "M203() got multiple values for keyword argument 'a'", lambda: f(a=1, **{'a':2, 'c':5}))
+        self.assertRaisesMessage(TypeError, "function got multiple values for keyword argument 'a'", lambda: f(a=1, **{'a':2, 'c':5}))
         self.assertRaisesMessage(TypeError, "M203() takes no arguments (3 given)", lambda: f(*(1,2,3))) # msg: no positional arguments
         dict_obj = System.Collections.Generic.Dictionary[System.Object, System.Object]()
         self.assertRaisesMessage(TypeError, "M203() takes no arguments (1 given)", lambda: f(dict_obj)) # msg: no positional arguments
@@ -172,7 +172,7 @@ class ArgumentsTest(IronPythonTestCase):
 
         self.assertRaisesMessage(TypeError, "M231() takes at most 1 argument (2 given)", lambda: f(1, 2))  # msg
         self.assertRaisesMessage(TypeError, "M231() takes at most 1 argument (2 given)", lambda: f(1, **{'arg': 2}))  # msg
-        self.assertRaisesMessage(TypeError, "M231() takes at most 1 argument (2 given)", lambda: f(arg = 3, **{'arg': 4}))  # msg
+        self.assertRaisesMessage(TypeError, "function got multiple values for keyword argument 'arg'", lambda: f(arg = 3, **{'arg': 4}))  # msg
         self.assertRaisesMessage(TypeError, "M231() takes at most 1 argument (2 given)", lambda: f(arg = 3, **{'other': 4}))  # msg
 
     def test_two_args(self):

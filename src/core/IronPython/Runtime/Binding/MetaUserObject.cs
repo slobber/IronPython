@@ -103,7 +103,9 @@ namespace IronPython.Runtime.Binding {
         }
 
         public override System.Collections.Generic.IEnumerable<string> GetDynamicMemberNames() {
-            foreach (object o in Value.PythonType.GetMemberNames(Value.PythonType.PythonContext.SharedContext, Value)) {
+            foreach (object o in Value.PythonType.GetMemberNamesWithoutCustomDir(
+                Value.PythonType.PythonContext.SharedContext,
+                Value)) {
                 if (o is string) {
                     yield return (string)o;
                 }

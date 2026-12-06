@@ -25,13 +25,13 @@ namespace IronPython.Runtime.Binding {
         /// Ensures that a non-null IDictionary instance is created for CustomAttributes and
         /// returns it.
         /// </summary>
-        IDictionary<object, object> EnsureCustomAttributes();
+        IDictionary<object, object> _ensureCustomAttributes();
 
-        IDictionary<object, object> CustomAttributes {
+        IDictionary<object, object> _customAttributes {
             get;
         }
 
-        CodeContext/*!*/ Context {
+        CodeContext/*!*/ _context {
             get;
         }
     }
@@ -147,12 +147,12 @@ namespace IronPython.Runtime.Binding {
         }
 
         public override IEnumerable<string> GetDynamicMemberNames() {
-            var dict = Value.CustomAttributes;
+            var dict = Value._customAttributes;
             if (dict == null) {
                 return base.GetDynamicMemberNames();
             }
 
-            IList<object> names = DynamicHelpers.GetPythonType(Value).GetMemberNames(Value.Context);
+            IList<object> names = DynamicHelpers.GetPythonType(Value).GetMemberNames(Value._context);
             List<string> res = new List<string>(dict.Keys.Count + names.Count);
             res.AddRange(dict.Keys.OfType<string>());
             for (int i = 0; i < names.Count; i++) {
@@ -179,7 +179,7 @@ namespace IronPython.Runtime.Binding {
         }
 
         private static object TryGetMember(T target, string name) {
-            var dict = target.CustomAttributes;
+            var dict = target._customAttributes;
             object res;
             if (dict != null && dict.TryGetValue(name, out res)) {
                 return res;
@@ -196,12 +196,12 @@ namespace IronPython.Runtime.Binding {
                 return false;
             }
 
-            target.EnsureCustomAttributes()[name] = value;
+            target._ensureCustomAttributes()[name] = value;
             return true;
         }
 
         private static bool TryDeleteMember(T target, string name) {
-            var dict = target.CustomAttributes;
+            var dict = target._customAttributes;
             return dict != null && dict.Remove(name);
         }
     }

@@ -82,11 +82,9 @@ def load_tests(loader, standard_tests, pattern):
             test.test_io.CMiscIOTest('test_pickling'), # AssertionError: TypeError not raised by _dumps
             test.test_io.CMiscIOTest('test_readinto_buffer_overflow'), # IndexError: Index was outside the bounds of the array.
             test.test_io.CMiscIOTest('test_warn_on_dealloc'), # AssertionError: ResourceWarning not triggered
-            test.test_io.CMiscIOTest('test_warn_on_dealloc_fd'), # AssertionError: ResourceWarning not triggered
             test.test_io.PyMiscIOTest('test_nonblock_pipe_write_bigbuf'), # AttributeError: 'module' object has no attribute 'fcntl'
             test.test_io.PyMiscIOTest('test_nonblock_pipe_write_smallbuf'), # AttributeError: 'module' object has no attribute 'fcntl'
             test.test_io.PyMiscIOTest('test_warn_on_dealloc'), # AssertionError: ResourceWarning not triggered
-            test.test_io.PyMiscIOTest('test_warn_on_dealloc_fd'), # AssertionError: ResourceWarning not triggered
         ]
         if sys.version_info < (3, 6):
             failing_tests += [
@@ -144,6 +142,11 @@ def load_tests(loader, standard_tests, pattern):
             ]
 
         skip_tests = [
+            # CLR finalization timing does not provide CPython's deterministic
+            # ResourceWarning fd snapshot.
+            test.test_io.CMiscIOTest('test_warn_on_dealloc_fd'),
+            test.test_io.PyMiscIOTest('test_warn_on_dealloc_fd'),
+
             test.test_io.CBufferedWriterTest('test_override_destructor'), # StackOverflowException
             test.test_io.CBufferedRandomTest('test_override_destructor'), # StackOverflowException
             test.test_io.CTextIOWrapperTest('test_bufio_write_through'), # StackOverflowException

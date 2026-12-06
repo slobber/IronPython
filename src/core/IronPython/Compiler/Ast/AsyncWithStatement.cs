@@ -9,6 +9,7 @@ using System.Threading;
 using Microsoft.Scripting;
 
 using IronPython.Runtime.Binding;
+using IronPython.Runtime.Exceptions;
 
 using MSAst = System.Linq.Expressions;
 
@@ -39,6 +40,8 @@ namespace IronPython.Compiler.Ast {
 
         public Statement Body { get; }
 
+        internal bool IsParenthesizedItemGroup { get; set; }
+
         /// <summary>
         /// Build the desugared tree. Called during Walk when Parent and IndexSpan are available.
         /// </summary>
@@ -52,9 +55,10 @@ namespace IronPython.Compiler.Ast {
             // desugars to:
             //
             // mgr = EXPR
+            // value = await mgr.__aenter__()
             // exited = False
             // try:
-            //     VAR = await mgr.__aenter__()  (or just await mgr.__aenter__())
+            //     VAR = value  (when VAR is present)
             //     BLOCK
             // except BaseException as exc:
             //     exited = True
@@ -80,65 +84,54 @@ namespace IronPython.Compiler.Ast {
                 return node;
             }
 
-            NameExpression Name(string name, bool compilerGenerated = false) {
-                var result = SetScope(new NameExpression(name));
-                result.IsCompilerGenerated = compilerGenerated;
-                return result;
-            }
+            NameExpression Name(string name)
+                => SetScope(new NameExpression(name));
 
             SuiteStatement Suite(params Statement[] statements)
                 => SetScope(new SuiteStatement(statements));
 
             // mgr = EXPR
             var assignMgr = SetScope(new AssignmentStatement(
-                [
-                    Name(managerName, compilerGenerated: true)
-                ],
+                [Name(managerName)],
                 ContextManager));
 
             // exited = False
             var assignExited = SetScope(new AssignmentStatement(
-                [
-                    Name(exitedName, compilerGenerated: true)
-                ],
+                [Name(exitedName)],
                 SetScope(new ConstantExpression(false))));
 
             // await mgr.__aenter__()
             var aenterAttr = SetScope(new MemberExpression(
-                Name(managerName, compilerGenerated: true),
+                Name(managerName),
                 "__aenter__"));
             var aenterCall = SetScope(new CallExpression(aenterAttr, null, null));
             var awaitEnter = new AwaitExpression(aenterCall);
 
             // value = await mgr.__aenter__()
             var assignEnter = SetScope(new AssignmentStatement(
-                [
-                    Name(valueName, compilerGenerated: true)
-                ],
+                [Name(valueName)],
                 awaitEnter));
 
             Statement bodyStmt;
             if (Variable is not null) {
-                // VAR = await value; BLOCK
+                // VAR = value; BLOCK
                 var assignVar = SetScope(new AssignmentStatement(
                     [Variable],
-                    Name(valueName, compilerGenerated: true)));
+                    Name(valueName)));
                 bodyStmt = SetScope(new SuiteStatement([assignVar, Body]));
             } else {
                 bodyStmt = Body;
             }
 
             // except BaseException as exc:
-            var exception = Name(exceptionName, compilerGenerated: true);
+            var exception = Name(exceptionName);
             var markExited = SetScope(new AssignmentStatement(
-                [
-                    Name(exitedName, compilerGenerated: true)
-                ],
+                [Name(exitedName)],
                 SetScope(new ConstantExpression(true))));
 
             // await mgr.__aexit__(None, None, None)
             var aexitAttr = SetScope(new MemberExpression(
-                Name(managerName, compilerGenerated: true),
+                Name(managerName),
                 "__aexit__"));
             var none = SetScope(new ConstantExpression(null));
             var aexitCallNormal = SetScope(new CallExpression(aexitAttr, [none, none, none], null));
@@ -150,7 +143,7 @@ namespace IronPython.Compiler.Ast {
                 [exception],
                 null));
             var exceptionTraceback = SetScope(new MemberExpression(
-                Name(exceptionName, compilerGenerated: true),
+                Name(exceptionName),
                 "__traceback__"));
             var aexitCallExceptional = SetScope(new CallExpression(
                 aexitAttr,
@@ -170,7 +163,7 @@ namespace IronPython.Compiler.Ast {
                 null));
             var handlerBody = Suite(markExited, ifNotSuppressed);
             var handler = SetScope(new TryStatementHandler(
-                Name("BaseException"),
+                Name(nameof(PythonExceptions.BaseException)),
                 exception,
                 handlerBody) {
                 HeaderIndex = span.End
@@ -184,7 +177,7 @@ namespace IronPython.Compiler.Ast {
                     new IfStatementTest(
                         SetScope(new UnaryExpression(
                             PythonOperationKind.IsFalse,
-                            Name(exitedName, compilerGenerated: true))),
+                            Name(exitedName))),
                         SetScope(new ExpressionStatement(awaitExitNormal)))
                 ],
                 null));
@@ -197,7 +190,7 @@ namespace IronPython.Compiler.Ast {
             });
 
             // __aenter__ runs before the try block: if it fails, __aexit__ is not
-            // called. The binding of `as VAR` remains inside the try so unpacking
+            // called. Binding `as VAR` remains inside the try so unpacking
             // failures are still passed to __aexit__.
             return Suite(assignMgr, assignEnter, assignExited, tryExceptFinally);
         }
@@ -208,8 +201,9 @@ namespace IronPython.Compiler.Ast {
 
         public override void Walk(PythonWalker walker) {
             if (walker.Walk(this)) {
-                // Build the desugared tree on first walk (when Parent and IndexSpan are set)
-                if (_desugared == null && IsParentDefined) {
+                // The pre-binding validation walk must inspect the represented
+                // nodes. Name binding assigns Parent before the second walk.
+                if (_desugared == null && HasParent) {
                     _desugared = BuildDesugared();
                 }
                 if (_desugared is not null) {

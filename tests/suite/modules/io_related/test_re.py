@@ -495,7 +495,7 @@ class ReTest(IronPythonTestCase):
             if not chr(i).isalnum():
                 s = s + chr(i)
         x = re.escape(s)
-        self.assertEqual(x, '\\ \\!\\"\\#\\$\\%\\&\\\'\\(\\)\\*\\+\\,\\-\\.\\/\\:\\;\\<\\=\\>\\?\\@\\[\\\\\\]\\^_\\`\\{\\|\\}\\~\\\x7f')
+        self.assertEqual(x, '\\ !"\\#\\$%\\&\'\\(\\)\\*\\+,\\-\\./:;<=>\\?@\\[\\\\\\]\\^_`\\{\\|\\}\\~\x7f')
 
         x = re.compile(r'[\\A-Z\.\+]')
         self.assertTrue(x.search('aaaA\\B\\Caaa'))

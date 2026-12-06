@@ -122,7 +122,14 @@ namespace IronPythonTest.Util {
 
         public int Timeout {
             get {
-                return this.manifest.GetInt(this.testName, "Timeout", System.Threading.Timeout.Infinite);
+                int timeout = this.manifest.GetInt(this.testName, "Timeout", System.Threading.Timeout.Infinite);
+                string scaleText = Environment.GetEnvironmentVariable("IRONPYTHON_TEST_TIMEOUT_MULTIPLIER");
+                if (timeout >= 0
+                    && int.TryParse(scaleText, out int scale)
+                    && scale > 1) {
+                    return (int)Math.Min((long)timeout * scale, int.MaxValue);
+                }
+                return timeout;
             }
         }
 

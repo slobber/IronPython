@@ -15,12 +15,13 @@ using System.Numerics;
 
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
+using Microsoft.Scripting.Runtime;
 
 namespace IronPython.Runtime {
     [PythonType("memoryview")]
     public sealed class MemoryView : ICodeFormattable, IWeakReferenceable, IBufferProtocol, IPythonBuffer {
         private const int MaximumDimensions = 64;
-        private const string ValidCodes = "cbB?hHiIlLqQnNfdPrR";
+        private const string ValidCodes = "cbB?hHiIlLqQnNfedsFDPrR";
 
         private readonly IBufferProtocol _exporter;
         private IPythonBuffer? _buffer;   // null if disposed
@@ -43,6 +44,15 @@ namespace IronPython.Runtime {
         private readonly bool _isCContig;
         private readonly bool _isFContig;
         private bool _releasing;
+
+        private int ByteLength {
+            get {
+                CheckBuffer();
+                return _itemSize == 0
+                ? _buffer.AsReadOnlySpan().Length - _offset
+                : checked(_itemSize * _numItems);
+            }
+        }
 
         /// <seealso href="https://docs.python.org/3/c-api/memoryview.html#c.PyMemoryView_FromObject"/>
         public MemoryView(
@@ -79,7 +89,9 @@ namespace IronPython.Runtime {
             ReadOnlySpan<byte> memblock = _buffer.AsReadOnlySpan();
 
             if (   (_buffer.ItemCount != 0 && !VerifyStructure(memblock.Length, _buffer.ItemSize, _buffer.NumOfDims, _buffer.Shape, _buffer.Strides, _buffer.Offset))
-                || (_buffer.Shape == null && (_buffer.Offset != 0 || _buffer.NumBytes() != memblock.Length))
+                || (_buffer.Shape == null
+                    && (_buffer.Offset != 0
+                        || _buffer.ItemSize != 0 && _buffer.NumBytes() != memblock.Length))
                ) {
                 throw PythonOps.BufferError("memoryview: invalid buffer exported from object of type {0}", PythonOps.GetPythonTypeName(@object));
             }
@@ -174,8 +186,7 @@ namespace IronPython.Runtime {
             // reformat
             _format = newFormat;
 
-            _numItems *= _itemSize;
-            _numItems /= newItemSize;
+            _numItems = ByteLength / newItemSize;
 
             _itemSize = newItemSize;
 
@@ -244,10 +255,10 @@ namespace IronPython.Runtime {
 
             if (itemsize == 0) {
                 // itemsize == 0 is not checked in verify_structure, but can cause a failure below
-                // such a buffer can be built with ctypes and an empty struct
+                // Such a buffer can be built with ctypes and an empty struct. A zero-sized
+                // struct can subsequently be extended with ctypes.resize(), in which case
+                // the exported memory remains addressable even though the item size is zero.
                 if (offset != 0)
-                    return false;
-                if (memlen != 0)
                     return false;
                 if (strides != null && strides.Any(v => v != 0))
                     return false;
@@ -425,7 +436,7 @@ namespace IronPython.Runtime {
         public int nbytes {
             get {
                 CheckBuffer();
-                return _itemSize * _numItems;
+                return ByteLength;
             }
         }
 
@@ -459,24 +470,116 @@ namespace IronPython.Runtime {
         }
 
         // new in CPython 3.5
-        public string hex() {
+        public string hex(
+            object? sep = null,
+            object? bytes_per_sep = null) {
             CheckBuffer();
 
-            if (_isCContig) {
-                return Bytes.ToHex(_buffer.AsReadOnlySpan().Slice(_offset, _numItems * _itemSize));
+            if (sep is null) {
+                return Bytes.ToHex(tobytes().ToArray());
             }
-            else {
-                var builder = new System.Text.StringBuilder(_numItems * _itemSize * 2);
-                foreach (byte b in this.EnumerateBytes()) {
-                    builder.Append(ToAscii(b >> 4));
-                    builder.Append(ToAscii(b & 0xf));
+
+            int separatorLength = PythonOps.Length(sep);
+            if (_buffer is null) {
+                throw PythonOps.BufferError(
+                    "operation forbidden on released memoryview object");
+            }
+            if (separatorLength != 1) {
+                throw PythonOps.ValueError(
+                    "sep must be one byte, not {0}",
+                    separatorLength);
+            }
+
+            string separator = sep switch {
+                string s => s,
+                Extensible<string> es => es.Value,
+                Bytes b => b.MakeString(),
+                _ => throw PythonOps.TypeError(
+                    "sep must be a string or bytes")
+            };
+            if (separator.Length != 1) {
+                throw PythonOps.ValueError(
+                    "sep must be one byte, not {0}",
+                    separator.Length);
+            }
+
+            int step = 1;
+            if (bytes_per_sep is not null) {
+                object index = PythonOps.Index(bytes_per_sep);
+                if (index is int i) {
+                    step = i;
+                } else if (index is BigInteger bi) {
+                    step = bi > int.MaxValue
+                        ? int.MaxValue
+                        : bi < int.MinValue
+                            ? int.MinValue
+                            : (int)bi;
+                } else {
+                    throw PythonOps.TypeError(
+                        "bytes_per_sep must be an integer");
                 }
-                return builder.ToString();
             }
+
+            byte[] data = tobytes().ToArray();
+            int count = data.Length;
+            long groupSize = Math.Abs((long)step);
+            if (step == 0) groupSize = count;
+            if (groupSize >= count) {
+                return Bytes.ToHex(data);
+            }
+            int grouping = (int)groupSize;
+
+            var builder = new System.Text.StringBuilder(
+                count * 2 + count / Math.Max(1, grouping));
+            for (int i = 0; i < count; i++) {
+                bool separate = step > 0
+                    ? _strides[0] < 0
+                        ? i > 0 && (i - 1) % grouping == 0
+                        : i > 0 && i % grouping == 0
+                    : i > 0 && i % grouping == 0;
+                if (separate) {
+                    builder.Append(separator);
+                }
+                builder.Append(ToAscii(data[i] >> 4));
+                builder.Append(ToAscii(data[i] & 0xf));
+            }
+            return builder.ToString();
 
             static char ToAscii(int b) {
                 return (char)(b < 10 ? '0' + b : 'a' + (b - 10));
             }
+        }
+
+        public int count(object? value) {
+            CheckBuffer();
+            int result = 0;
+            for (int i = 0; i < __len__(); i++) {
+                if (PythonOps.IsOrEqualsRetBool(this[i], value)) {
+                    result++;
+                }
+            }
+            return result;
+        }
+
+        public int index(object? value) => index(value, null, null);
+
+        public int index(object? value, object? start) => index(value, start, null);
+
+        public int index(object? value, object? start, object? stop) {
+            CheckBuffer();
+            int length = __len__();
+            int begin = start is null ? 0 : PythonOps.FixSliceIndex(
+                Converter.ConvertToInt32(start),
+                length);
+            int end = stop is null ? length : PythonOps.FixSliceIndex(
+                Converter.ConvertToInt32(stop),
+                length);
+            for (int i = begin; i < end; i++) {
+                if (PythonOps.IsOrEqualsRetBool(this[i], value)) {
+                    return i;
+                }
+            }
+            throw PythonOps.ValueError("value is not in memoryview");
         }
 
         public Bytes tobytes() {
@@ -556,6 +659,7 @@ namespace IronPython.Runtime {
 
             if ( !TypecodeOps.TryDecomposeTypecode(format, out char byteorder, out char typecode)
               || !IsSupportedTypecode(typecode)
+              || typecode is 'u' or 's' or 'p'
               || byteorder != '@'
             ) {
                 throw PythonOps.ValueError(
@@ -570,11 +674,12 @@ namespace IronPython.Runtime {
             }
 
             int newItemsize = TypecodeOps.GetTypecodeWidth(typecode);
-            if ((_numItems * _itemSize) % newItemsize != 0) {
+            int byteLength = ByteLength;
+            if (byteLength % newItemsize != 0) {
                 throw PythonOps.TypeError("memoryview: length is not a multiple of itemsize");
             }
 
-            int newLength = _numItems * _itemSize / newItemsize;
+            int newLength = byteLength / newItemsize;
             int[] newShape;
             if (shapeAsTuple != null) {
                 newShape = new int[shapeAsTuple.Count];
@@ -710,7 +815,15 @@ namespace IronPython.Runtime {
             UnpackBytes(typecode, value, _buffer!.AsSpan().Slice(offset, _itemSize));
         }
 
-        // TODO: support indexable, BigInteger etc.
+        public object? this[[NotNone] object index] {
+            get {
+                return this[ConvertIndex(index)];
+            }
+            set {
+                this[ConvertIndex(index)] = value;
+            }
+        }
+
         public object? this[int index] {
             get {
                 CheckBuffer();
@@ -741,6 +854,22 @@ namespace IronPython.Runtime {
 
                 SetItem(GetItemOffset(index), value);
             }
+        }
+
+        private static int ConvertIndex(object index) {
+            object value = PythonOps.Index(index);
+            if (value is int i) {
+                return i;
+            }
+            if (value is BigInteger bi) {
+                if (bi < int.MinValue || bi > int.MaxValue) {
+                    throw PythonOps.IndexError(
+                        "memoryview index out of range");
+                }
+                return (int)bi;
+            }
+            throw PythonOps.TypeError(
+                "memoryview indices must be integers or slices");
         }
 
         public void __delitem__(int index) {
@@ -955,7 +1084,9 @@ namespace IronPython.Runtime {
             // TODO: Support non-native byteorder
 
             // fast tracks if item formats match
-            if (_format == value._format && !TypecodeOps.IsFloatCode(ourTypecode)) {
+            if (_format == value._format
+                && ourTypecode != '?'
+                && !TypecodeOps.IsFloatCode(ourTypecode)) {
                 if (ReferenceEquals(this, value)) return true;
 
                 if (_isCContig && value._isCContig) {
@@ -1096,7 +1227,7 @@ namespace IronPython.Runtime {
             if (_buffer == null) throw new ObjectDisposedException(nameof(MemoryView));
 
             if (_isCContig) {
-                return _buffer.AsReadOnlySpan().Slice(_offset, _numItems * _itemSize);
+                return _buffer.AsReadOnlySpan().Slice(_offset, ByteLength);
             } else {
                 return _buffer.AsReadOnlySpan();
             }
@@ -1107,7 +1238,7 @@ namespace IronPython.Runtime {
             if (_isReadOnly) throw new InvalidOperationException("memoryview: object is not writable");
 
             if (_isCContig) {
-                return _buffer.AsSpan().Slice(_offset, _numItems * _itemSize);
+                return _buffer.AsSpan().Slice(_offset, ByteLength);
             } else {
                 return _buffer.AsSpan();
             }

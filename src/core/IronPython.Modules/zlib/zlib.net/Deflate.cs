@@ -1882,7 +1882,11 @@ namespace ComponentAce.Compression.Libs.ZLib
             int length = dictLength;
             int index = 0;
 
-            if (dictionary == null || status != DeflateState.INIT_STATE)
+            bool rawInitialDictionary = status == DeflateState.BUSY_STATE
+                && NoHeader != 0
+                && strm.total_in == 0;
+            if (dictionary == null
+                || (status != DeflateState.INIT_STATE && !rawInitialDictionary))
                 return (int)ZLibResultCode.Z_STREAM_ERROR;
 
             strm.adler = Adler32.GetAdler32Checksum(strm.adler, dictionary, 0, dictLength);

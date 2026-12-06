@@ -57,7 +57,8 @@ def normalized_repr(obj, memo=None):
 
 class NewClass(object):
     def __repr__(self):
-        if hasattr(self, '__getstate__'):
+        getstate = getattr(type(self), '__getstate__', None)
+        if getstate is not None and getstate is not object.__getstate__:
             state = repr(self.__getstate__())
         else:
             state = sorted_dict_repr(self.__dict__)
@@ -233,7 +234,7 @@ class TestBank:
             1:b'G=\x06\x84\x9b\x86\xa1+\x9b.',
             }),
         (u'hey\x00hey', {
-            0:b'Vhey\x00hey\np<0>\n.',
+            0:b'Vhey\\u0000hey\np<0>\n.',
             1:b'X\x07\x00\x00\x00hey\x00heyq<\x00>.',
             }),
         (u'hey\xffhey', {
@@ -462,6 +463,16 @@ class CPickleTest(IronPythonTestCase):
             import re
 
             if isinstance(pattern, bytes):
+                def normalize_protocol0_int(int_match):
+                    value = int(int_match.group(1))
+                    if -(2 ** 31) <= value < 2 ** 31:
+                        return b'I' + int_match.group(1) + b'\n'
+                    return int_match.group(0)
+
+                pattern = re.sub(
+                    br'L(-?\d+)L\n',
+                    normalize_protocol0_int,
+                    pattern)
                 patterns = re.split(br'<.*?>', pattern)
             else:
                 patterns = re.split(r'<.*?>', pattern)
@@ -729,7 +740,12 @@ FROM_MOD_IN_SUBMOD = mod.KMod()
         #--comprehensive
         import builtins
 
-        special_types = [UnicodeTranslateError, UnicodeEncodeError, UnicodeDecodeError]
+        special_types = [
+            UnicodeTranslateError,
+            UnicodeEncodeError,
+            UnicodeDecodeError,
+            BaseExceptionGroup,
+            ExceptionGroup]
         exception_types = [x for x in builtins.__dict__.values() if isinstance(x, type) and issubclass(x, BaseException) and x not in special_types]
 
         for exception_type in exception_types:

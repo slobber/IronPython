@@ -51,11 +51,12 @@ namespace IronPython.Compiler.Ast {
         /// This property is undefined and inaccessible until the start of namebinding.
         /// </remarks>
         public ScopeStatement Parent {
-            get => _parent ?? throw new InvalidOperationException("Node.Parent is not defined before the start of namebinding.");
+            get => _parent ?? throw new InvalidOperationException(
+                "Node.Parent is not defined before the start of namebinding.");
             set => _parent = value ?? throw new ArgumentNullException(nameof(Parent));
         }
 
-        internal bool IsParentDefined => _parent is not null;
+        internal bool HasParent => _parent is not null;
 
         public void SetLoc(PythonAst globalParent, int start, int end) {
             SetLoc(globalParent, new IndexSpan(start, end > start ? end - start : start));
@@ -97,17 +98,36 @@ namespace IronPython.Compiler.Ast {
                 return SourceLocation.Invalid;
             }
 
-            var locs = GlobalParent._lineLocations;
-            int match = Array.BinarySearch(locs, index);
+            int[] locs = GlobalParent._lineLocations;
+
+            // The line-start table is sorted and small, so an inline binary
+            // search avoids the generic comparer overhead of Array.BinarySearch.
+            int low = 0;
+            int high = locs.Length - 1;
+            int match = -1;
+            while (low <= high) {
+                int middle = low + ((high - low) >> 1);
+                int location = locs[middle];
+                if (location == index) {
+                    match = middle;
+                    break;
+                }
+                if (location < index) {
+                    low = middle + 1;
+                } else {
+                    high = middle - 1;
+                }
+            }
+
             if (match < 0) {
                 // If our index = -1, it means we're on the first line.
-                if (match == -1) {
+                if (low == 0) {
                     return new SourceLocation(index, 1, index + 1);
                 }
 
                 // If we couldn't find an exact match for this line number, get the nearest
                 // matching line number less than this one
-                match = ~match - 1;
+                match = low - 1;
             }
             return new SourceLocation(index, match + 2, index - locs[match] + 1);
         }
@@ -173,46 +193,7 @@ namespace IronPython.Compiler.Ast {
                 return null;
             }
 
-            return CleanDocstring(stmt.Documentation);
-        }
-
-        private static string? CleanDocstring(string? documentation) {
-            if (string.IsNullOrEmpty(documentation)) {
-                return documentation;
-            }
-
-            string[] lines = documentation.Split('\n');
-            lines[0] = lines[0].TrimStart();
-
-            int margin = int.MaxValue;
-            for (int i = 1; i < lines.Length; i++) {
-                string line = lines[i];
-                int indentation = 0;
-                while (indentation < line.Length
-                    && line[indentation] != '\r'
-                    && char.IsWhiteSpace(line[indentation])) {
-                    indentation++;
-                }
-                if (indentation < line.Length && line[indentation] != '\r') {
-                    margin = Math.Min(margin, indentation);
-                }
-            }
-
-            if (margin != int.MaxValue && margin != 0) {
-                for (int i = 1; i < lines.Length; i++) {
-                    string line = lines[i];
-                    int remove = 0;
-                    while (remove < line.Length
-                        && remove < margin
-                        && line[remove] != '\r'
-                        && char.IsWhiteSpace(line[remove])) {
-                        remove++;
-                    }
-                    lines[i] = line[remove..];
-                }
-            }
-
-            return string.Join('\n', lines);
+            return stmt.Documentation;
         }
 
         #endregion
@@ -339,16 +320,14 @@ namespace IronPython.Compiler.Ast {
                 if (block.Expressions[0] is MSAst.DebugInfoExpression dbgInfo && dbgInfo.StartLine == prevStart) {
                     // we remove the debug info based upon how it's generated in DebugStatement.AddDebugInfo which is
                     // the helper method which adds the debug info.
-                    if (block.Type == typeof(void)
-                        && block.Expressions.Count == 3
-                        && block.Expressions[2] is MSAst.DebugInfoExpression { IsClear: true }) {
+                    if (block.Type == typeof(void)) {
+                        Debug.Assert(block.Expressions.Count == 3);
+                        Debug.Assert(block.Expressions[2] is MSAst.DebugInfoExpression && ((MSAst.DebugInfoExpression)block.Expressions[2]).IsClear);
                         res = block.Expressions[1];
-                    } else if (block.Type != typeof(void)
-                        && block.Expressions.Count == 4
-                        && block.Expressions[3] is MSAst.DebugInfoExpression { IsClear: true }
-                        && block.Expressions[1] is MSAst.BinaryExpression {
-                            NodeType: MSAst.ExpressionType.Assign
-                        }) {
+                    } else {
+                        Debug.Assert(block.Expressions.Count == 4);
+                        Debug.Assert(block.Expressions[3] is MSAst.DebugInfoExpression && ((MSAst.DebugInfoExpression)block.Expressions[2]).IsClear);
+                        Debug.Assert(block.Expressions[1] is MSAst.BinaryExpression && ((MSAst.BinaryExpression)block.Expressions[2]).NodeType == MSAst.ExpressionType.Assign);
                         res = ((MSAst.BinaryExpression)block.Expressions[1]).Right;
                     }
                 }
@@ -486,15 +465,8 @@ namespace IronPython.Compiler.Ast {
                     Body
                 ).Finally(
                     Ast.Call(
-                        FunctionStackVariable,
-                        typeof(List<FunctionStack>).GetMethod(nameof(List<FunctionStack>.RemoveAt))!,
-                        Ast.Add(
-                            Ast.Property(
-                                FunctionStackVariable,
-                                "Count"
-                            ),
-                            Ast.Constant(-1)
-                        )
+                        AstMethods.PopFrameTop,
+                        FunctionStackVariable
                     )
                 );
 #endif
@@ -572,11 +544,7 @@ namespace IronPython.Compiler.Ast {
         }
         
         internal static MSAst.Expression UpdateLineNumber(int line) {
-            return Ast.Block(
-                Ast.Assign(LineNumberExpression, AstUtils.Constant(line)),
-                Ast.Call(
-                    AstMethods.UpdateCurrentLine,
-                    AstUtils.Constant(line)));
+            return Ast.Assign(LineNumberExpression, AstUtils.Constant(line));
         }
 
         internal static MSAst.Expression UpdateLineUpdated(bool updated) {

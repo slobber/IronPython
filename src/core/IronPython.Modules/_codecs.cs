@@ -35,23 +35,20 @@ namespace IronPython.Modules {
             => PythonOps.LookupEncoding(context, encoding);
 
         public static string _normalize_encoding([NotNone] string encoding) {
-            var result = new StringBuilder(encoding.Length);
-            bool previousWasSeparator = false;
-            foreach (char c in encoding) {
-                if (char.IsLetterOrDigit(c) || c == '.') {
-                    result.Append(c);
-                    previousWasSeparator = false;
-                } else if (!previousWasSeparator) {
-                    result.Append('_');
-                    previousWasSeparator = true;
+            StringBuilder normalized = new(encoding.Length);
+            bool punctuation = false;
+            foreach (char ch in encoding) {
+                if (IsAsciiAlphaNumeric(ch) || ch == '.') {
+                    if (punctuation && normalized.Length > 0) {
+                        normalized.Append('_');
+                    }
+                    punctuation = false;
+                    normalized.Append(ch);
+                } else {
+                    punctuation = true;
                 }
             }
-
-            int start = 0;
-            int end = result.Length;
-            while (start < end && result[start] == '_') start++;
-            while (end > start && result[end - 1] == '_') end--;
-            return result.ToString(start, end - start);
+            return normalized.ToString();
         }
 
         [LightThrowing]
@@ -61,11 +58,16 @@ namespace IronPython.Modules {
         public static void register(CodeContext/*!*/ context, object? search_function)
             => PythonOps.RegisterEncoding(context, search_function);
 
-        public static void unregister(CodeContext context, object? search_function)
+        public static void unregister(CodeContext/*!*/ context, object? search_function)
             => PythonOps.UnregisterEncoding(context, search_function);
 
         public static void register_error(CodeContext/*!*/ context, [NotNone] string name, object? handler)
             => PythonOps.RegisterEncodingError(context, name, handler);
+
+        public static bool _unregister_error(
+            CodeContext/*!*/ context,
+            [NotNone] string name)
+            => context.LanguageContext.ErrorHandlers.TryRemove(name, out _);
 
         #region ASCII Encoding
 
@@ -474,11 +476,11 @@ namespace IronPython.Modules {
 
         public static PythonTuple utf_7_decode(CodeContext context, [NotNone] IBufferProtocol input, string? errors = null, bool final = false) {
             using IPythonBuffer buffer = input.GetBuffer();
-            return DoDecode(context, "utf-7", Encoding.UTF7, buffer, errors, NumEligibleUtf7Bytes(buffer.AsReadOnlySpan(), final)).ToPythonTuple();
+            return DoDecode(context, "utf-7", StringOps.CodecsInfo.Codecs["utf_7"].Value!, buffer, errors, NumEligibleUtf7Bytes(buffer.AsReadOnlySpan(), final)).ToPythonTuple();
         }
 
         public static PythonTuple utf_7_encode(CodeContext context, [NotNone] string input, string? errors = null)
-            => DoEncode(context, "utf-7", Encoding.UTF7, input, errors).ToPythonTuple();
+            => DoEncode(context, "utf-7", StringOps.CodecsInfo.Codecs["utf_7"].Value!, input, errors).ToPythonTuple();
 
         private static int NumEligibleUtf7Bytes(ReadOnlySpan<byte> input, bool final) {
             int numBytes = input.Length;
@@ -639,6 +641,11 @@ namespace IronPython.Modules {
             var res = StringOps.DoEncode(context, input, errors, encodingName, encoding, includePreamble);
             return Tuple.Create(res, input.Length);
         }
+
+        private static bool IsAsciiAlphaNumeric(char ch)
+            => ch is >= '0' and <= '9'
+                or >= 'A' and <= 'Z'
+                or >= 'a' and <= 'z';
 
         #endregion
     }

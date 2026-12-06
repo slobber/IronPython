@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Collections.Generic;
+using System.Diagnostics;
 
 using Microsoft.Scripting;
 
@@ -16,8 +17,8 @@ namespace IronPython.Compiler.Ast {
     using Ast = MSAst.Expression;
 
     public enum ParameterKind {
-        PositionalOnly,
         Normal,
+        PositionalOnly,
         List,
         Dictionary,
         KeywordOnly,
@@ -46,10 +47,6 @@ namespace IronPython.Compiler.Ast {
 
         public Expression Annotation { get; set; }
 
-        internal string AnnotationSource { get; set; }
-
-        internal bool AnnotationUsesEvaluator { get; set; }
-
         public Expression DefaultValue {
             get { return _defaultValue; }
             set { _defaultValue = value; }
@@ -59,17 +56,18 @@ namespace IronPython.Compiler.Ast {
 
         public bool IsDictionary => _kind == ParameterKind.Dictionary;
 
-        public bool IsPositionalOnly => _kind == ParameterKind.PositionalOnly;
-
         internal bool IsKeywordOnly => _kind == ParameterKind.KeywordOnly;
 
-        internal ParameterKind Kind => _kind;
+        internal bool IsPositionalOnly => _kind == ParameterKind.PositionalOnly;
 
-        internal void MarkPositionalOnly() {
-            if (_kind == ParameterKind.Normal) {
-                _kind = ParameterKind.PositionalOnly;
-            }
+        internal bool IsPositional => _kind is ParameterKind.Normal or ParameterKind.PositionalOnly;
+
+        internal void MakePositionalOnly() {
+            Debug.Assert(_kind == ParameterKind.Normal);
+            _kind = ParameterKind.PositionalOnly;
         }
+
+        internal ParameterKind Kind => _kind;
 
         internal PythonVariable PythonVariable { get; set; }
 

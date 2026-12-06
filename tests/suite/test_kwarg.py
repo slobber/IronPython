@@ -601,7 +601,8 @@ class KwargTest(IronPythonTestCase):
         self.assertEqual(a, ['abc'])
 
     def test_types(self):
-        self.assertEqual(list.__call__(sequence='abc'), ['a', 'b', 'c'])
+        self.assertEqual(list.__call__('abc'), ['a', 'b', 'c'])
+        self.assertRaises(TypeError, list.__call__, list, sequence='abc')
 
     def test_dict_subtype(self):
         """calling dict subtype w/ kwargs:"""

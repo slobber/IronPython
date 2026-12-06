@@ -27,11 +27,6 @@
     <StageItem Include="ipy.sh" />
   </ItemGroup>
 
-  <ItemGroup Condition=" '$(IsFullFramework)' != 'true' ">
-    <LateStageItem Include="$(TargetDir)\%2A%2A\ipy.runtimeconfig.json" />
-    <LateStageItem Include="$(TargetDir)\%2A%2A\ipy.deps.json" />
-  </ItemGroup>
-
   <ItemGroup>
     <LateStageItem Include="$(TargetDir)\%2A%2A\System.%2A.dll" />
   </ItemGroup>

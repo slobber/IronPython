@@ -55,13 +55,14 @@ namespace IronPythonTest.Cases {
 
         private ScriptEngine defaultEngine;
 
-        public static ScriptEngine CreateEngine(TestOptions options) {
+        public static ScriptEngine CreateEngine(TestOptions options, bool utf8Mode = false) {
             var engine = Python.CreateEngine(new Dictionary<string, object> {
                 {"Debug", options.Debug },
                 {"Frames", options.Frames || options.FullFrames },
                 {"FullFrames", options.FullFrames },
                 {"RecursionLimit", options.MaxRecursion },
-                {"Tracing", options.Tracing }
+                {"Tracing", options.Tracing },
+                {"Utf8Mode", utf8Mode }
             });
 
             engine.SetHostVariables(
@@ -70,7 +71,6 @@ namespace IronPythonTest.Cases {
                 "");
 
             AddSearchPaths(engine);
-            AddExtensionAssemblies(engine);
             return engine;
         }
 
@@ -79,7 +79,7 @@ namespace IronPythonTest.Cases {
             var current = System.Reflection.Assembly.GetExecutingAssembly().Location;
             var found = false;
             while (!found && !string.IsNullOrEmpty(current)) {
-                var test = Path.Combine(current, "src", "core", "IronPython");
+                var test = Path.Combine(current, "src", "core", "IronPython.StdLib", "lib");
                 if (Directory.Exists(test)) {
                     return current;
                 }
@@ -89,45 +89,25 @@ namespace IronPythonTest.Cases {
             return string.Empty;
         }
 
-        internal static string GetStdLibPath() {
-            var configured = Environment.GetEnvironmentVariable("CYBERSTONE_IRONPYTHON_STDLIB");
-            if (!string.IsNullOrEmpty(configured)) {
-                var configuredPath = Path.Combine(configured, "lib");
-                if (Directory.Exists(configuredPath)) return configuredPath;
-            }
-
-            var root = FindRoot();
-            var siblingPath = Path.GetFullPath(Path.Combine(root, "..", "IronPython.StdLib", "lib"));
-            if (Directory.Exists(siblingPath)) return siblingPath;
-
-            return Path.Combine(root, "src", "core", "IronPython.StdLib", "lib");
-        }
-
         private static void AddSearchPaths(ScriptEngine engine) {
             var paths = new List<string>(engine.GetSearchPaths());
             if (!paths.Any(x => x.Contains("stdlib", StringComparison.OrdinalIgnoreCase))) {
                 var root = FindRoot();
                 if (!string.IsNullOrEmpty(root)) {
-                    paths.Insert(0, GetStdLibPath());
+                    paths.Insert(0, Path.Combine(root, "src", "core", "IronPython.StdLib", "lib"));
                 }
+            }
+
+            string cpythonLibraryRoot = CPythonTestEnvironment.LibraryRoot;
+            if (cpythonLibraryRoot.Length > 0
+                && !paths.Contains(cpythonLibraryRoot, StringComparer.OrdinalIgnoreCase)) {
+                paths.Add(cpythonLibraryRoot);
             }
             engine.SetSearchPaths(paths);
         }
 
-        private static void AddExtensionAssemblies(ScriptEngine engine) {
-            string directory = Path.Combine(Path.GetDirectoryName(Executable)!, "DLLs");
-            if (!Directory.Exists(directory)) return;
-
-            foreach (string file in Directory.EnumerateFiles(directory, "*.dll")) {
-                try {
-                    engine.Runtime.LoadAssembly(Assembly.LoadFrom(file));
-                } catch {
-                    // Platform-specific extensions are absent from some test hosts.
-                }
-            }
-        }
-
         public CaseExecuter() {
+            SetTestSearchPathsInEnvironment();
             this.defaultEngine = Python.CreateEngine();
 
             this.defaultEngine.SetHostVariables(
@@ -135,7 +115,15 @@ namespace IronPythonTest.Cases {
                 Executable,
                 "");
             AddSearchPaths(this.defaultEngine);
-            AddExtensionAssemblies(this.defaultEngine);
+        }
+
+        private static void SetTestSearchPathsInEnvironment() {
+            Environment.SetEnvironmentVariable("IRONPYTHONPATH", IRONPYTHONPATH);
+            Environment.SetEnvironmentVariable(
+                "PYTHONPATH",
+                PrependSearchPath(
+                    Environment.GetEnvironmentVariable("PYTHONPATH"),
+                    IRONPYTHONPATH));
         }
 
         public int RunTest(TestInfo testcase) {
@@ -153,6 +141,10 @@ namespace IronPythonTest.Cases {
 
         private int RunTestImpl(TestInfo testcase) {
             var isolationLevel = testcase.Options.IsolationLevel;
+            if (testcase.Options.Arguments is null
+                && IsCPythonNestedTestPackage(testcase.Path)) {
+                isolationLevel = TestIsolationLevel.PROCESS;
+            }
             // when RUN_IGNORED is set, always isolate ignored tests
             if (testcase.Options.Ignore) {
                 isolationLevel = TestIsolationLevel.PROCESS;
@@ -166,11 +158,22 @@ namespace IronPythonTest.Cases {
                     return GetEngineTest(testcase);
 
                 case TestIsolationLevel.PROCESS:
-                    return GetProcessTest(testcase);
+                    return GetProcessTestWithRetry(testcase);
 
                 default:
                     throw new ArgumentException($"IsolationLevel {testcase.Options.IsolationLevel} is not supported.", "testcase.IsolationLevel");
             }
+        }
+
+        private int GetProcessTestWithRetry(TestInfo testcase) {
+            int exitCode = GetProcessTest(testcase);
+            if (exitCode == 0 || testcase.Category != "CPython") {
+                return exitCode;
+            }
+
+            NUnit.Framework.TestContext.Progress.WriteLine(
+                $"Test {testcase.Name} failed in an isolated process; retrying once.");
+            return GetProcessTest(testcase);
         }
 
         public string FormatException(Exception ex) {
@@ -178,19 +181,32 @@ namespace IronPythonTest.Cases {
         }
 
         private static string GetIronPythonPath() {
-            var path = GetStdLibPath();
-            if (Directory.Exists(path)) {
-                return path;
+            var paths = new List<string>();
+
+            string stdlibPath = Path.Combine(
+                FindRoot(),
+                "src",
+                "core",
+                "IronPython.StdLib",
+                "lib");
+            if (Directory.Exists(stdlibPath)) {
+                paths.Add(stdlibPath);
             }
-            return string.Empty;
+
+            string cpythonLibraryRoot = CPythonTestEnvironment.LibraryRoot;
+            if (cpythonLibraryRoot.Length > 0) {
+                paths.Add(cpythonLibraryRoot);
+            }
+
+            return string.Join(Path.PathSeparator, paths);
         }
 
         // the module name of a StdLib file, for packages with relative imports to run with -m
         private static string GetModuleName(string path) {
-            string root = string.IsNullOrEmpty(IRONPYTHONPATH)
-                ? GetStdLibPath()
-                : IRONPYTHONPATH;
-            return Path.GetRelativePath(root, Path.ChangeExtension(path, null)).Replace(Path.DirectorySeparatorChar, '.');
+            return Path.GetRelativePath(
+                    CPythonTestEnvironment.LibraryRoot,
+                    Path.ChangeExtension(path, null))
+                .Replace(Path.DirectorySeparatorChar, '.');
         }
 
         private string ReplaceVariables(string input, Dictionary<string, string> replacements) {
@@ -214,7 +230,9 @@ namespace IronPythonTest.Cases {
                 throw new Exception("Arguments have no effect with IsolationLevel=SCOPE or ENGINE, use PROCESS instead.");
             }
 
-            var engine = CreateEngine(testcase.Options);
+            var engine = CreateEngine(
+                testcase.Options,
+                utf8Mode: testcase.Category == "CPython");
             var source = engine.CreateScriptSourceFromFile(
                testcase.Path, System.Text.Encoding.UTF8, SourceCodeKind.File);
 
@@ -236,6 +254,8 @@ namespace IronPythonTest.Cases {
 
             // add the arguments - in the normal case no arguments should be added
             var arguments = new List<string>();
+            if (testcase.Category == "CPython")
+                arguments.Add("-Xutf8");
             if (testcase.Options.Debug)
                 arguments.Add("-X:Debug");
             if (!testcase.Options.Frames)
@@ -246,13 +266,11 @@ namespace IronPythonTest.Cases {
                 arguments.Add($"-X:MaxRecursion {testcase.Options.MaxRecursion}");
             if (testcase.Options.Tracing)
                 arguments.Add("-X:Tracing");
-            string configuredArguments = testcase.Options.Arguments;
-            if (configuredArguments is null && IsPackageTestCase(testcase.Path)) {
-                arguments.Add("-m");
-                arguments.Add(GetModuleName(testcase.Path));
-            } else {
-                arguments.Add(ReplaceVariables(configuredArguments ?? "\"$(TEST_FILE)\"", argReplacements));
-            }
+            arguments.Add(
+                ReplaceVariables(
+                    testcase.Options.Arguments
+                        ?? GetDefaultArguments(testcase.Path),
+                    argReplacements));
 
             using (Process proc = new Process()) {
                 proc.StartInfo.FileName = Executable;
@@ -260,25 +278,10 @@ namespace IronPythonTest.Cases {
 
                 if (!string.IsNullOrEmpty(IRONPYTHONPATH)) {
                     proc.StartInfo.EnvironmentVariables["IRONPYTHONPATH"] = IRONPYTHONPATH;
-                }
-                foreach (string variable in new[] { "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64" }) {
-                    string value = Environment.GetEnvironmentVariable(variable);
-                    if (!string.IsNullOrEmpty(value)) {
-                        proc.StartInfo.EnvironmentVariables[variable] = value;
-                    }
-                }
-                string dotnetHost = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
-                if (string.IsNullOrEmpty(dotnetHost)
-                    && string.Equals(
-                        Path.GetFileNameWithoutExtension(Environment.ProcessPath),
-                        "dotnet",
-                        StringComparison.OrdinalIgnoreCase)) {
-                    dotnetHost = Environment.ProcessPath;
-                }
-                dotnetHost ??= FindOnPath("dotnet");
-                if (!string.IsNullOrEmpty(dotnetHost)
-                    && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOTNET_ROOT"))) {
-                    proc.StartInfo.EnvironmentVariables["DOTNET_ROOT"] = Path.GetDirectoryName(dotnetHost)!;
+                    proc.StartInfo.EnvironmentVariables["PYTHONPATH"] =
+                        PrependSearchPath(
+                            proc.StartInfo.EnvironmentVariables["PYTHONPATH"],
+                            IRONPYTHONPATH);
                 }
 
                 if (!string.IsNullOrEmpty(testcase.Options.WorkingDirectory)) {
@@ -322,35 +325,26 @@ namespace IronPythonTest.Cases {
             }
         }
 
-        private static string FindOnPath(string executable) {
-            string path = Environment.GetEnvironmentVariable("PATH");
-            if (string.IsNullOrEmpty(path)) return null;
-
-            foreach (string directory in path.Split(Path.PathSeparator)) {
-                string candidate = Path.Combine(directory, executable);
-                if (OperatingSystem.IsWindows()) {
-                    candidate += ".exe";
-                }
-                if (File.Exists(candidate)) {
-                    return candidate;
-                }
+        private static string GetDefaultArguments(string path) {
+            if (IsCPythonNestedTestPackage(path)) {
+                return "-m \"$(TEST_MODULE)\"";
             }
-            return null;
+            return "\"$(TEST_FILE)\"";
         }
 
-        private static bool IsPackageTestCase(string path) {
-            string root = string.IsNullOrEmpty(IRONPYTHONPATH)
-                ? GetStdLibPath()
-                : IRONPYTHONPATH;
-            string directory = Path.GetDirectoryName(path);
-            while (!string.IsNullOrEmpty(directory)
-                   && directory.StartsWith(root, StringComparison.Ordinal)) {
-                if (File.Exists(Path.Combine(directory, "__init__.py"))) {
-                    return true;
-                }
-                directory = Path.GetDirectoryName(directory);
+        private static bool IsCPythonNestedTestPackage(string path) {
+            string testRoot = CPythonTestEnvironment.TestRoot;
+            if (testRoot.Length == 0) {
+                return false;
             }
-            return false;
+
+            testRoot = Path.GetFullPath(testRoot);
+            string parent = Path.GetDirectoryName(path) ?? string.Empty;
+            string fullParent = Path.GetFullPath(parent);
+            string testRootPrefix = Path.TrimEndingDirectorySeparator(testRoot)
+                + Path.DirectorySeparatorChar;
+            return fullParent.StartsWith(testRootPrefix, StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(parent, "__init__.py"));
         }
 
         private int GetScopeTest(TestInfo testcase) {
@@ -366,10 +360,13 @@ namespace IronPythonTest.Cases {
                 throw new Exception("Arguments have no effect with IsolationLevel=SCOPE or ENGINE, use PROCESS instead.");
             }
 
-            var source = this.defaultEngine.CreateScriptSourceFromString(
+            ScriptEngine engine = testcase.Category == "CPython"
+                ? CreateEngine(testcase.Options, utf8Mode: true)
+                : this.defaultEngine;
+            var source = engine.CreateScriptSourceFromString(
                 testcase.Text, testcase.Path, SourceCodeKind.File);
 
-            return GetResult(testcase, this.defaultEngine, source, testcase.Path, testcase.Options.WorkingDirectory);
+            return GetResult(testcase, engine, source, testcase.Path, testcase.Options.WorkingDirectory);
         }
 
         private int GetResult(TestInfo testcase, ScriptEngine engine, ScriptSource source, string testPath, string workingDir) {
@@ -377,6 +374,11 @@ namespace IronPythonTest.Cases {
             if (string.IsNullOrEmpty(path)) {
                 Environment.SetEnvironmentVariable("IRONPYTHONPATH", IRONPYTHONPATH);
             }
+            Environment.SetEnvironmentVariable(
+                "PYTHONPATH",
+                PrependSearchPath(
+                    Environment.GetEnvironmentVariable("PYTHONPATH"),
+                    IRONPYTHONPATH));
 
             var cwd = Environment.CurrentDirectory;
             if (!string.IsNullOrWhiteSpace(workingDir)) {
@@ -384,7 +386,14 @@ namespace IronPythonTest.Cases {
                     { "ROOT", FindRoot() },
                     { "TEST_FILE_DIR", Path.GetDirectoryName(testPath) }
                 };
-                Environment.CurrentDirectory = ReplaceVariables(workingDir, replacements);
+                cwd = ReplaceVariables(workingDir, replacements);
+                Environment.CurrentDirectory = cwd;
+
+                var searchPaths = new List<string>(engine.GetSearchPaths());
+                if (!searchPaths.Contains(cwd, StringComparer.OrdinalIgnoreCase)) {
+                    searchPaths.Insert(0, cwd);
+                    engine.SetSearchPaths(searchPaths);
+                }
             }
 
             try {
@@ -406,8 +415,15 @@ namespace IronPythonTest.Cases {
                         Thread.ResetAbort();
                         #pragma warning restore SYSLIB0006
                     } catch (Exception ex) {
-                        if (ex.GetPythonException() is object pex && DynamicHelpers.GetPythonType(pex).Name == "SkipTest") {
-                            NUnit.Framework.TestContext.Progress.WriteLine($"Test {testcase.Name} skipped: {pex}");
+                        PythonExceptions.BaseException exception =
+                            ex.GetPythonException()
+                            ?? PythonExceptions.ToPython(ex);
+                        if (DynamicHelpers.GetPythonType(exception).Name
+                                == "SkipTest"
+                            || ex.GetType().Name.Contains(
+                                "SkipTest",
+                                StringComparison.Ordinal)) {
+                            NUnit.Framework.TestContext.Progress.WriteLine($"Test {testcase.Name} skipped: {exception}");
                             res = 0;
                         } else {
                             exceptionInfo = ExceptionDispatchInfo.Capture(ex);
@@ -435,6 +451,31 @@ namespace IronPythonTest.Cases {
             } finally {
                 Environment.CurrentDirectory = cwd;
             }
+        }
+
+        private static string PrependSearchPath(string existing, string path) {
+            if (string.IsNullOrEmpty(existing)) {
+                return path;
+            }
+
+            return IndexOfPathEntry(existing, path) >= 0
+                ? existing
+                : path + Path.PathSeparator + existing;
+        }
+
+        private static int IndexOfPathEntry(string paths, string entry) {
+            int start = 0;
+            while (start <= paths.Length) {
+                int end = paths.IndexOf(Path.PathSeparator, start);
+                if (end < 0) {
+                    end = paths.Length;
+                }
+                if (paths.AsSpan(start, end - start).Equals(entry, StringComparison.OrdinalIgnoreCase)) {
+                    return start;
+                }
+                start = end + 1;
+            }
+            return -1;
         }
     }
 

@@ -13,6 +13,8 @@
     <When Condition=" ('$(OutputType)' == 'Exe' OR '$(OutputType)' == 'WinExe') AND '$(PreventStaging)' != 'true' ">
       <ItemGroup>
         <StageItem Include="$(TargetPath)" />
+        <StageItem Include="$(TargetDir)$(TargetName).exe" Condition=" '$(OS)' == 'Windows_NT' " />
+        <StageItem Include="$(TargetDir)$(TargetName)" Condition=" '$(OS)' != 'Windows_NT' " />
         <StageItem Include="$(TargetPath).config" Condition=" Exists('$(TargetPath).config') " />
       </ItemGroup>
     </When>
@@ -29,6 +31,12 @@
   <Target Name="_LateStage"
           DependsOnTargets="CoreBuild"
           Condition=" '$(Staging)' == 'true' AND '$(PreventStaging)' != 'true' ">
+    <ItemGroup Condition=" '$(OutputType)' == 'Exe' OR '$(OutputType)' == 'WinExe' ">
+      <LateStageItem Include="$(TargetDir)$(TargetName).deps.json"
+                     Condition=" Exists('$(TargetDir)$(TargetName).deps.json') " />
+      <LateStageItem Include="$(TargetDir)$(TargetName).runtimeconfig.json"
+                     Condition=" Exists('$(TargetDir)$(TargetName).runtimeconfig.json') " />
+    </ItemGroup>
     <CreateItem Include="@(LateStageItem)">
         <Output TaskParameter="Include" ItemName="StageItem" />
     </CreateItem>
