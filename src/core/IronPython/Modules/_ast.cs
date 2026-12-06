@@ -223,7 +223,7 @@ namespace IronPython.Modules {
                         _conversionSource,
                         moduleName);
                     AST result = ConvertToAST(ast, mode);
-                    NormalizeUtf8StringLocations(
+                    NormalizeUtf8Locations(
                         result);
                     if (typeComments && result is Module module) {
                         module.type_ignores = ParseTypeIgnores(
@@ -1119,6 +1119,59 @@ namespace IronPython.Modules {
                 _end_col_offset = column;
             }
 
+            /// <summary>
+            /// CPython reports column offsets as UTF-8 byte offsets, while the
+            /// parser records UTF-16 character columns. Convert the start and
+            /// end columns of this node once the source line table is known.
+            /// </summary>
+            internal void NormalizeUtf8Columns(
+                int[] lineStarts,
+                string source) {
+                if (_lineno is not int startLine
+                    || _col_offset is not int startColumn
+                    || _end_lineno is not int endLine
+                    || _end_col_offset is not int endColumn) {
+                    return;
+                }
+
+                _col_offset = ToUtf8Column(
+                    source,
+                    lineStarts,
+                    startLine,
+                    startColumn);
+                _end_col_offset = ToUtf8Column(
+                    source,
+                    lineStarts,
+                    endLine,
+                    endColumn);
+            }
+
+            private static int ToUtf8Column(
+                string source,
+                int[] lineStarts,
+                int line,
+                int column) {
+                if (column <= 0) {
+                    return Math.Max(column, 0);
+                }
+                if (line < 1 || line > lineStarts.Length) {
+                    return column;
+                }
+
+                int lineStart = lineStarts[line - 1];
+                int lineEnd = source.IndexOf('\n', lineStart);
+                if (lineEnd < 0) {
+                    lineEnd = source.Length;
+                }
+                int charEnd = Math.Min(
+                    lineEnd,
+                    lineStart + column);
+                return Encoding.UTF8.GetByteCount(
+                    source.AsSpan(
+                        lineStart,
+                        charEnd - lineStart));
+            }
+
             internal void CopyLocationFrom(AST source) {
                 _lineno = source._lineno;
                 _col_offset = source._col_offset;
@@ -1266,6 +1319,8 @@ namespace IronPython.Modules {
                 ast.GetSourceLocation(stmt);
                 if (stmt is AnnotatedAssignStatement
                     or ExpressionStatement
+                    or ForStatement
+                    or WhileStatement
                     or IfStatement
                     or TryStatement
                     or ImportStatement

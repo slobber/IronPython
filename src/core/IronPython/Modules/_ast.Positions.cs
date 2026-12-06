@@ -353,91 +353,28 @@ namespace IronPython.Modules {
             }
         }
 
-        internal static void NormalizeUtf8StringLocations(
+        internal static void NormalizeUtf8Locations(
             AST root) {
-            if (_conversionSource is null) {
+            if (_conversionSource is null
+                || _conversionSourceIsAscii) {
                 return;
             }
 
-            if (!_conversionSourceIsAscii) {
-                int[] lineStarts = GetSourceLineStarts(
-                    _conversionSource);
-                var visited = new HashSet<AST>();
-                var pending = new Stack<AST>();
-                pending.Push(root);
-                while (pending.Count != 0) {
-                    AST node = pending.Pop();
-                    if (!visited.Add(node)) {
-                        continue;
-                    }
-
-                    if (node is Constant {
-                            value: string,
-                            end_lineno: int endLine,
-                            end_col_offset: int endColumn
-                        } constant) {
-                        int lineStart = endLine > 0
-                            && endLine <= lineStarts.Length
-                                ? lineStarts[endLine - 1]
-                                : _conversionSource.Length;
-                        int lineEnd = _conversionSource.IndexOf(
-                            '\n',
-                            lineStart);
-                        if (lineEnd < 0) {
-                            lineEnd = _conversionSource.Length;
-                        }
-                        int charEnd = Math.Min(
-                            lineEnd,
-                            lineStart + endColumn);
-                        int byteColumn = Encoding.UTF8.GetByteCount(
-                            _conversionSource.AsSpan(
-                                lineStart,
-                                charEnd - lineStart));
-                        constant.SetEndLocation(
-                            endLine,
-                            byteColumn);
-                    }
-
-                    AddChildNodes(node, pending);
-                }
-
-                // Constant end columns are adjusted after the wrapper was
-                // created, so refresh only string-expression wrappers for
-                // non-ASCII sources.
-                RefreshStringExpressionEnds(root);
-            }
-        }
-
-        private static void RefreshStringExpressionEnds(AST node) {
-            if (node._fields.Count == 0) {
-                return;
-            }
-            if (node is Expr {
-                    value: Constant {
-                        value: string,
-                        end_lineno: int endLine,
-                        end_col_offset: int endColumn
-                    }
-                } expression) {
-                expression.SetEndLocation(endLine, endColumn);
-            }
-            foreach (object field in node._fields) {
-                if (field is not string fieldName
-                    || !node.TryGetFieldValue(
-                        fieldName,
-                        out object value)) {
+            int[] lineStarts = GetSourceLineStarts(
+                _conversionSource);
+            var visited = new HashSet<AST>();
+            var pending = new Stack<AST>();
+            pending.Push(root);
+            while (pending.Count != 0) {
+                AST node = pending.Pop();
+                if (!visited.Add(node)) {
                     continue;
                 }
-                if (value is AST child) {
-                    RefreshStringExpressionEnds(child);
-                } else if (value is IEnumerable sequence
-                    && value is not string) {
-                    foreach (object item in sequence) {
-                        if (item is AST itemNode) {
-                            RefreshStringExpressionEnds(itemNode);
-                        }
-                    }
-                }
+
+                node.NormalizeUtf8Columns(
+                    lineStarts,
+                    _conversionSource);
+                AddChildNodes(node, pending);
             }
         }
 

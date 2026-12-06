@@ -5,6 +5,7 @@
 #nullable enable
 
 using System;
+using System.Buffers;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -311,7 +312,8 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 dont_inherit,
                 _feature_version,
                 optimize,
-                module);
+                module,
+                sourceBytes: bytes);
         }
 
         [Documentation("")] // provided by first overload
@@ -380,7 +382,9 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 if (char.IsHighSurrogate(current)) {
                     if (index + 1 < source.Length
                         && char.IsLowSurrogate(source[index + 1])) {
-                        index++;
+                        // skip the complete surrogate pair; re-scanning from
+                        // the low surrogate would treat it as unpaired
+                        index += 2;
                         continue;
                     }
                     throw PythonOps.UnicodeEncodeError(
@@ -412,8 +416,9 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
             object? optimize,
             object? module,
             string? sourceCode = null,
-            bool? sourceIsAscii = null) {
-            sourceCode ??= sourceUnit.GetCode();
+            bool? sourceIsAscii = null,
+            byte[]? sourceBytes = null) {
+            sourceCode ??= ReadSourceCode(context, sourceUnit, sourceBytes);
             bool astOnly = false;
             int iflags = flags != null
                 ? Converter.ConvertToIndex(flags)
@@ -501,6 +506,132 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                     module as string,
                     optimizedAst,
                     sourceIsAscii);
+        }
+
+        /// <summary>
+        /// Reads the source text of a compilation unit, converting a source
+        /// decoding failure into the SyntaxError CPython raises instead of
+        /// letting the raw DecoderFallbackException escape as a
+        /// UnicodeDecodeError.
+        /// </summary>
+        private static string ReadSourceCode(
+            CodeContext context,
+            SourceUnit sourceUnit,
+            byte[]? sourceBytes) {
+            try {
+                return sourceUnit.GetCode();
+            } catch (DecoderFallbackException dfe) {
+                throw CreateBadSourceEncodingError(
+                    context,
+                    sourceUnit,
+                    dfe,
+                    sourceBytes);
+            }
+        }
+
+        private static Exception CreateBadSourceEncodingError(
+            CodeContext context,
+            SourceUnit sourceUnit,
+            DecoderFallbackException dfe,
+            byte[]? sourceBytes) {
+            string path = sourceUnit.Path ?? "<unknown>";
+
+            Encoding? encoding = null;
+            try {
+                using SourceCodeReader reader = sourceUnit.GetReader();
+                encoding = reader.Encoding;
+            } catch (DecoderFallbackException) {
+                // The header was already read once, this should not happen.
+            }
+
+            bool isDefaultEncoding = encoding is not null
+                && context.LanguageContext is PythonContext pc
+                && ReferenceEquals(encoding, pc.DefaultEncoding);
+
+            // DecoderFallbackException.Index is relative to the reader's
+            // buffer, not the stream. For the default UTF-8 source encoding
+            // the raw bytes are available, so locate the offending byte
+            // directly to report the actual line.
+            int line = GetSourceLine(sourceBytes, dfe.Index);
+            if (sourceBytes is not null
+                && dfe.BytesUnknown is { Length: > 0 }
+                && isDefaultEncoding) {
+                line = GetSourceLine(
+                    sourceBytes,
+                    FindFirstInvalidUtf8Byte(sourceBytes));
+            }
+
+            string message;
+            if (encoding is null) {
+                message = "encoding problem";
+            } else if (dfe.BytesUnknown is { Length: > 0 }) {
+                if (isDefaultEncoding) {
+                    // more specific error message if default encoding is used
+                    message = string.Format(
+                        "Non-UTF-8 code starting with '\\x{0:x2}' in file {1} on line {2}, but no encoding declared; see http://python.org/dev/peps/pep-0263/ for details",
+                        dfe.BytesUnknown[0],
+                        path,
+                        line);
+                } else {
+                    int cp = encoding.CodePage;
+                    message = string.Format(
+                        "{0}'{1}' codec can't decode byte 0x{2:x2} in position {3}: {4}",
+                        cp == 65001 || cp == 1200 || cp == 1201 || cp == 12000 || cp == 12001
+                            ? "(unicode error) "
+                            : string.Empty,
+                        StringOps.GetEncodingName(encoding, normalize: false),
+                        dfe.BytesUnknown[0],
+                        dfe.Index,
+                        dfe.Message);
+                }
+            } else if (!string.IsNullOrEmpty(dfe.Message)) {
+                message = string.Format(
+                    "encoding problem: {0}: {1}",
+                    StringOps.GetEncodingName(encoding),
+                    dfe.Message);
+            } else {
+                message = string.Format(
+                    "encoding problem: {0}",
+                    StringOps.GetEncodingName(encoding));
+            }
+
+            return PythonOps.BadSourceEncodingError(
+                message,
+                line,
+                path);
+        }
+
+        private static int GetSourceLine(
+            byte[]? sourceBytes,
+            int byteIndex) {
+            if (sourceBytes is null || byteIndex <= 0) {
+                return 1;
+            }
+
+            int end = Math.Min(sourceBytes.Length, byteIndex);
+            int line = 1;
+            for (int i = 0; i < end; i++) {
+                if (sourceBytes[i] == (byte)'\n') {
+                    line++;
+                }
+            }
+            return line;
+        }
+
+        private static int FindFirstInvalidUtf8Byte(
+            byte[] sourceBytes) {
+            int index = 0;
+            while (index < sourceBytes.Length) {
+                OperationStatus status = Rune.DecodeFromUtf8(
+                    sourceBytes.AsSpan(index),
+                    out _,
+                    out int consumed);
+                if (status != OperationStatus.Done) {
+                    return index;
+                }
+                index += consumed;
+            }
+            return sourceBytes.Length;
         }
 
         private static bool TryGetTopLevelIndent(
@@ -674,7 +805,7 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 WarnCodeGeneration(
                     context,
                     sourceUnit,
-                    sourceUnit.GetCode(),
+                    ReadSourceCode(context, sourceUnit, bytes),
                     globals);
                 PythonCompilerOptions compilerOptions =
                     GetRuntimeGeneratedCodeCompilerOptions(
@@ -823,7 +954,11 @@ Noteworthy: None is the `nil' object; Ellipsis represents `...' in slices.";
                 new MemoryStreamContentProvider(context.LanguageContext, bytes, "<string>"),
                 "<string>",
                 SourceCodeKind.Statements);
-            WarnCodeGeneration(context, source, source.GetCode(), globals);
+            WarnCodeGeneration(
+                context,
+                source,
+                ReadSourceCode(context, source, bytes),
+                globals);
             PythonCompilerOptions compilerOptions =
                 GetRuntimeGeneratedCodeCompilerOptions(context, true, 0);
             compilerOptions.ModuleName =
