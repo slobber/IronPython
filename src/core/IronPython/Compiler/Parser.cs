@@ -2949,9 +2949,18 @@ namespace IronPython.Compiler {
 
 #nullable enable
 
-        private string ParseFormattedString(FormattedStringToken t, string? s, List<Expression> expressions) {
+        private string ParseFormattedString(
+            FormattedStringToken t,
+            string? s,
+            List<Expression> expressions,
+            int plainStart = -1,
+            int plainEnd = -1) {
             if (!string.IsNullOrEmpty(s)) {
-                expressions.Add(new ConstantExpression(s));
+                var plain = new ConstantExpression(s);
+                if (plainStart >= 0) {
+                    AttachExpression(plain, plainStart, plainEnd);
+                }
+                expressions.Add(plain);
             }
 
             expressions.AddRange(
@@ -3011,6 +3020,8 @@ namespace IronPython.Compiler {
 
             string s;
             List<Expression> expressions;
+            int plainStart = -1;
+            int plainEnd = -1;
 
             // process the last token
             if (t is FormattedStringToken) {
@@ -3022,6 +3033,8 @@ namespace IronPython.Compiler {
                 if (PeekToken() is not FormattedStringToken) {
                     return new ConstantExpression(s);
                 }
+                plainStart = start;
+                plainEnd = GetEnd();
                 expressions = new List<Expression>();
             }
 
@@ -3033,13 +3046,16 @@ namespace IronPython.Compiler {
                         "cannot mix t-string literals with string or bytes literals");
                     break;
                 }
-                s = ParseFormattedString(fst, s, expressions);
+                s = ParseFormattedString(fst, s, expressions, plainStart, plainEnd);
+                plainStart = -1;
+                plainEnd = -1;
                 NextToken();
                 t = PeekToken();
             }
 
             while (t is ConstantValueToken) {
                 bool stop = false;
+                plainStart = _lookahead.Span.Start;
                 while (t is ConstantValueToken) {
                     if (t.Value is string cvs) {
                         s += cvs;
@@ -3051,6 +3067,7 @@ namespace IronPython.Compiler {
                         break;
                     }
                 }
+                plainEnd = GetEnd();
                 if (stop) break;
 
                 while (t is FormattedStringToken fst) {
@@ -3059,14 +3076,20 @@ namespace IronPython.Compiler {
                             "cannot mix t-string literals with string or bytes literals");
                         break;
                     }
-                    s = ParseFormattedString(fst, s, expressions);
+                    s = ParseFormattedString(fst, s, expressions, plainStart, plainEnd);
+                    plainStart = -1;
+                    plainEnd = -1;
                     NextToken();
                     t = PeekToken();
                 }
             }
 
             if (!string.IsNullOrEmpty(s)) {
-                expressions.Add(new ConstantExpression(s));
+                var plain = new ConstantExpression(s);
+                if (plainStart >= 0) {
+                    AttachExpression(plain, plainStart, plainEnd);
+                }
+                expressions.Add(plain);
             }
 
             return new JoinedStringExpression(

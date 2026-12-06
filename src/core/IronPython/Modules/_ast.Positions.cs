@@ -57,12 +57,16 @@ namespace IronPython.Modules {
                     } constant
                 }
                 && source is CompilerExpressionStatement statement) {
-                int end = FindSingleStringLiteralEnd(
-                    statement.Expression)
-                    ?? statement.Expression.EndIndex;
-                SetUtf8End(
-                    constant,
-                    end);
+                if (!_conversionSourceIsAscii) {
+                    int end = FindSingleStringLiteralEnd(
+                        statement.Expression)
+                        ?? statement.Expression.EndIndex;
+                    SourceLocation endLocation =
+                        _conversionGlobalParent.IndexToLocation(end);
+                    constant.SetEndLocation(
+                        endLocation.Line,
+                        endLocation.Column - 1);
+                }
                 if (constant.end_lineno is int constantEndLine
                     && constant.end_col_offset is int constantEndColumn) {
                     ast.SetEndLocation(
@@ -331,6 +335,12 @@ namespace IronPython.Modules {
                 if (HasUnicodeStringPrefix(source)) {
                     publicConstant.kind = "u";
                 }
+                if (_conversionSourceIsAscii) {
+                    // The parser records the exact literal span in EndIndex, and
+                    // ASCII columns already match CPython byte offsets, so the
+                    // source does not need to be scanned again.
+                    return;
+                }
                 int? singleLiteralEnd =
                     FindSingleStringLiteralEnd(source);
                 if (singleLiteralEnd is int literalEnd) {
@@ -338,9 +348,8 @@ namespace IronPython.Modules {
                         source.StartIndex,
                         literalEnd);
                 }
-                SetUtf8End(
-                    ast,
-                    singleLiteralEnd ?? source.EndIndex);
+                // NormalizeUtf8StringLocations performs the char-to-UTF8 byte
+                // column conversion once the whole tree has been built.
             }
         }
 
@@ -466,38 +475,6 @@ namespace IronPython.Modules {
                 }
             }
             return lineStarts.ToArray();
-        }
-
-        private static void SetUtf8End(
-            AST ast,
-            int endIndex) {
-            if (_conversionGlobalParent is null
-                || _conversionSource is null
-                || endIndex < 0
-                || endIndex > _conversionSource.Length) {
-                return;
-            }
-
-            SourceLocation end = _conversionGlobalParent
-                .IndexToLocation(endIndex);
-            if (_conversionSourceIsAscii) {
-                ast.SetEndLocation(
-                    end.Line,
-                    end.Column - 1);
-                return;
-            }
-            int lineStart = endIndex;
-            while (lineStart > 0
-                && _conversionSource[lineStart - 1] != '\n') {
-                lineStart--;
-            }
-            int byteColumn = Encoding.UTF8.GetByteCount(
-                _conversionSource.AsSpan(
-                    lineStart,
-                    endIndex - lineStart));
-            ast.SetEndLocation(
-                end.Line,
-                byteColumn);
         }
 
         private static bool HasUnicodeStringPrefix(

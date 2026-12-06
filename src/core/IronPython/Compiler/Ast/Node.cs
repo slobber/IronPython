@@ -98,17 +98,36 @@ namespace IronPython.Compiler.Ast {
                 return SourceLocation.Invalid;
             }
 
-            var locs = GlobalParent._lineLocations;
-            int match = Array.BinarySearch(locs, index);
+            int[] locs = GlobalParent._lineLocations;
+
+            // The line-start table is sorted and small, so an inline binary
+            // search avoids the generic comparer overhead of Array.BinarySearch.
+            int low = 0;
+            int high = locs.Length - 1;
+            int match = -1;
+            while (low <= high) {
+                int middle = low + ((high - low) >> 1);
+                int location = locs[middle];
+                if (location == index) {
+                    match = middle;
+                    break;
+                }
+                if (location < index) {
+                    low = middle + 1;
+                } else {
+                    high = middle - 1;
+                }
+            }
+
             if (match < 0) {
                 // If our index = -1, it means we're on the first line.
-                if (match == -1) {
+                if (low == 0) {
                     return new SourceLocation(index, 1, index + 1);
                 }
 
                 // If we couldn't find an exact match for this line number, get the nearest
                 // matching line number less than this one
-                match = ~match - 1;
+                match = low - 1;
             }
             return new SourceLocation(index, match + 2, index - locs[match] + 1);
         }

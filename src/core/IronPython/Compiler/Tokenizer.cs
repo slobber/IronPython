@@ -1105,7 +1105,7 @@ namespace IronPython.Compiler {
                         _buffer.AsSpan(start, length).ToString(),
                         isRaw,
                         isTemplate,
-                        start,
+                        _tokenStartIndex + startAdd,
                         isTriple);
                 } else if (isBytes) {
                     List<byte> data = LiteralParser.ParseBytes<char>(_buffer.AsSpan(start, length), isRaw, isAscii: true, normalizeLineEndings: true);
