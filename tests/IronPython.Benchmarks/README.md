@@ -88,7 +88,7 @@ The primary acceptance target is `net10.0`. `net11.0` is a regression guard.
 Windows x64/ARM64, Linux x64/ARM64, and macOS ARM64. It runs the same
 `ast.parse`, `compile`, cold-compile, integer-loop, and function-call workloads
 in each interpreter and uploads per-runner Markdown and JSON comparisons. The
-workflow runs manually and for the `3.15.2-alpha.2` release tag.
+workflow runs on manual dispatch.
 
 The comparison separates three parsing/compilation measurements:
 

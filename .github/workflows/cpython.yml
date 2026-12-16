@@ -1,0 +1,58 @@
+name: Full CPython compatibility
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpython:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - windows-latest
+          - windows-11-arm
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-latest
+        framework: [net10.0, net11.0]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+          token: ${{ secrets.SUBMODULE_TOKEN }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Fetch pinned CPython tests
+        run: ./eng/scripts/fetch-cpython-tests.ps1
+      - name: Build
+        run: ./make.ps1
+      - name: ReadyToRun
+        run: ./make.ps1 -frameworks ${{ matrix.framework }} readytorun
+      - name: Run CPython tests
+        env:
+          IRONPYTHON_TEST_TIMEOUT_MULTIPLIER: ${{ runner.os == 'macOS' && '3' || '1' }}
+          IRONPYTHON_TEST_SHARD_COUNT: ${{ runner.os == 'macOS' && '4' || '1' }}
+        run: |
+          $failed = $false
+          for ($i = 0; $i -lt [int]$env:IRONPYTHON_TEST_SHARD_COUNT; $i++) {
+            $env:IRONPYTHON_TEST_SHARD_INDEX = "$i"
+            Write-Host "::group::CPython shard $($i + 1)/$env:IRONPYTHON_TEST_SHARD_COUNT"
+            ./make.ps1 -frameworks ${{ matrix.framework }} test-cpython
+            if ($LASTEXITCODE) { $failed = $true }
+            Write-Host "::endgroup::"
+          }
+          if ($failed) { exit 1 }

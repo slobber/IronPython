@@ -4,13 +4,32 @@ The steps to contribute a change are:
 
 1. Fork the IronPython3 repository. For more information see [Getting the Sources](https://github.com/IronLanguages/ironpython3/wiki/Getting-the-sources).
 2. Build the repository. For more information see [Building](https://github.com/IronLanguages/ironpython3/wiki/Building).
-3. Make your changes on your machine, ensure ```make.ps1 test-all``` runs successfully, and commit your changes. For more information see [Modifying the Sources](https://github.com/IronLanguages/ironpython3/wiki/Modifying-the-sources).
+3. Make your changes on your machine, run the checks below, and commit your changes. For more information see [Modifying the Sources](https://github.com/IronLanguages/ironpython3/wiki/Modifying-the-sources).
 4. Push the commits to your fork. This way your name will be the author of the commit in the main IronPython3 tree (once the commits are pulled into the main tree).
 5. Create a pull request on Github, this will initiate a code review and CLA signing request
 6. The IronPython team will review, and possibly request changes, to your PR
 7. Once all comments/questions/concerns have been addressed, your PR will be merged.
 
 Also, [Collaborative Github Workflow](http://www.eqqon.com/index.php/Collaborative_Github_Workflow) has a very good description of the workflow and tips and tricks when contributing to a project hosted on GitHub.
+
+## CI checks
+
+Pushes to main and pull requests run four jobs across Windows and Linux x64
+on .NET 10 and 11. To reproduce one job, run from the checkout root with
+both submodules initialized.
+
+```powershell
+./make.ps1
+./make.ps1 -frameworks net10.0 test-cs
+./make.ps1 -frameworks net10.0 test-ironpython
+./eng/scripts/test-core-library.ps1 -Framework net10.0
+./eng/scripts/test-engine-load.ps1 -Framework net10.0
+```
+
+Tag pushes build packages and run focused checks on five platforms. Use
+**Full CPython compatibility** in Actions for the pinned upstream test
+suite and **Performance comparison** for cross-version benchmarks.
+[Engine retention](tests/IronPython.Stress/README.md) runs weekly and on demand.
 
 # Ideas for contributions
 

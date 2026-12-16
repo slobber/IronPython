@@ -1,133 +1,47 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-
-    strategy:
-      fail-fast: false
-      matrix:
-        runner:
-          - windows-latest
-          - windows-11-arm
-          - ubuntu-latest
-          - ubuntu-24.04-arm
-          - macos-latest
-
-    steps:
-      # Prerequisites
-    - name: Install tools
-      if: startsWith(matrix.runner, 'ubuntu-')
-      run: sudo apt-get -yq install dos2unix
-    - uses: actions/checkout@v6
-      with:
-        submodules: true
-        token: ${{ secrets.SUBMODULE_TOKEN }}
-
-      # Setup .NET
-    - name: Setup .NET 11.0
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: '11.0.x'
-    - name: Setup .NET 10.0
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: '10.0.x'
-
-      # CI debug information
-    - name: Version Information
-      run: dotnet --info
-
-      # Build & package
-    - name: Build
-      run: pwsh make.ps1
-    - name: Package
-      run: pwsh make.ps1 package
-
-      # Upload package
-    - uses: actions/upload-artifact@v7
-      with:
-        name: packages-${{ matrix.runner }}
-        path: dist/Release/Packages
-
   test:
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 360
-
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        runner:
-          - windows-latest
-          - windows-11-arm
-          - ubuntu-latest
-          - ubuntu-24.04-arm
-          - macos-latest
-        framework: ['net10.0', 'net11.0']
-        suite: [cpython, ironpython, cs]
-
-    name: test-${{ matrix.suite }} (${{ matrix.runner }}, ${{ matrix.framework }})
-
+        runner: [windows-latest, ubuntu-latest]
+        framework: [net10.0, net11.0]
+    defaults:
+      run:
+        shell: pwsh
     steps:
-      # Prerequisites
-    - uses: actions/checkout@v6
-      with:
-        submodules: true
-        token: ${{ secrets.SUBMODULE_TOKEN }}
-
-      # Setup .NET
-    - name: Setup .NET 11.0
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: '11.0.x'
-    - name: Setup .NET 10.0
-      uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: '10.0.x'
-      # Build & Test
-    - name: Fetch CPython tests
-      if: matrix.suite == 'cpython'
-      run: ./eng/scripts/fetch-cpython-tests.ps1
-      shell: pwsh
-    - name: Build
-      run: pwsh make.ps1
-    - name: ReadyToRun
-      run: ./make.ps1 -frameworks ${{ matrix.framework }} readytorun
-      shell: pwsh
-    - name: Version Information (${{ matrix.framework }})
-      run: |
-        dotnet --info
-        $ipy = "bin/Release/${{ matrix.framework }}/ipy"
-        dotnet "$ipy.dll" -VV
-      shell: pwsh
-    - name: Test ${{ matrix.suite }} (${{ matrix.framework }})
-      run: |
-        if ('${{ matrix.runner }}' -eq 'macos-latest' -and '${{ matrix.suite }}' -eq 'cpython') {
-          $failed = $false
-          foreach ($shard in 0..3) {
-            $env:IRONPYTHON_TEST_SHARD_INDEX = "$shard"
-            Write-Host "::group::CPython shard $($shard + 1)/4"
-            ./make.ps1 -frameworks ${{ matrix.framework }} test-cpython
-            if ($LASTEXITCODE -ne 0) {
-              $failed = $true
-            }
-            Write-Host "::endgroup::"
-          }
-          if ($failed) {
-            exit 1
-          }
-        } else {
-          ./make.ps1 -frameworks ${{ matrix.framework }} test-${{ matrix.suite }}
-          exit $LASTEXITCODE
-        }
-      shell: pwsh
-      env:
-        IRONPYTHON_TEST_TIMEOUT_MULTIPLIER: ${{ matrix.suite == 'cpython' && matrix.runner == 'macos-latest' && '3' || '1' }}
-        IRONPYTHON_TEST_SHARD_COUNT: ${{ matrix.suite == 'cpython' && matrix.runner == 'macos-latest' && '4' || '' }}
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+          token: ${{ secrets.SUBMODULE_TOKEN }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Build
+        run: ./make.ps1
+      - name: C# and hosting
+        run: ./make.ps1 -frameworks ${{ matrix.framework }} test-cs
+      - name: IronPython
+        run: ./make.ps1 -frameworks ${{ matrix.framework }} test-ironpython
+      - name: Selected CPython cases
+        run: ./eng/scripts/test-core-library.ps1 -Framework ${{ matrix.framework }}
+      - name: Short engine stress
+        run: ./eng/scripts/test-engine-load.ps1 -Framework ${{ matrix.framework }}

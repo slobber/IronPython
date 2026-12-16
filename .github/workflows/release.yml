@@ -1,0 +1,60 @@
+name: Release packages
+
+on:
+  push:
+    tags: ['*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - windows-latest
+          - windows-11-arm
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-latest
+    steps:
+      - name: Install packaging tools
+        if: startsWith(matrix.runner, 'ubuntu-')
+        run: sudo apt-get -yq install dos2unix
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+          token: ${{ secrets.SUBMODULE_TOKEN }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Build
+        run: pwsh make.ps1
+      - name: Package
+        run: pwsh make.ps1 package
+      - name: C# and hosting on both frameworks
+        run: pwsh make.ps1 test-cs
+      - name: Runtime and library regression tests
+        shell: pwsh
+        run: |
+          foreach ($tf in 'net10.0', 'net11.0') {
+            dotnet "bin/Release/$tf/ipy.dll" tests/suite/test_runtime_protocols.py
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ./eng/scripts/test-core-library.ps1 -Framework $tf
+            ./eng/scripts/test-engine-load.ps1 -Framework $tf
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.runner }}
+          path: dist/Release/Packages
+          if-no-files-found: error
