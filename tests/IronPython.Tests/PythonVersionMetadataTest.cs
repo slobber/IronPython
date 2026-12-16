@@ -23,7 +23,7 @@ namespace IronPython.Tests {
                 "implementation_ok = (" +
                 "sys.implementation.name == 'ironpython' and " +
                 "sys.implementation.version.releaselevel == 'alpha' and " +
-                "sys.implementation.version.serial == 1)\n",
+                "sys.implementation.version.serial == 2)\n",
                 scope);
 
             Assert.Multiple(() => {
