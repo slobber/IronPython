@@ -21,6 +21,24 @@ using Microsoft.Scripting.Runtime;
 [assembly: PythonModule("_datetime_native", typeof(IronPython.Modules.PythonDateTime))]
 namespace IronPython.Modules {
     public class PythonDateTime {
+        public static int _ordinal(int year, int month, int day)
+            => new DateOnly(year, month, day).DayNumber + 1;
+
+        public static string _iso_date(int year, int month, int day)
+            => string.Create(CultureInfo.InvariantCulture, $"{year:D4}-{month:D2}-{day:D2}");
+
+        public static string _iso_time(int hour, int minute, int second, int microsecond, [NotNone] string timespec) {
+            if (timespec == "auto") timespec = microsecond == 0 ? "seconds" : "microseconds";
+            return timespec switch {
+                "hours" => hour.ToString("D2", CultureInfo.InvariantCulture),
+                "minutes" => string.Create(CultureInfo.InvariantCulture, $"{hour:D2}:{minute:D2}"),
+                "seconds" => string.Create(CultureInfo.InvariantCulture, $"{hour:D2}:{minute:D2}:{second:D2}"),
+                "milliseconds" => string.Create(CultureInfo.InvariantCulture, $"{hour:D2}:{minute:D2}:{second:D2}.{microsecond / 1000:D3}"),
+                "microseconds" => string.Create(CultureInfo.InvariantCulture, $"{hour:D2}:{minute:D2}:{second:D2}.{microsecond:D6}"),
+                _ => throw PythonOps.ValueError("Unknown timespec value")
+            };
+        }
+
         public static readonly int MAXYEAR = DateTime.MaxValue.Year;
         public static readonly int MINYEAR = DateTime.MinValue.Year;
         public const string __doc__ = "Provides functions and types for working with dates and times.";

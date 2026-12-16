@@ -3221,24 +3221,25 @@ the 'status' value."),
             if (path is int fd) {
                 return context.LanguageContext.FileManager.TryGetStreams(fd, out _);
             }
-            return PathPredicate(context, path, File.Exists, Directory.Exists);
+            return TryGetPathString(context, path, out string? value) && Path.Exists(value);
         }
 
         public static bool _path_lexists(CodeContext context, object? path)
-            => PathPredicate(context, path, File.Exists, Directory.Exists);
+            => TryGetPathString(context, path, out string? value) && Path.Exists(value);
 
         public static bool _path_isdir(CodeContext context, object? path)
-            => PathPredicate(context, path, _ => false, Directory.Exists);
+            => TryGetPathString(context, path, out string? value) && Directory.Exists(value);
 
         public static bool _path_isfile(CodeContext context, object? path)
-            => PathPredicate(context, path, IsRegularFile, _ => false);
+            => TryGetPathString(context, path, out string? value) && IsRegularFile(value);
 
         public static bool _path_islink(CodeContext context, object? path) {
             if (!TryGetPathString(context, path, out string? value)) {
                 return false;
             }
             try {
-                return new FileInfo(value).Attributes.HasFlag(FileAttributes.ReparsePoint);
+                FileAttributes attributes = new FileInfo(value).Attributes;
+                return attributes != (FileAttributes)(-1) && attributes.HasFlag(FileAttributes.ReparsePoint);
             } catch {
                 return false;
             }
@@ -3250,23 +3251,8 @@ the 'status' value."),
             }
             try {
                 FileAttributes attributes = new FileInfo(value).Attributes;
-                return attributes.HasFlag(FileAttributes.ReparsePoint)
+                return attributes != (FileAttributes)(-1) && attributes.HasFlag(FileAttributes.ReparsePoint)
                     && attributes.HasFlag(FileAttributes.Directory);
-            } catch {
-                return false;
-            }
-        }
-
-        private static bool PathPredicate(
-            CodeContext context,
-            object? path,
-            Func<string, bool> filePredicate,
-            Func<string, bool> directoryPredicate) {
-            try {
-                if (!TryGetPathString(context, path, out string? value)) {
-                    return false;
-                }
-                return filePredicate(value) || directoryPredicate(value);
             } catch {
                 return false;
             }
@@ -3288,6 +3274,8 @@ the 'status' value."),
             => !IsNamedPipePath(path) && File.Exists(path);
 
         private static bool IsNamedPipePath(string path) {
+            if (path.Length < 2 || !PathInternalSeparator(path[0]) || !PathInternalSeparator(path[1])) return false;
+            static bool PathInternalSeparator(char c) => c is '\\' or '/';
             path = path.Replace('/', '\\');
             return path.StartsWith(@"\\.\pipe\", StringComparison.OrdinalIgnoreCase)
                 || path.StartsWith(@"\\?\pipe\", StringComparison.OrdinalIgnoreCase)

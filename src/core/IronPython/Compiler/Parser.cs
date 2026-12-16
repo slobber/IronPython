@@ -2047,12 +2047,18 @@ namespace IronPython.Compiler {
 
             if (parenthesized) {
                 Eat(TokenKind.RightParenthesis);
-                if (items.Count == 1 && MaybeEat(TokenKind.KeywordAs)) {
+                if (items.Count == 1 && items[0].Variable == null) {
+                    // In "with (base / name).open() as f" the parentheses group
+                    // the receiver, not the complete list of context managers.
                     WithItem item = items[0];
-                    items[0] = new WithItem(
-                        item.Start,
-                        item.ContextManager,
-                        ParseTest());
+                    Expression manager = AddTrailers(item.ContextManager);
+                    if (manager != item.ContextManager) parenthesized = false;
+                    Expression variable = null;
+                    if (MaybeEat(TokenKind.KeywordAs)) {
+                        variable = ParseTest();
+                        ValidateAssignmentTarget(variable);
+                    }
+                    items[0] = new WithItem(item.Start, manager, variable);
                 }
             }
             return items;

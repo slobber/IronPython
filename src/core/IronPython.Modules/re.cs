@@ -32,7 +32,8 @@ namespace IronPython.Modules {
     /// Python regular expression module.
     /// </summary>
     public static partial class PythonRegex {
-        private static CacheDict<PatternKey, Pattern> _cachedPatterns = new CacheDict<PatternKey, Pattern>(100);
+        private static readonly object PatternCacheKey = new();
+        private static CacheDict<PatternKey, Pattern> CreateCache() => new(512);
 
         [SpecialName]
         public static void PerformModuleReload(PythonContext/*!*/ context, PythonDictionary/*!*/ dict) {
@@ -138,8 +139,8 @@ namespace IronPython.Modules {
         public static object subn(CodeContext/*!*/ context, object? pattern, object? repl, object? @string, int count = 0, int flags = 0)
             => GetPattern(context, pattern, flags).subn(context, repl, @string, count);
 
-        public static void purge() {
-            _cachedPatterns = new CacheDict<PatternKey, Pattern>(100);
+        public static void purge(CodeContext context) {
+            context.LanguageContext.SetModuleState(PatternCacheKey, CreateCache());
         }
 
         #endregion
@@ -891,16 +892,23 @@ namespace IronPython.Modules {
                     throw PythonOps.TypeError("pattern must be a string or compiled pattern");
             }
 
-            PatternKey key = new PatternKey(pattern.GetType(), pattern, flags);
-            lock (_cachedPatterns) {
-                if (_cachedPatterns.TryGetValue(key, out Pattern? res)) {
-                    if (!compiled || res._re.Options.HasFlag(RegexOptions.Compiled)) {
-                        return res;
-                    }
+            PatternKey key = new(pattern.GetType(), pattern, flags);
+            var cache = context.LanguageContext.GetOrCreateModuleState(PatternCacheKey, CreateCache);
+            lock (cache) {
+                if (cache.TryGetValue(key, out Pattern? hit) && (!compiled || hit._re.Options.HasFlag(RegexOptions.Compiled))) {
+                    return hit;
                 }
-                res = new Pattern(context, pattern, (ReFlags)flags, compiled);
-                _cachedPatterns[key] = res;
-                return res;
+            }
+
+            // Regex compilation must not block unrelated hits. A concurrent purge
+            // replaces the cache, so pending compilations cannot repopulate it.
+            Pattern created = new(context, pattern, (ReFlags)flags, compiled);
+            lock (cache) {
+                if (cache.TryGetValue(key, out Pattern? winner) && (!compiled || winner._re.Options.HasFlag(RegexOptions.Compiled))) {
+                    return winner;
+                }
+                cache[key] = created;
+                return created;
             }
         }
 

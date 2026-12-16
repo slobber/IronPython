@@ -30,7 +30,8 @@ namespace IronPython.Compiler {
     /// </summary>
     internal class PythonScriptCode : RunnableScriptCode {
         private CodeContext _defaultContext;
-        private LookupCompilationDelegate/*!*/ _target, _tracingTarget; // lazily compiled targets
+        private readonly object _compileGate = new();
+        private volatile LookupCompilationDelegate/*!*/ _target, _tracingTarget; // lazily compiled targets
 
         public PythonScriptCode(PythonAst/*!*/ ast)
             : base(ast) {
@@ -137,24 +138,27 @@ namespace IronPython.Compiler {
         }
 
         private void EnsureTarget(bool register) {
-            if (_target == null) {
-                _target = CompileBody((LightExpression<LookupCompilationDelegate>)Ast.GetLambda());
-                EnsureFunctionCode(_target, false, register);
+            if (_target != null) return;
+            lock (_compileGate) {
+                if (_target != null) return;
+                var target = CompileBody((LightExpression<LookupCompilationDelegate>)Ast.GetLambda());
+                // Publish the delegate only after its traceback metadata is visible to all callers.
+                EnsureFunctionCode(target, false, register);
+                _target = target;
             }
         }
 
         private CodeContext DefaultContext {
             get {
-                if (_defaultContext == null) {
-                    _defaultContext = CreateTopLevelCodeContext(new PythonDictionary(), Ast.CompilerContext.SourceUnit.LanguageContext);
-                }
-
-                return _defaultContext;
+                return LazyInitializer.EnsureInitialized(ref _defaultContext,
+                    () => CreateTopLevelCodeContext(new PythonDictionary(), Ast.CompilerContext.SourceUnit.LanguageContext));
             }
         }
 
         private void EnsureTracingTarget() {
-            if (_tracingTarget == null) {
+            if (_tracingTarget != null) return;
+            lock (_compileGate) {
+                if (_tracingTarget != null) return;
                 PythonContext pc = (PythonContext)Ast.CompilerContext.SourceUnit.LanguageContext;
 
                 var debugProperties = new PythonDebuggingPayload(null);
@@ -175,8 +179,8 @@ namespace IronPython.Compiler {
                     ? lambda.LightCompile(pc.Options.CompilationThreshold)
                     : CompilerHelpers.Compile(lambda, pc.EmitDebugSymbols(Ast.CompilerContext.SourceUnit));
 
+                debugProperties.Code = EnsureFunctionCode(func, true, true);
                 _tracingTarget = func;
-                debugProperties.Code = EnsureFunctionCode(_tracingTarget, true, true);
             }
         }
     }

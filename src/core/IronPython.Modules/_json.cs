@@ -13,12 +13,32 @@ using System.Text.Json;
 using IronPython.Runtime;
 using IronPython.Runtime.Operations;
 using IronPython.Runtime.Types;
+using Microsoft.Scripting.Runtime;
 
 [assembly: PythonModule("_json", typeof(IronPython.Modules.PythonJson))]
 
 namespace IronPython.Modules {
     public static class PythonJson {
         private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+        // Only arrays and objects can succeed here, so None unambiguously asks
+        // json.loads to retry its encoding detection and Python diagnostics.
+        public static object? _loads_utf8([NotNone] Bytes input) {
+            using var buffer = ((IBufferProtocol)input).GetBuffer();
+            ReadOnlySpan<byte> data = buffer.AsReadOnlySpan();
+            if (data.StartsWith("\uFEFF"u8)) data = data[3..];
+            try {
+                var reader = new Utf8JsonReader(data);
+                if (reader.Read() && reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject
+                    && ReadValue(ref reader, new PropertyNames(), out object? result)
+                    && !reader.Read()) {
+                    return result;
+                }
+            } catch (Exception error) when (error is JsonException or InvalidOperationException) {
+                // The Python fallback distinguishes invalid bytes from invalid JSON.
+            }
+            return null;
+        }
 
         public static object make_scanner(CodeContext context, [NotNone] object decoder) {
             object scanner = Importer.ImportModule(context, null, "json.scanner", true, 0);
@@ -50,7 +70,7 @@ namespace IronPython.Modules {
             try {
                 byte[] bytes = StrictUtf8.GetBytes(text, start, text.Length - start);
                 var reader = new Utf8JsonReader(bytes);
-                if (!reader.Read() || !ReadValue(ref reader, new Dictionary<string, string>(), out value)) return false;
+                if (!reader.Read() || !ReadValue(ref reader, new PropertyNames(), out value)) return false;
                 // raw_decode reports a string offset, not a byte offset.
                 end = reader.BytesConsumed == bytes.Length ? text.Length
                     : start + StrictUtf8.GetCharCount(bytes, 0, (int)reader.BytesConsumed);
@@ -61,7 +81,28 @@ namespace IronPython.Modules {
             }
         }
 
-        private static bool ReadValue(ref Utf8JsonReader reader, Dictionary<string, string> keys, out object? value) {
+        // Repeated rows usually have the same columns. Compare their UTF-8
+        // names in place, keeping the ordinary key memo for arbitrary layouts.
+        private sealed class PropertyNames {
+            private readonly HashSet<string> _names = new(StringComparer.Ordinal);
+            private readonly (byte[] Utf8, string Key)[] _columns = new (byte[], string)[8];
+
+            public string Read(ref Utf8JsonReader reader, int column) {
+                if (column < _columns.Length && _columns[column].Utf8 is byte[] bytes
+                    && reader.ValueTextEquals(bytes)) {
+                    return _columns[column].Key;
+                }
+                string name = reader.GetString()!;
+                if (_names.TryGetValue(name, out string? previous)) return previous;
+                _names.Add(name);
+                if (column < _columns.Length && _columns[column].Utf8 is null && name.Length <= 64) {
+                    _columns[column] = (StrictUtf8.GetBytes(name), name);
+                }
+                return name;
+            }
+        }
+
+        private static bool ReadValue(ref Utf8JsonReader reader, PropertyNames keys, out object? value) {
             value = null;
             switch (reader.TokenType) {
                 case JsonTokenType.StartArray:
@@ -74,10 +115,9 @@ namespace IronPython.Modules {
                     return reader.TokenType == JsonTokenType.EndArray;
                 case JsonTokenType.StartObject:
                     PythonDictionary dict = new();
+                    int column = 0;
                     while (reader.Read() && reader.TokenType != JsonTokenType.EndObject) {
-                        string key = reader.GetString()!;
-                        if (keys.TryGetValue(key, out string? previous)) key = previous;
-                        else keys.Add(key, key);
+                        string key = keys.Read(ref reader, column++);
                         if (!reader.Read() || !ReadValue(ref reader, keys, out object? member)) return false;
                         dict[key] = member;
                     }

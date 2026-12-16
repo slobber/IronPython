@@ -1,11 +1,10 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -377,41 +376,21 @@ The Dialect type records CSV parsing and generation options.")]
             }
 
             private static string SetChar(string name, object src, bool found, string @default) {
-                string result = @default;
-                if (found) {
-                    if (src == null)
-                        result = null;
-                    else if (src is string) {
-                        string source = src as string;
-                        if (source.Length == 0)
-                            result = null;
-                        else if (source.Length != 1) {
-                            throw PythonOps.TypeError(
-                                "\"{0}\" must be a 1-character string",
-                                name);
-                        } else
-                            result = source.Substring(0, 1);
-                    } else {
-                        throw PythonOps.TypeError(
-                            "\"{0}\" must be string, not {1}", name, PythonOps.GetPythonTypeName(src));
-                    }
-                }
-                return result;
+                if (!found) return @default;
+                if (src is string { Length: 1 } value) return value;
+                bool optional = name != "delimiter";
+                if (optional && src == null) return null;
+                string actual = src is string text ? $"a string of length {text.Length}" : PythonOps.GetPythonTypeName(src);
+                throw PythonOps.TypeError("\"{0}\" must be a unicode character{1}, not {2}",
+                    name, optional ? " or None" : "", actual);
             }
 
-            private static string SetString(string name, object src, bool found, string @default) {
-                string result = @default;
-                if (found) {
-                    if (src == null)
-                        result = null;
-                    else if (!(src is string)) {
-                        throw PythonOps.TypeError(
-                            "\"{0}\" must be a string", name);
-                    } else {
-                        result = src as string;
-                    }
+            private void CheckChar(string name, string value) {
+                if (value == null) return;
+                if (value is "\n" or "\r" || _lineterminator.Contains(value)
+                    || (_skipinitialspace && name != "delimiter" && value == " ")) {
+                    throw PythonOps.ValueError("bad {0} value", name);
                 }
-                return result;
             }
 
             #endregion
@@ -480,10 +459,10 @@ The Dialect type records CSV parsing and generation options.")]
                     foundParams["delimiter"], ",");
                 _doublequote = SetBool("doublequote", doublequote,
                     foundParams["doublequote"], true);
-                _escapechar = SetString("escapechar", escapechar,
+                _escapechar = SetChar("escapechar", escapechar,
                     foundParams["escapechar"], null);
-                _lineterminator = SetString("lineterminator",
-                    lineterminator, foundParams["lineterminator"], "\r\n");
+                _lineterminator = !foundParams["lineterminator"] ? "\r\n" : lineterminator as string
+                    ?? throw PythonOps.TypeError("\"lineterminator\" must be a string, not {0}", PythonOps.GetPythonTypeName(lineterminator));
                 _quotechar = SetChar("quotechar", quotechar,
                     foundParams["quotechar"], "\"");
                 _quoting = SetInt("quoting", quoting,
@@ -503,8 +482,12 @@ The Dialect type records CSV parsing and generation options.")]
                 if (_quoting != QUOTE_NONE && string.IsNullOrEmpty(_quotechar))
                     throw PythonOps.TypeError("quotechar must be set if quoting enabled");
 
-                if (_lineterminator == null)
-                    throw PythonOps.TypeError("lineterminator must be set");
+                CheckChar("delimiter", _delimiter);
+                CheckChar("quotechar", _quotechar);
+                CheckChar("escapechar", _escapechar);
+                if (_delimiter == _quotechar || _delimiter == _escapechar || (_quotechar != null && _quotechar == _escapechar)) {
+                    throw PythonOps.ValueError("delimiter, quotechar and escapechar must be different");
+                }
             }
 
             // CPython defines these overloads on Dialect since 3.10
@@ -582,7 +565,9 @@ in CSV format.")]
                 private CodeContext _context;
                 private Reader _reader;
                 private PythonList _fields = new PythonList();
-                private bool _is_numeric_field;
+                private bool _quoted;
+                private int _reading;
+                private int _fieldLimit;
                 private State _state = State.StartRecord;
                 private StringBuilder _field = new StringBuilder();
                 private IEnumerator _iterator;
@@ -611,6 +596,15 @@ in CSV format.")]
                 }
 
                 public bool MoveNext() {
+                    if (System.Threading.Interlocked.Exchange(ref _reading, 1) != 0) throw MakeError("reader is already executing");
+                    try {
+                        return ReadRow();
+                    } finally {
+                        System.Threading.Volatile.Write(ref _reading, 0);
+                    }
+                }
+
+                private bool ReadRow() {
                     bool result = false;
                     Reset();
 
@@ -644,12 +638,25 @@ in CSV format.")]
 
                         string line = lineobj as string;
                         if (!string.IsNullOrEmpty(line)) {
+                            // Re-read after every iterator callback, not for every character.
+                            _fieldLimit = GetFieldSizeLimit(_context);
+                            Dialect dialect = _reader._dialect;
                             for (int i = 0; i < line.Length; i++) {
-                                char c = line[i];
-                                if (c == '\0')
-                                    throw MakeError("line contains NULL byte");
-
-                                ProcessChar(c);
+                                if ((_state == State.InField || _state == State.InQuotedField)
+                                    && string.IsNullOrEmpty(dialect.escapechar)) {
+                                    ReadOnlySpan<char> remaining = line.AsSpan(i);
+                                    int n = _state == State.InField
+                                        ? remaining.IndexOfAny(dialect.delimiter[0], '\r', '\n')
+                                        : remaining.IndexOf(dialect.quotechar[0]);
+                                    if (n < 0) n = remaining.Length;
+                                    if (n > 0) {
+                                        CheckFieldLimit(n);
+                                        _field.Append(remaining[..n]);
+                                        i += n - 1;
+                                        continue;
+                                    }
+                                }
+                                ProcessChar(line[i]);
                             }
                             // If we ended on an escaped newline, then we want to continue onto
                             // the nextline without processing the end of this one, as the newline
@@ -659,7 +666,7 @@ in CSV format.")]
                             }
                         }
 
-                        ProcessChar('\0');
+                        ProcessChar(default, endOfLine: true);
                         result = true;
 
                     } while (_state != State.StartRecord);
@@ -670,7 +677,7 @@ in CSV format.")]
                 public void Reset() {
                     _state = State.StartRecord;
                     _fields.Clear();
-                    _is_numeric_field = false;
+                    _quoted = false;
                     _field.Clear();
                 }
 
@@ -684,12 +691,12 @@ in CSV format.")]
 
                 #endregion
 
-                private void ProcessChar(char c) {
+                private void ProcessChar(char c, bool endOfLine = false) {
                     Dialect dialect = _reader._dialect;
                     switch (_state) {
                         case State.StartRecord:
                             // start of record
-                            if (c == '\0') {
+                            if (endOfLine) {
                                 // empty line, will return empty list
                                 break;
                             } else if (c == '\n' || c == '\r') {
@@ -703,14 +710,15 @@ in CSV format.")]
 
                         case State.StartField:
                             // expecting field
-                            if (c == '\n' || c == '\r' || c == '\0') {
+                            if (c == '\n' || c == '\r' || endOfLine) {
                                 // save empty field - return [fields]
                                 ParseSaveField();
-                                _state = (c == '\0' ?
+                                _state = (endOfLine ?
                                     State.StartRecord : State.EatCrNl);
                             } else if (!string.IsNullOrEmpty(dialect.quotechar) &&
                                   c == dialect.quotechar[0] &&
                                   dialect.quoting != QUOTE_NONE) {
+                                _quoted = true;
                                 // start quoted field
                                 _state = State.InQuotedField;
                             } else if (!string.IsNullOrEmpty(dialect.escapechar) &&
@@ -724,16 +732,13 @@ in CSV format.")]
                                 ParseSaveField();
                             } else {
                                 // begin new unquoted field
-                                if (dialect.quoting == QUOTE_NONNUMERIC)
-                                    _is_numeric_field = true;
-
                                 ParseAddChar(c);
                                 _state = State.InField;
                             }
                             break;
 
                         case State.EscapedChar:
-                            if (c == '\0')
+                            if (endOfLine)
                                 c = '\n';
 
                             ParseAddChar(c);
@@ -742,10 +747,10 @@ in CSV format.")]
 
                         case State.InField:
                             // in unquoted field
-                            if (c == '\n' || c == '\r' || c == '\0') {
+                            if (c == '\n' || c == '\r' || endOfLine) {
                                 // end of line, return [fields]
                                 ParseSaveField();
-                                _state = (c == '\0' ? State.StartRecord : State.EatCrNl);
+                                _state = (endOfLine ? State.StartRecord : State.EatCrNl);
                             } else if (!string.IsNullOrEmpty(dialect.escapechar) &&
                                   c == dialect.escapechar[0]) {
                                 // possible escaped character
@@ -762,8 +767,8 @@ in CSV format.")]
 
                         case State.InQuotedField:
                             // in quoted field
-                            if (c == '\0') {
-                                // ignore null character
+                            if (endOfLine) {
+                                // Continue the quoted field on the next physical line.
                             } else if (!string.IsNullOrEmpty(dialect.escapechar) &&
                                   c == dialect.escapechar[0]) {
                                 // possible escape character
@@ -785,7 +790,7 @@ in CSV format.")]
                             break;
 
                         case State.EscapeInQuotedField:
-                            if (c == '\0')
+                            if (endOfLine)
                                 c = '\n';
 
                             ParseAddChar(c);
@@ -794,19 +799,19 @@ in CSV format.")]
 
                         case State.QuoteInQuotedField:
                             // doublequote - seen a quote in a quoted field
-                            if (dialect.quoting != QUOTE_NONE &&
+                            if (!endOfLine && dialect.quoting != QUOTE_NONE &&
                                 c == dialect.quotechar[0]) {
                                 // save "" as "
                                 ParseAddChar(c);
                                 _state = State.InQuotedField;
-                            } else if (c == dialect.delimiter[0]) {
+                            } else if (!endOfLine && c == dialect.delimiter[0]) {
                                 // save field - wait for new field
                                 ParseSaveField();
                                 _state = State.StartField;
-                            } else if (c == '\n' || c == '\r' || c == '\0') {
+                            } else if (c == '\n' || c == '\r' || endOfLine) {
                                 // end of line - return [fields]
                                 ParseSaveField();
-                                _state = (c == '\0' ? State.StartRecord : State.EatCrNl);
+                                _state = (endOfLine ? State.StartRecord : State.EatCrNl);
                             } else if (!dialect.strict) {
                                 ParseAddChar(c);
                                 _state = State.InField;
@@ -820,45 +825,39 @@ in CSV format.")]
                         case State.EatCrNl:
                             if (c == '\n' || c == '\r') {
                                 // eat the CR NL
-                            } else if (c == '\0')
+                            } else if (endOfLine)
                                 _state = State.StartRecord;
                             else {
                                 throw MakeError("new-line character seen " +
                                     "in unquoted field - do you need to open" +
-                                    " the file in universal-newline mode?");
+                                    " the file with newline=''?");
                             }
                             break;
                     }
                 }
 
-                private void ParseAddChar(char c) {
-                    int field_size_limit = GetFieldSizeLimit(_context);
-                    if (_field.Length >= field_size_limit) {
-                        throw MakeError(
-                            string.Format("field larger than field " +
-                                "limit ({0})", field_size_limit));
+                private void CheckFieldLimit(int count) {
+                    if (_field.Length > (long)_fieldLimit - count) {
+                        throw MakeError($"field larger than field limit ({_fieldLimit})");
                     }
+                }
 
+                private void ParseAddChar(char c) {
+                    CheckFieldLimit(1);
                     _field.Append(c);
                 }
 
                 private void ParseSaveField() {
                     string field = _field.ToString();
-                    if (_is_numeric_field) {
-                        _is_numeric_field = false;
-
-                        if (double.TryParse(field, NumberStyles.Float, CultureInfo.InvariantCulture, out double tmp)) {
-                            if (field.Contains("."))
-                                _fields.Add(tmp);
-                            else
-                                _fields.Add((int)tmp);
-                        } else {
-                            throw PythonOps.ValueError(
-                                "invalid literal for float(): {0}", field);
-                        }
-                    } else
+                    int mode = _reader._dialect.quoting;
+                    if (!_quoted && field.Length == 0 && mode is QUOTE_STRINGS or QUOTE_NOTNULL) {
+                        _fields.Add(null);
+                    } else if (!_quoted && field.Length > 0 && mode is QUOTE_NONNUMERIC or QUOTE_STRINGS) {
+                        _fields.Add(DoubleOps.__new__(_context, TypeCache.Double, field));
+                    } else {
                         _fields.Add(field);
-
+                    }
+                    _quoted = false;
                     _field.Clear();
                 }
             }
@@ -906,15 +905,17 @@ in CSV format from sequence input.")]
 
 Construct and write a CSV record from a sequence of fields.  Non-string
 elements will be converted to string.")]
-            public void writerow(CodeContext/*!*/ context, object sequence) {
+            public object writerow(CodeContext/*!*/ context, object sequence) {
                 IEnumerator e;
                 if (!PythonOps.TryGetEnumerator(context, sequence, out e))
                     throw MakeError($"iterable expected, not {PythonOps.GetPythonTypeName(sequence)}");
 
                 // join all fields in internal buffer
                 JoinReset();
+                bool lastNull = false;
                 while (e.MoveNext()) {
                     object field = e.Current;
+                    lastNull = field is null;
                     var quoted = _dialect.quoting switch {
                         QUOTE_NONNUMERIC => !(PythonOps.CheckingConvertToFloat(field) ||
                                                 PythonOps.CheckingConvertToInt(field)),
@@ -931,14 +932,14 @@ elements will be converted to string.")]
                     } else if (field is float) {
                         JoinAppend(SingleOps.__repr__(context, (float)field), quoted);
                     } else if (field is null) {
-                        JoinAppend(string.Empty, quoted);
+                        JoinAppend(string.Empty, quoted, isNull: true);
                     } else {
                         JoinAppend(PythonOps.ToString(context, field), quoted);
                     }
                 }
 
                 if (_num_fields > 0 && _rec.Length == 0) {
-                    if (_dialect.quoting == QUOTE_NONE) {
+                    if (_dialect.quoting == QUOTE_NONE || (lastNull && _dialect.quoting is QUOTE_NOTNULL or QUOTE_STRINGS)) {
                         throw MakeError("single empty field record must be quoted");
                     }
                     _num_fields--;
@@ -947,7 +948,7 @@ elements will be converted to string.")]
 
                 _rec.Append(_dialect.lineterminator);
 
-                PythonCalls.Call(context, _writeline, _rec.ToString());
+                return PythonCalls.Call(context, _writeline, _rec.ToString());
             }
 
             [Documentation(@"writerows(sequence of sequences)
@@ -971,56 +972,34 @@ elements will be converted to string.")]
                 _rec.Clear();
             }
 
-            private void JoinAppend(string field, bool quoted) {
-                // if this is not the first field, we need a field separator
-                if (_num_fields > 0)
-                    _rec.Append(_dialect.delimiter);
+            private void JoinAppend(string field, bool quoted, bool isNull = false) {
+                if (_num_fields > 0) _rec.Append(_dialect.delimiter);
+                bool noQuotes = _dialect.quoting == QUOTE_NONE;
+                if (field.Length == 0 && _dialect.delimiter == " " && _dialect.skipinitialspace) {
+                    if (noQuotes || (isNull && _dialect.quoting is QUOTE_NOTNULL or QUOTE_STRINGS)) {
+                        throw MakeError("empty field must be quoted if delimiter is a space and skipinitialspace is true");
+                    }
+                    quoted = true;
+                }
 
-                List<char> need_escape = new List<char>();
-                if (_dialect.quoting == QUOTE_NONE) {
-                    if (!string.IsNullOrEmpty(_dialect.escapechar))
-                        need_escape.Add(_dialect.escapechar[0]);
-                    need_escape.AddRange(_dialect.lineterminator.ToCharArray());
-                    if (!string.IsNullOrEmpty(_dialect.delimiter))
-                        need_escape.Add(_dialect.delimiter[0]);
-                    if (!string.IsNullOrEmpty(_dialect.quotechar))
-                        need_escape.Add(_dialect.quotechar[0]);
-                } else {
-                    List<char> temp = new List<char>();
-                    if (!string.IsNullOrEmpty(_dialect.escapechar))
-                        temp.Add(_dialect.escapechar[0]);
-                    temp.AddRange(_dialect.lineterminator.ToCharArray());
-                    if (!string.IsNullOrEmpty(_dialect.delimiter))
-                        temp.Add(_dialect.delimiter[0]);
-
-                    if (field.IndexOfAny(temp.ToArray()) >= 0)
+                int start = _rec.Length;
+                foreach (char c in field) {
+                    bool quote = c == _dialect.quotechar?[0];
+                    bool escape = c == _dialect.escapechar?[0];
+                    bool separator = c is '\r' or '\n' || c == _dialect.delimiter[0] || _dialect.lineterminator.Contains(c);
+                    if (noQuotes ? quote || escape || separator : escape || (quote && !_dialect.doublequote)) {
+                        if (_dialect.escapechar == null) throw MakeError("need to escape, but no escapechar set");
+                        _rec.Append(_dialect.escapechar);
+                    } else if (quote || separator) {
                         quoted = true;
-
-                    need_escape.Clear();
-
-                    if (!string.IsNullOrEmpty(_dialect.quotechar) && field.Contains(_dialect.quotechar)) {
-                        if (_dialect.doublequote) {
-                            field = field.Replace(_dialect.quotechar,
-                                _dialect.quotechar + _dialect.quotechar);
-                            quoted = true;
-                        } else {
-                            need_escape.Add(_dialect.quotechar[0]);
-                        }
+                        if (quote) _rec.Append(c);
                     }
+                    _rec.Append(c);
                 }
-
-                foreach (char c in need_escape) {
-                    if (field.Contains(c)) {
-                        if (string.IsNullOrEmpty(_dialect.escapechar))
-                            throw MakeError("need to escape, but no escapechar set");
-                        field = field.Replace(c.ToString(), _dialect.escapechar + c);
-                    }
+                if (quoted) {
+                    _rec.Insert(start, _dialect.quotechar);
+                    _rec.Append(_dialect.quotechar);
                 }
-
-                if (quoted)
-                    field = _dialect.quotechar + field + _dialect.quotechar;
-
-                _rec.Append(field);
                 _num_fields++;
             }
         }

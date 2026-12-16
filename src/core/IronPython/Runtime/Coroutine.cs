@@ -91,7 +91,8 @@ namespace IronPython.Runtime {
                 if (_closed) throw PythonOps.RuntimeError("cannot reuse already awaited coroutine");
                 if (_task is null) {
                     _task = _factory();
-                    AwaitableTasks.AddOrUpdate(_task, this);
+                    // Synchronous async methods can share a cached completed Task across engines.
+                    if (!_task.IsCompleted) AwaitableTasks.AddOrUpdate(_task, this);
                     _task.ContinueWith(
                         _ => _coordinator.NotifyCompleted(),
                         CancellationToken.None,
@@ -290,6 +291,18 @@ namespace IronPython.Runtime {
                 return task;
             }
 
+            // asyncio must see the actual waiter to propagate Task.cancel(msg)
+            // and enforce loop ownership. CLR-only tasks still need a bridge.
+            // Task.result() consumes the saved cancellation exception on first
+            // access, so a nested Task must only be read by the observer.
+            if (PythonOps.GetObservedFuture(task) is object observed
+                && !PythonOps.HasAttr(_context, observed, "get_coro")
+                && PythonOps.TryGetBoundAttr(_context, observed, "_asyncio_future_blocking", out object? blocking)
+                && blocking is bool) {
+                PythonOps.SetAttr(_context, observed, "_asyncio_future_blocking", true);
+                return observed;
+            }
+
             if (!PythonOps.TryGetBoundAttr(_context, loop, "create_future", out object? createFuture)) {
                 return LightExceptions.Throw(PythonOps.RuntimeError("event loop has no create_future"));
             }
@@ -348,8 +361,12 @@ namespace IronPython.Runtime {
         private object SettleCompletedTask(Task<object?> task) {
             _closed = true;
             if (task.IsCanceled) {
-                // Surfaces as Python CancelledError via the OCE -> CancelledError mapping in PythonExceptions.
-                return LightExceptions.Throw(new TaskCanceledException(task));
+                // The original cancellation carries Python args and traceback through nested awaits.
+                try {
+                    task.GetAwaiter().GetResult();
+                } catch (OperationCanceledException cancellation) {
+                    return LightExceptions.Throw(cancellation);
+                }
             }
             if (task.IsFaulted) {
                 return LightExceptions.Throw(task.Exception?.InnerException ?? task.Exception);
@@ -394,6 +411,16 @@ namespace IronPython.Runtime {
         public string __name__ => _name;
 
         public string __qualname__ => _name;
+
+        internal Task<object?> AwaitOnce() {
+            lock (_taskGate) {
+                if (_closed || _task is { IsCompleted: true }) {
+                    throw PythonOps.RuntimeError("cannot reuse already awaited coroutine");
+                }
+                if (_asTask is not null) throw PythonOps.RuntimeError("coroutine is being awaited already");
+                return AsTask();
+            }
+        }
 
         /// <summary>Returns the underlying <see cref="Task{Object}"/>, starting the body on first call.</summary>
         public Task<object?> AsTask() {

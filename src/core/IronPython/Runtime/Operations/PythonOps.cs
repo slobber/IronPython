@@ -4585,7 +4585,7 @@ namespace IronPython.Runtime.Operations {
             [NotNullWhen(true)] out Task<object?>? task) {
             task = value switch {
                 null                    => Task.FromResult<object?>(null),
-                PythonCoroutine coro    => coro.AsTask(),
+                PythonCoroutine coro    => coro.AwaitOnce(),
                 Task<object?> to        => to,
                 Task t                  => BoxTaskResult(t),
 #if NETCOREAPP
@@ -4651,9 +4651,11 @@ namespace IronPython.Runtime.Operations {
                 ResultMethod = resultMethod;
             }
 
-            public void AddBridge(object bridge) {
+            public bool TryAddBridge(object bridge) {
                 lock (_bridgesLock) {
+                    if (Completion.Task.IsCompleted) return false;
                     (_bridges ??= []).Add(bridge);
+                    return true;
                 }
             }
 
@@ -4669,18 +4671,18 @@ namespace IronPython.Runtime.Operations {
         private static readonly ConditionalWeakTable<Task, ObservedFutureState>
             ObservedFutureTasks = new();
 
-        private static readonly BuiltinFunction ObserveFutureCompletion = BuiltinFunction.MakeFunction(
-            nameof(CompleteObservedFuture),
-            new[] { typeof(PythonOps).GetMethod(nameof(CompleteObservedFuture), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)! },
-            typeof(PythonOps));
-
         private static Task<object?> ObservePythonFuture(object future, object addDoneCallback, object resultMethod) {
             var state = new ObservedFutureState(future, resultMethod);
             ObservedFutureTasks.AddOrUpdate(state.Completion.Task, state);
-            PythonOps.SetAttr(DefaultContext.Default, future, "__ironpython_future_state__", state);
-            PythonCalls.Call(DefaultContext.Default, addDoneCallback, ObserveFutureCompletion);
+            // Multiple coroutines can await the same Future. Each registration owns
+            // its own completion source, even when the Future has no __dict__.
+            Action<object> complete = _ => CompleteObservedFuture(state);
+            PythonCalls.Call(DefaultContext.Default, addDoneCallback, complete);
             return state.Completion.Task;
         }
+
+        internal static object? GetObservedFuture(Task task)
+            => ObservedFutureTasks.TryGetValue(task, out var state) ? state.Future : null;
 
         internal static bool TryAddObservedFutureBridge(Task task, object bridge) {
             if (!ObservedFutureTasks.TryGetValue(task, out ObservedFutureState? state)
@@ -4688,8 +4690,7 @@ namespace IronPython.Runtime.Operations {
                 return false;
             }
 
-            state.AddBridge(bridge);
-            return true;
+            return state.TryAddBridge(bridge);
         }
 
         internal static bool TryCancelObservedFuture(
@@ -4737,13 +4738,8 @@ namespace IronPython.Runtime.Operations {
             }
         }
 
-        [PythonHidden]
-        private static void CompleteObservedFuture(object future) {
+        private static void CompleteObservedFuture(ObservedFutureState state) {
             CodeContext context = DefaultContext.Default;
-            if (!TryGetBoundAttr(context, future, "__ironpython_future_state__", out object? value) ||
-                value is not ObservedFutureState state) {
-                return;
-            }
             try {
                 state.Completion.TrySetResult(PythonCalls.Call(context, state.ResultMethod));
             } catch (Exception exception) {
