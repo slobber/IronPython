@@ -206,7 +206,11 @@ namespace IronPython.Runtime {
 
                                 lock (pyCtx._codeUpdateLock) {
                                     if (context.LanguageContext.EnableTracing == enableTracing) {
-                                        LightThrowTarget = target;
+                                        // Only functions use the PythonFunction calling convention.
+                                        // Module scripts compiled by a host take a CodeContext instead.
+                                        LightThrowTarget = _lambda is Compiler.Ast.FunctionDefinition
+                                            ? AddRecursionCheck(pyCtx, target)
+                                            : target;
                                     }
                                 }
                             } catch (InvalidOperationException ex) {

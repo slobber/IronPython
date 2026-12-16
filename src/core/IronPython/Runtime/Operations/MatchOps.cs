@@ -60,19 +60,24 @@ namespace IronPython.Runtime.Operations {
 
             PythonType type = DynamicHelpers.GetPythonType(subject);
             foreach (PythonType baseType in type.ResolutionOrder) {
+                // Resolve real ABCs in MRO order before a later concrete list/dict base.
+                if (baseType.Name is "Mapping" or "Sequence") {
+                    object abc = Importer.ImportModule(context, null, "_collections_abc", false, 0);
+                    if (ReferenceEquals(baseType, PythonOps.GetBoundAttr(context, abc, baseType.Name))) {
+                        return baseType.Name == "Mapping" ? MatchProtocol.Mapping : MatchProtocol.Sequence;
+                    }
+                }
                 Type systemType = baseType.UnderlyingSystemType;
                 if (systemType == typeof(PythonDictionary)
                     || systemType == typeof(FrozenPythonDictionary)
-                    || systemType == typeof(MappingProxy)
-                    || baseType.Name is "Mapping" or "MutableMapping") {
+                    || systemType == typeof(MappingProxy)) {
                     return MatchProtocol.Mapping;
                 }
                 if (systemType == typeof(PythonList)
                     || systemType == typeof(PythonTuple)
                     || systemType == typeof(PythonRange)
                     || systemType == typeof(Array)
-                    || systemType == typeof(MemoryView)
-                    || baseType.Name is "Sequence" or "MutableSequence") {
+                    || systemType == typeof(MemoryView)) {
                     return MatchProtocol.Sequence;
                 }
             }
@@ -94,13 +99,12 @@ namespace IronPython.Runtime.Operations {
             CodeContext context,
             object? subject,
             string name) {
-            object collections = Importer.ImportModule(
+            object abc = Importer.ImportModule(
                 context,
                 null,
-                "collections",
+                "_collections_abc",
                 false,
                 0);
-            object abc = PythonOps.GetBoundAttr(context, collections, "abc");
             object type = PythonOps.GetBoundAttr(context, abc, name);
             try {
                 if (PythonOps.IsInstance(context, subject, type)) {
@@ -262,22 +266,22 @@ namespace IronPython.Runtime.Operations {
             return true;
         }
 
-        public static bool MappingContains(
-            CodeContext context,
-            object subject,
-            object? key) {
-            if (PythonOps.TryGetBoundAttr(context, subject, "__contains__", out object? contains)) {
-                return PythonOps.IsTrue(PythonCalls.Call(context, contains, key));
+        public static bool TryGetMappingItem(CodeContext context, object subject, object? key, out object? item) {
+            if (PythonOps.TryGetBoundAttr(context, subject, "get", out object? get)) {
+                // The default is visible to user code, so it must be fresh for each lookup.
+                object missing = new();
+                item = PythonCalls.Call(context, get, key, missing);
+                return !ReferenceEquals(item, missing);
             }
-
-            try {
-                PythonOps.GetIndex(context, subject, key);
-                return true;
-            } catch (Exception exception) when (
-                exception is KeyNotFoundException
-                || PythonOps.IsInstance(exception, PythonExceptions.LookupError)) {
+            if (subject is IDictionary dictionary) {
+                if (dictionary.Contains(key!)) {
+                    item = dictionary[key!];
+                    return true;
+                }
+                item = null;
                 return false;
             }
+            throw PythonOps.AttributeError("mapping has no attribute 'get'");
         }
 
         public static object GetSequenceStar(
@@ -285,14 +289,9 @@ namespace IronPython.Runtime.Operations {
             object subject,
             int start,
             int stop) {
-            object part = PythonOps.GetIndex(
-                context,
-                subject,
-                PythonOps.MakeSlice(start, stop, null!));
             PythonList result = new();
-            IEnumerator enumerator = PythonOps.GetEnumerator(context, part);
-            while (enumerator.MoveNext()) {
-                result.AddNoLock(enumerator.Current);
+            for (int i = start; i < stop; i++) {
+                result.AddNoLock(PythonOps.GetIndex(context, subject, i));
             }
             return result;
         }

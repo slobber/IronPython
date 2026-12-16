@@ -34,6 +34,10 @@ namespace IronPython.Runtime {
         private readonly Func<Task<object?>> _factory;
         private readonly object _taskGate = new();
         private Task<object?>? _task;
+        private volatile bool _closed;
+        private bool _yieldedToCaller;
+
+        internal sealed record IteratorThrow(Exception Error);
         private Task<object?>? _asTask;
         private readonly string _name;
         private readonly FunctionCode? _code;
@@ -84,6 +88,7 @@ namespace IronPython.Runtime {
             }
 
             lock (_taskGate) {
+                if (_closed) throw PythonOps.RuntimeError("cannot reuse already awaited coroutine");
                 if (_task is null) {
                     _task = _factory();
                     AwaitableTasks.AddOrUpdate(_task, this);
@@ -100,24 +105,16 @@ namespace IronPython.Runtime {
 
         [LightThrowing]
         public object? send(object? value) {
+            if (_closed) return LightExceptions.Throw(PythonOps.RuntimeError("cannot reuse already awaited coroutine"));
             CaptureAsyncioContext();
             PythonCoroutine? previous = _current;
             _current = this;
             try {
+                _yieldedToCaller = false;
                 if (_task is not null) {
                     _coordinator.ResumeAndWait(_task, value);
                 }
-                var task = EnsureTask();
-                if (!task.IsCompleted) {
-                    if (_coordinator.TryConsumeYield(out object? yielded)) {
-                        return yielded;
-                    }
-                    if (_coordinator.TryGetAwait(out Task? awaited)) {
-                        return WaitForAwait(awaited);
-                    }
-                    return WaitForCoroutine(task);
-                }
-                return SettleCompletedTask(task);
+                return NextResult(EnsureTask());
             } finally {
                 _current = previous;
             }
@@ -144,6 +141,7 @@ namespace IronPython.Runtime {
         /// </remarks>
         [LightThrowing]
         public object? @throw(object? type, object? value, object? traceback) {
+            if (_closed) return LightExceptions.Throw(PythonOps.RuntimeError("cannot reuse already awaited coroutine"));
             // Validate up front so we don't mutate any state on bad input.
             if (PythonOps.ValidateThrowArguments(type, value, traceback) is Exception error) return LightExceptions.Throw(error);
 
@@ -159,6 +157,12 @@ namespace IronPython.Runtime {
             // CodeContext role is limited to resolving class-form exception construction, and the
             // coroutine's own context will re-bind the chain when the exception unwinds inside the body.
             Exception ex = PythonOps.MakeExceptionForGenerator(DefaultContext.Default, type, value, traceback);
+
+            // A manually driven __await__ iterator owns this suspension. Let it
+            // unwind before resuming the outer coroutine, including on close().
+            if (_yieldedToCaller && _asyncioTask is null) {
+                return send(new IteratorThrow(ex));
+            }
 
             // `await` of another Python coroutine is lowered through that coroutine's Task.
             // In CPython, throw() at that await enters the awaited coroutine first, so its
@@ -196,7 +200,15 @@ namespace IronPython.Runtime {
                 }
                 return SettleCompletedTask(task);
             }
+            return NextResult(task);
+        }
+
+        private object? NextResult(Task<object?> task) {
             if (!task.IsCompleted) {
+                if (_coordinator.TryConsumeYield(out object? yielded)) {
+                    _yieldedToCaller = true;
+                    return yielded;
+                }
                 if (_coordinator.TryGetAwait(out Task? awaited)) {
                     return WaitForAwait(awaited);
                 }
@@ -333,7 +345,8 @@ namespace IronPython.Runtime {
         }
 
 
-        private static object SettleCompletedTask(Task<object?> task) {
+        private object SettleCompletedTask(Task<object?> task) {
+            _closed = true;
             if (task.IsCanceled) {
                 // Surfaces as Python CancelledError via the OCE -> CancelledError mapping in PythonExceptions.
                 return LightExceptions.Throw(new TaskCanceledException(task));
@@ -346,7 +359,24 @@ namespace IronPython.Runtime {
 
 
         [LightThrowing]
-        public object? close() => null;
+        public object? close() {
+            lock (_taskGate) {
+                if (_closed || _task is null || _task.IsCompleted) {
+                    _closed = true;
+                    return null;
+                }
+            }
+
+            try {
+                object? result = @throw(PythonExceptions.GeneratorExit);
+                Exception? error = LightExceptions.GetLightException(result);
+                if (error is GeneratorExitException or StopIterationException) return null;
+                if (error is not null) return result;
+                return LightExceptions.Throw(PythonOps.RuntimeError("coroutine ignored GeneratorExit"));
+            } catch (Exception error) when (error is GeneratorExitException or StopIterationException) {
+                return null;
+            }
+        }
 
         public object __await__() => new CoroutineWrapper(this);
 

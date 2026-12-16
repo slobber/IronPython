@@ -62,24 +62,17 @@ namespace IronPython.Compiler.Ast {
                         Ast.Call(AstMethods.MatchValidateMappingKeys, keyArray)));
 
                 for (int i = 0; i < keys.Count; i++) {
-                    MSAst.Expression contains = Ast.Call(
-                        AstMethods.MatchMappingContains,
-                        context.GlobalParent.LocalContext,
-                        subject,
-                        keys[i]);
                     MSAst.ParameterExpression item = context.AddVariable("mapping_item");
                     result = PatternExpressions.And(
                         result,
                         PatternExpressions.And(
-                            contains,
-                            PatternExpressions.AssignThen(
-                                item,
-                                Ast.Call(
-                                    AstMethods.GetIndex,
-                                    context.GlobalParent.LocalContext,
-                                    subject,
-                                    keys[i]),
-                                _patterns[i].ReduceTest(item, context))));
+                            Ast.Call(
+                                AstMethods.MatchTryGetMappingItem,
+                                context.GlobalParent.LocalContext,
+                                subject,
+                                keys[i],
+                                item),
+                            _patterns[i].ReduceTest(item, context)));
                 }
             }
 

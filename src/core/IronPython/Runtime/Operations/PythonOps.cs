@@ -4790,9 +4790,20 @@ namespace IronPython.Runtime.Operations {
             while (true) {
                 object? yielded;
                 try {
-                    yielded = hasSend
-                        ? PythonCalls.Call(context, sendMethod, sendValue)
-                        : Invoke(context, iterator, "__next__");
+                    if (sendValue is PythonCoroutine.IteratorThrow signal) {
+                        if (signal.Error is GeneratorExitException) {
+                            if (TryGetBoundAttr(context, iterator, "close", out object? close)) {
+                                PythonCalls.Call(context, close);
+                            }
+                            throw signal.Error;
+                        }
+                        if (!TryGetBoundAttr(context, iterator, "throw", out object? inject)) throw signal.Error;
+                        yielded = PythonCalls.Call(context, inject, PythonExceptions.ToPython(signal.Error));
+                    } else {
+                        yielded = hasSend
+                            ? PythonCalls.Call(context, sendMethod, sendValue)
+                            : Invoke(context, iterator, "__next__");
+                    }
                 } catch (StopIterationException e) {
                     return StopIterationValue(e);
                 }
@@ -4808,7 +4819,7 @@ namespace IronPython.Runtime.Operations {
                     sendValue = null;
                     if (sawBareYield is not null) sawBareYield.Value = true;
                     if (coordinator is not null) {
-                        await coordinator.WaitForBareYield();
+                        sendValue = await coordinator.WaitForYield(null);
                     } else {
                         await YieldToEventLoop();
                     }
@@ -5124,7 +5135,9 @@ namespace IronPython.Runtime.Operations {
         }
 
         public static void FunctionPushFrame(PythonContext context) {
-            if (PythonFunction.AddRecursionDepth(1) > context.RecursionLimit) {
+            int depth = PythonFunction.AddRecursionDepth(1);
+            // Large CLR frames can exhaust a thread's stack before the configured Python limit.
+            if (depth > context.RecursionLimit || (depth >= 32 && !RuntimeHelpers.TryEnsureSufficientExecutionStack())) {
                 throw PythonOps.RecursionError("maximum recursion depth exceeded");
             }
         }

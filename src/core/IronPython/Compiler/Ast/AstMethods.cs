@@ -29,7 +29,8 @@ namespace IronPython.Compiler.Ast {
         public static readonly MethodInfo MatchGetClassArgs = GetMethod((Func<CodeContext, object, int, string[]>)MatchOps.GetClassArgs);
         public static readonly MethodInfo MatchGetClassAttribute = GetMethod((Func<CodeContext, object, string[], int, object>)MatchOps.GetClassAttribute);
         public static readonly MethodInfo MatchValidateClassPattern = GetMethod((Func<string[], string[], bool>)MatchOps.ValidateClassPattern);
-        public static readonly MethodInfo MatchMappingContains = GetMethod((Func<CodeContext, object, object, bool>)MatchOps.MappingContains);
+        private delegate bool MappingLookup(CodeContext context, object subject, object key, out object item);
+        public static readonly MethodInfo MatchTryGetMappingItem = GetMethod((MappingLookup)MatchOps.TryGetMappingItem);
         public static readonly MethodInfo MatchGetSequenceStar = GetMethod((Func<CodeContext, object, int, int, object>)MatchOps.GetSequenceStar);
         public static readonly MethodInfo MatchValidateMappingKeys = GetMethod((Func<object[], bool>)MatchOps.ValidateMappingKeys);
         public static readonly MethodInfo MatchGetMappingRest = GetMethod((Func<CodeContext, object, object[], object>)MatchOps.GetMappingRest);

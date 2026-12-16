@@ -672,6 +672,10 @@ namespace IronPython.Runtime {
 
         private bool GetNext() {
             _activeGenerators ??= new Stack<PythonGenerator>();
+            // Delegating generators can recurse through yield from without a Python function call.
+            if (_activeGenerators.Count >= 16 && !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()) {
+                throw PythonOps.RecursionError("maximum recursion depth exceeded while advancing a generator");
+            }
             _activeGenerators.Push(this);
             try {
                 _next(_data);
