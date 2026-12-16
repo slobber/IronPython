@@ -2202,7 +2202,7 @@ namespace IronPython.Modules {
             VerifyPath(path, functionName: nameof(stat), argName: nameof(path));
 
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
-                return statWindows(path);
+                return statWindows(path, follow_symlinks);
             } else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
                 if (!follow_symlinks) return lstatUnix(path);
                 return statUnix(path);
@@ -2213,17 +2213,16 @@ namespace IronPython.Modules {
 
         /// <summary>
         /// Gets all the stat information from a single handle (like CPython's win32_xstat_slow_impl).
-        /// The information is about the path itself, reparse points are not followed (TODO).
         /// </summary>
         [SupportedOSPlatform("windows")]
-        private static object statWindows(string path) {
+        private static object statWindows(string path, bool followLinks) {
             // Windows exposes raw volumes through //./X:. CPython reports
             // these pseudo-paths as block devices.
             if (path.StartsWith("//./", StringComparison.Ordinal)) {
                 return new stat_result(0x6000);
             }
 
-            using var handle = CreateFile(path, FILE_READ_ATTRIBUTES, 0, IntPtr.Zero, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+            using var handle = OpenForAttributes(path, followLinks);
             if (handle.IsInvalid) {
                 int error = Marshal.GetLastWin32Error();
                 if (error == PythonExceptions._OSError.ERROR_ACCESS_DENIED || error == PythonExceptions._OSError.ERROR_SHARING_VIOLATION) {
@@ -2231,6 +2230,10 @@ namespace IronPython.Modules {
                     IntPtr findHandle = FindFirstFile(path, out WIN32_FIND_DATA findData);
                     if (findHandle != INVALID_HANDLE_VALUE) {
                         FindClose(findHandle);
+                        // Directory enumeration describes the link, not its inaccessible target.
+                        if (followLinks && ((FileAttributes)findData.dwFileAttributes & FileAttributes.ReparsePoint) != 0) {
+                            return LightExceptions.Throw(GetWin32Error(error, path));
+                        }
                         return MakeStatResult(findData.dwFileAttributes, findData.nFileSizeHigh, findData.nFileSizeLow, findData.ftLastAccessTime, findData.ftLastWriteTime, findData.ftCreationTime, fileIdx: 0);
                     }
                 }
@@ -2263,7 +2266,9 @@ namespace IronPython.Modules {
                     ToUnixTimeNs(atime),
                     ToUnixTimeNs(mtime),
                     ToUnixTimeNs(ctime),
-                    fileIdx);
+                    fileIdx,
+                    !followLinks && ((FileAttributes)attributes & FileAttributes.ReparsePoint) != 0
+                        && ReparseTag(path) == IO_REPARSE_TAG_SYMLINK);
             }
 
             static long ToUnixTimeNs(System.Runtime.InteropServices.ComTypes.FILETIME ft) {
@@ -2299,9 +2304,11 @@ namespace IronPython.Modules {
 
         /// <param name="extension">The file extension, or null for a directory.</param>
         [SupportedOSPlatform("windows")]
-        private static stat_result MakeWindowsStatResult(FileAttributes attributes, string? extension, long size, long st_atime_ns, long st_mtime_ns, long st_ctime_ns, ulong fileIdx) {
+        private static stat_result MakeWindowsStatResult(FileAttributes attributes, string? extension, long size, long st_atime_ns, long st_mtime_ns, long st_ctime_ns, ulong fileIdx, bool symlink = false) {
             int mode;
-            if (extension is null) {
+            if (symlink) {
+                mode = 0xa000;
+            } else if (extension is null) {
                 mode = 0x4000 | S_IEXEC;
             } else {
                 mode = 0x8000;
@@ -3221,39 +3228,87 @@ the 'status' value."),
             if (path is int fd) {
                 return context.LanguageContext.FileManager.TryGetStreams(fd, out _);
             }
-            return TryGetPathString(context, path, out string? value) && Path.Exists(value);
+            return TryGetPathString(context, path, out string? value) && MatchesPath(value, PathKind.Any);
         }
 
         public static bool _path_lexists(CodeContext context, object? path)
             => TryGetPathString(context, path, out string? value) && Path.Exists(value);
 
         public static bool _path_isdir(CodeContext context, object? path)
-            => TryGetPathString(context, path, out string? value) && Directory.Exists(value);
+            => TryGetPathString(context, path, out string? value) && MatchesPath(value, PathKind.Directory);
 
         public static bool _path_isfile(CodeContext context, object? path)
-            => TryGetPathString(context, path, out string? value) && IsRegularFile(value);
+            => TryGetPathString(context, path, out string? value) && !IsNamedPipePath(value) && MatchesPath(value, PathKind.File);
 
-        public static bool _path_islink(CodeContext context, object? path) {
-            if (!TryGetPathString(context, path, out string? value)) {
-                return false;
-            }
-            try {
-                FileAttributes attributes = new FileInfo(value).Attributes;
-                return attributes != (FileAttributes)(-1) && attributes.HasFlag(FileAttributes.ReparsePoint);
-            } catch {
-                return false;
-            }
+        public static bool _path_islink(CodeContext context, object? path)
+            => TryGetPathString(context, path, out string? value) && MatchesPath(value, PathKind.Symlink);
+
+        public static bool _path_isjunction(CodeContext context, object? path)
+            => TryGetPathString(context, path, out string? value) && MatchesPath(value, PathKind.Junction);
+
+        private enum PathKind { Any, Directory, File, Symlink, Junction }
+        private const uint IO_REPARSE_TAG_SYMLINK = 0xa000000c;
+        private const uint IO_REPARSE_TAG_MOUNT_POINT = 0xa0000003;
+
+        [DllImport("kernel32.dll", EntryPoint = "GetFileAttributesW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern FileAttributes GetFileAttributes(string path);
+
+        [SupportedOSPlatform("windows")]
+        private static SafeFileHandle OpenForAttributes(string path, bool followLinks) {
+            int flags = FILE_FLAG_BACKUP_SEMANTICS | (followLinks ? 0 : FILE_FLAG_OPEN_REPARSE_POINT);
+            return CreateFile(path, FILE_READ_ATTRIBUTES, (int)(FileShare.ReadWrite | FileShare.Delete),
+                IntPtr.Zero, OPEN_EXISTING, flags, IntPtr.Zero);
         }
 
-        public static bool _path_isjunction(CodeContext context, object? path) {
-            if (!TryGetPathString(context, path, out string? value)) {
-                return false;
+        [SupportedOSPlatform("windows")]
+        private static uint ReparseTag(string path) {
+            IntPtr handle = FindFirstFile(Path.TrimEndingDirectorySeparator(path), out WIN32_FIND_DATA data);
+            if (handle == INVALID_HANDLE_VALUE) return 0;
+            FindClose(handle);
+            return data.dwReserved0;
+        }
+
+        private static bool MatchesPath(string path, PathKind kind) {
+            if (!OperatingSystem.IsWindows()) {
+                return kind switch {
+                    PathKind.Any => Path.Exists(path),
+                    PathKind.Directory => Directory.Exists(path),
+                    PathKind.File => File.Exists(path),
+                    PathKind.Symlink => IsUnixLink(path),
+                    _ => false
+                };
             }
+            if (path.Length == 0 || path.Contains('\0')) return false;
+            // Keep ordinary paths to a single metadata query. Only reparse points
+            // need a tag lookup or a handle that follows the target.
+            FileAttributes attributes = GetFileAttributes(path);
+            if (attributes == (FileAttributes)(-1)) {
+                if (Marshal.GetLastWin32Error() is PythonExceptions._OSError.ERROR_FILE_NOT_FOUND
+                    or PythonExceptions._OSError.ERROR_PATH_NOT_FOUND) return false;
+                try {
+                    attributes = File.GetAttributes(path);
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+                    return false;
+                }
+            }
+            bool reparse = (attributes & FileAttributes.ReparsePoint) != 0;
+            if (kind is PathKind.Symlink or PathKind.Junction) {
+                return reparse && ReparseTag(path) == (kind == PathKind.Symlink ? IO_REPARSE_TAG_SYMLINK : IO_REPARSE_TAG_MOUNT_POINT);
+            }
+            if (reparse) {
+                using var handle = OpenForAttributes(path, followLinks: true);
+                if (handle.IsInvalid || !GetFileInformationByHandle(handle, out BY_HANDLE_FILE_INFORMATION info)) return false;
+                attributes = (FileAttributes)info.FileAttributes;
+            }
+            bool directory = (attributes & FileAttributes.Directory) != 0;
+            if (!directory && Path.EndsInDirectorySeparator(path)) return false;
+            return kind == PathKind.Any || (directory ? kind == PathKind.Directory : kind == PathKind.File);
+        }
+
+        private static bool IsUnixLink(string path) {
             try {
-                FileAttributes attributes = new FileInfo(value).Attributes;
-                return attributes != (FileAttributes)(-1) && attributes.HasFlag(FileAttributes.ReparsePoint)
-                    && attributes.HasFlag(FileAttributes.Directory);
-            } catch {
+                return new FileInfo(path).LinkTarget != null;
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
                 return false;
             }
         }
@@ -3269,9 +3324,6 @@ the 'status' value."),
                 return false;
             }
         }
-
-        private static bool IsRegularFile(string path)
-            => !IsNamedPipePath(path) && File.Exists(path);
 
         private static bool IsNamedPipePath(string path) {
             if (path.Length < 2 || !PathInternalSeparator(path[0]) || !PathInternalSeparator(path[1])) return false;

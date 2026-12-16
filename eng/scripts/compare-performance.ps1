@@ -169,7 +169,7 @@ $markdown = New-Object Text.StringBuilder
 [void]$markdown.AppendLine()
 [void]$markdown.AppendLine("- Runner: ``$RunnerName``")
 [void]$markdown.AppendLine("- Baseline: .NET 8 / ``v3.4.2``")
-[void]$markdown.AppendLine("- Current: .NET 10 / ``3.15.2-alpha``")
+[void]$markdown.AppendLine("- Current: .NET 10 / ``3.15.2-alpha.2``")
 [void]$markdown.AppendLine("- Steady-state samples use $Warmups warmups, $Iterations batches, and $BatchSize operations per batch.")
 [void]$markdown.AppendLine("- Each steady-state workload is the median of $ProcessIterations fresh interpreter processes.")
 [void]$markdown.AppendLine("- ``cold_compile_argparse`` uses a fresh interpreter process for each of $ColdIterations samples.")

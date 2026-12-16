@@ -27,7 +27,7 @@
     <Copyright>© IronPython Contributors</Copyright>
     <PackageProjectUrl>https://ironpython.net</PackageProjectUrl>
     <RepositoryType>git</RepositoryType>
-    <RepositoryUrl>https://github.com/IronLanguages/ironpython3.git</RepositoryUrl>
+    <RepositoryUrl>https://github.com/slobber/IronPython.git</RepositoryUrl>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <Description>IronPython is an open-source implementation of the Python programming language that is tightly integrated with the .NET Framework. IronPython can use the .NET Framework and Python libraries, and other .NET languages can use Python code just as easily.
@@ -47,9 +47,15 @@ This package contains a standalone Python interpreter, invokable from the comman
     <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
   </ItemGroup>
 
+  <!-- PackTool includes the publish directory. Replace the packaging project's
+       placeholder assembly and deps file there instead of packing duplicate entries. -->
+  <Target Name="StageInterpreter" AfterTargets="Publish">
+    <Copy SourceFiles="$(StageDir)\$(TargetFramework)\ipy.dll;$(StageDir)\$(TargetFramework)\ipy.deps.json"
+          DestinationFolder="$(PublishDir)" />
+    <Delete Files="$(PublishDir)ipy.pdb" />
+  </Target>
+
   <ItemGroup>
-    <ToolFiles Include="$(StageDir)\$(TargetFramework)\ipy.deps.json" />
-    <ToolFiles Include="$(StageDir)\$(TargetFramework)\ipy.dll" />
     <ToolFiles Include="$(StageDir)\$(TargetFramework)\ipy.runtimeconfig.json" />
     <ToolFiles Include="$(StageDir)\$(TargetFramework)\IronPython*.dll" />
     <ToolFiles Include="$(StageDir)\$(TargetFramework)\**\DLLs\*.dll" />

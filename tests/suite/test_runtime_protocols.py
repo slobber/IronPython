@@ -5,12 +5,16 @@
 import asyncio
 import csv
 import datetime
+import gc
 import io
 import json
+import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 import unittest
+import weakref
 from collections.abc import Sequence
 
 
@@ -129,7 +133,54 @@ class PatternProtocolTests(unittest.TestCase):
                 self.fail("sequence did not match")
 
 
+class BuiltinCacheTests(unittest.TestCase):
+    def test_profile_uses_current_receiver(self):
+        def invoke(read):
+            return read()
+
+        def profile(frame, event, arg):
+            if event in ("c_call", "c_return") and getattr(arg, "__name__", None) == "read":
+                if arg.__self__ is first or arg.__self__ is second:
+                    events.append((event, arg.__self__))
+
+        events = []
+        with io.BufferedReader(io.BytesIO(b"a")) as first, io.BufferedReader(io.BytesIO(b"b")) as second:
+            previous = sys.getprofile()
+            try:
+                sys.setprofile(profile)
+                for stream in (first, second):
+                    invoke(stream.read)
+            finally:
+                sys.setprofile(previous)
+            self.assertEqual(events, [("c_call", first), ("c_return", first),
+                                      ("c_call", second), ("c_return", second)])
+
+    def test_cached_read_does_not_retain_first_receiver(self):
+        def invoke(read):
+            return read()
+
+        def probe():
+            with io.BufferedReader(io.BytesIO(b"abc")) as stream:
+                self.assertEqual(invoke(stream.read), b"abc")
+                return weakref.ref(stream)
+
+        refs = [probe() for _ in range(4)]
+        gc.collect()
+        gc.collect()
+        self.assertTrue(all(ref() is None for ref in refs))
+
+
 class JsonAccelerationTests(unittest.TestCase):
+    def test_exact_escapes(self):
+        text = 'a"\\\b\f\n\r\t\x00\x1f\x7f\u4e2d\U0001f680\ud800z'
+        prefix = r'a\"\\\b\f\n\r\t\u0000\u001f'
+        for ascii_only, tail in [(True, r'\u007f\u4e2d\ud83d\ude80\ud800z'),
+                                 (False, '\x7f\u4e2d\U0001f680\ud800z')]:
+            quoted = '"' + prefix + tail + '"'
+            self.assertEqual(json.dumps(text, ensure_ascii=ascii_only), quoted)
+            self.assertEqual(json.dumps({text: text}, ensure_ascii=ascii_only),
+                             '{' + quoted + ': ' + quoted + '}')
+
     def test_roundtrip(self):
         data = [{"id": 2**48, "label": "\u4e2d\U0001f680", "flags": [True, False, None],
                  "values": [-0.0, 1.25, -2**63], "escaped": '"\\\b\f\n\r\t\x00\x7f'}]
@@ -276,6 +327,41 @@ class ManagedLibraryTests(unittest.TestCase):
         rows = json.loads(data)
         self.assertEqual(rows, [{"a": 1, "b": 2}, {"a": 3, "b": 4}, {"b": 5, "a": 6}, {"a": 8}])
         self.assertIs(next(iter(rows[0])), next(iter(rows[1])))
+
+    @unittest.skipUnless(sys.platform == "win32" and sys.implementation.name == "ironpython",
+                         "requires Windows .NET file APIs")
+    def test_windows_link_predicates(self):
+        from System.IO import Directory, File
+        from System import UnauthorizedAccessException
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            target = base / "target"
+            target.mkdir()
+            link = base / "link"
+            broken = base / "missing"
+            try:
+                Directory.CreateSymbolicLink(str(link), str(target))
+            except UnauthorizedAccessException:
+                self.skipTest("symbolic link creation requires developer mode or privilege")
+            try:
+                self.assertTrue(link.is_symlink())
+                self.assertFalse(link.is_junction())
+                self.assertTrue(link.is_dir())
+                self.assertFalse(link.is_dir(follow_symlinks=False))
+                File.CreateSymbolicLink(str(broken), str(base / "absent"))
+                try:
+                    self.assertTrue(os.path.lexists(broken))
+                    self.assertFalse(broken.exists())
+                    self.assertTrue(broken.is_symlink())
+                    self.assertFalse(broken.is_file())
+                    self.assertFalse(broken.is_file(follow_symlinks=False))
+                    with self.assertRaises(FileNotFoundError):
+                        broken.stat()
+                finally:
+                    File.Delete(str(broken))
+            finally:
+                Directory.Delete(str(link))
 
     def test_path_predicates(self):
         with tempfile.TemporaryDirectory() as directory:

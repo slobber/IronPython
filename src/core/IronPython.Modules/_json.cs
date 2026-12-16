@@ -201,12 +201,12 @@ namespace IronPython.Modules {
             switch (value) {
                 case null: output.Append("null"); return true;
                 case bool flag: output.Append(flag ? "true" : "false"); return true;
-                case int n: output.Append(n.ToString(System.Globalization.CultureInfo.InvariantCulture)); return true;
+                case int n: output.Append(System.Globalization.CultureInfo.InvariantCulture, $"{n}"); return true;
                 case BigInteger big when big >= long.MinValue && big <= long.MaxValue:
-                    output.Append(big.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    output.Append(System.Globalization.CultureInfo.InvariantCulture, $"{(long)big}");
                     return true;
                 case double d when double.IsFinite(d): output.Append(DoubleOps.__repr__(context, d)); return true;
-                case string s: output.Append(Quote(s, ascii)); return true;
+                case string s: AppendQuoted(output, s, ascii); return true;
                 case PythonDictionary dict when dict.GetType() == typeof(PythonDictionary):
                     output.Append('{');
                     bool first = true;
@@ -214,7 +214,8 @@ namespace IronPython.Modules {
                         if (entry.Key is not string key) return false;
                         if (!first) output.Append(item_separator);
                         first = false;
-                        output.Append(Quote(key, ascii)).Append(key_separator);
+                        AppendQuoted(output, key, ascii);
+                        output.Append(key_separator);
                         if (!Write(entry.Value, output, ascii, key_separator, item_separator, context, depth + 1)) return false;
                     }
                     output.Append('}');
@@ -241,20 +242,43 @@ namespace IronPython.Modules {
         public static string encode_basestring_ascii([NotNone] string s) => Quote(s, true);
 
         private static string Quote(string s, bool ascii) {
-            StringBuilder? result = null;
-            int start = 0;
-            for (int i = 0; i < s.Length; i++) {
+            int first = FindEscape(s, 0, ascii);
+            if (first == s.Length) return "\"" + s + "\"";
+            var output = new StringBuilder(s.Length + 2);
+            AppendQuoted(output, s, ascii, first);
+            return output.ToString();
+        }
+
+        private static int FindEscape(string s, int start, bool ascii) {
+            for (int i = start; i < s.Length; i++) {
                 char c = s[i];
-                if (c >= ' ' && c != '"' && c != '\\' && (!ascii || c <= '~')) continue;
-                result ??= new StringBuilder(s.Length + 2).Append('"');
-                result.Append(s, start, i - start);
-                result.Append(c switch {
-                    '"' => "\\\"", '\\' => "\\\\", '\b' => "\\b", '\f' => "\\f",
-                    '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", _ => $"\\u{(int)c:x4}"
-                });
+                if (c < ' ' || c == '"' || c == '\\' || (ascii && c > '~')) return i;
+            }
+            return s.Length;
+        }
+
+        private static void AppendQuoted(StringBuilder output, string s, bool ascii, int? first = null) {
+            const string Hex = "0123456789abcdef";
+            output.Append('"');
+            int start = 0;
+            for (int i = first ?? FindEscape(s, 0, ascii); i < s.Length; i = FindEscape(s, start, ascii)) {
+                output.Append(s, start, i - start).Append('\\');
+                char c = s[i];
+                switch (c) {
+                    case '"': case '\\': output.Append(c); break;
+                    case '\b': output.Append('b'); break;
+                    case '\f': output.Append('f'); break;
+                    case '\n': output.Append('n'); break;
+                    case '\r': output.Append('r'); break;
+                    case '\t': output.Append('t'); break;
+                    default:
+                        output.Append('u').Append(Hex[c >> 12]).Append(Hex[(c >> 8) & 15])
+                            .Append(Hex[(c >> 4) & 15]).Append(Hex[c & 15]);
+                        break;
+                }
                 start = i + 1;
             }
-            return result is null ? "\"" + s + "\"" : result.Append(s, start, s.Length - start).Append('"').ToString();
+            output.Append(s, start, s.Length - start).Append('"');
         }
     }
 }

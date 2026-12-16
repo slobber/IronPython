@@ -455,6 +455,9 @@ namespace IronPython.Runtime.Types {
             }
 
             if (call is IPythonSite profileSite) {
+                // A rule can be reused for different receivers. Capturing the first
+                // bound method here would keep its receiver alive and misreport later calls.
+                var callable = AstUtils.Convert(function.Expression, typeof(object));
                 var contextExpression = Ast.Constant(profileSite.Context);
                 var profileResult = Ast.Variable(
                     typeof(object),
@@ -466,7 +469,7 @@ namespace IronPython.Runtime.Types {
                         typeof(PythonOps).GetMethod(
                             nameof(PythonOps.ProfileBuiltinCallStart)),
                         contextExpression,
-                        AstUtils.Constant(function.Value)),
+                        callable),
                     Ast.TryFinally(
                         Ast.Assign(
                             profileResult,
@@ -475,7 +478,7 @@ namespace IronPython.Runtime.Types {
                             typeof(PythonOps).GetMethod(
                                 nameof(PythonOps.ProfileBuiltinCallEnd)),
                             contextExpression,
-                            AstUtils.Constant(function.Value))),
+                            callable)),
                     profileResult);
                 res = new DynamicMetaObject(
                     Ast.Condition(

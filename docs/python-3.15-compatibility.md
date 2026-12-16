@@ -10,7 +10,7 @@ The two version fields intentionally describe different things:
 - `sys.version_info` is the Python language version:
   `(3, 15, 2, "final", 0)`.
 - `sys.implementation.version` is the IronPython product version. During
-  development this is `3.15.2-alpha1`.
+  development this is `3.15.2-alpha.2`.
 
 Tooling that selects Python syntax or standard-library behavior should use
 `sys.version_info`. Tooling that reports the implementation build should use

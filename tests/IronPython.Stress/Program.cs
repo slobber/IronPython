@@ -9,12 +9,13 @@ using IronPython.Hosting;
 int batches = args.Length > 0 ? int.Parse(args[0]) : 20;
 int size = args.Length > 1 ? int.Parse(args[1]) : 50000;
 int workers = args.Length > 2 ? int.Parse(args[2]) : 8;
-if (batches < 1 || size < 1 || workers < 1) throw new ArgumentOutOfRangeException();
+int errorPeriod = args.Length > 3 ? int.Parse(args[3]) : 10;
+if (batches < 1 || size < 1 || workers < 1 || errorPeriod < 0) throw new ArgumentOutOfRangeException();
 VerifyCacheIsolation();
 var engines = new List<WeakReference>();
 var stopwatch = Stopwatch.StartNew();
 for (int i = 0; i < batches; ++i) {
-    engines.Add(RunBatch(i, size, workers));
+    engines.Add(RunBatch(i, size, workers, errorPeriod));
     GC.Collect();
     GC.WaitForPendingFinalizers();
     long managed = GC.GetTotalMemory(true);
@@ -23,31 +24,39 @@ for (int i = 0; i < batches; ++i) {
     Console.WriteLine($"batch={i+1} calls={(i+1L)*size} managed={managed} private={process.PrivateMemorySize64} threads={process.Threads.Count} enginesAlive={engines.Count(r => r.IsAlive)} olderThan32={retained} elapsed={stopwatch.Elapsed}");
 }
 
+// A background rule compilation can finish during the last batch's collection.
+GC.Collect();
+GC.WaitForPendingFinalizers();
+GC.Collect();
+Console.WriteLine($"afterFinalizers enginesAlive={engines.Count(r => r.IsAlive)} olderThan32={engines.Take(Math.Max(0, engines.Count - 32)).Count(r => r.IsAlive)}");
+
 [MethodImpl(MethodImplOptions.NoInlining)]
-static WeakReference RunBatch(int batch, int size, int workers) {
+static WeakReference RunBatch(int batch, int size, int workers, int errorPeriod) {
     var engine = Python.CreateEngine();
     try {
-        var code = engine.CreateScriptSourceFromString("""
+        string errorCondition = errorPeriod == 0 ? "False" : $"n % {errorPeriod} == 0";
+        var code = engine.CreateScriptSourceFromString($$"""
             if 'result' in globals():
                 raise AssertionError('scope reused')
-            if n % 10 == 0:
+            if {{errorCondition}}:
                 raise ValueError('bad row')
             result = data[0] * 3 + n
             """).Compile() ?? throw new InvalidOperationException("Script compilation failed");
         int exceptions = 0;
         Parallel.For(0, size, new ParallelOptions { MaxDegreeOfParallelism = workers }, n => {
+            bool expectError = errorPeriod != 0 && n % errorPeriod == 0;
             var scope = engine.CreateScope();
             scope.SetVariable("n", n);
             scope.SetVariable("data", new[] { n + batch });
             try {
                 code.Execute(scope);
-                if (n % 10 == 0 || scope.GetVariable<int>("result") != 4 * n + 3 * batch)
+                if (expectError || scope.GetVariable<int>("result") != 4 * n + 3 * batch)
                     throw new InvalidOperationException($"Incorrect result for {batch}/{n}");
-            } catch (Exception ex) when (n % 10 == 0 && ex.Message == "bad row") {
+            } catch (Exception ex) when (expectError && ex.Message == "bad row") {
                 Interlocked.Increment(ref exceptions);
             }
         });
-        if (exceptions != (size + 9) / 10) throw new InvalidOperationException("Exception count mismatch");
+        if (exceptions != (errorPeriod == 0 ? 0 : 1 + (size - 1) / errorPeriod)) throw new InvalidOperationException("Exception count mismatch");
         return new WeakReference(engine);
     } finally {
         engine.Runtime.Shutdown();

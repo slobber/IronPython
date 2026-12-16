@@ -31,6 +31,7 @@ def main():
     instant = datetime.datetime(2024, 2, 29, 17, 25, 10, 123456)
     payload = json.dumps([{"id": 2**40 + i, "label": "测点", "value": i / 8}
                           for i in range(5000)], ensure_ascii=False).encode()
+    rows = [{"id": 2**40 + i, "label": '测点 "A"\n', "count": -i} for i in range(5000)]
     paths = [Path("src"), Path("README.md"), Path("missing-runtime-probe")] * 500
     measure("csv rows", lambda: list(csv.reader(io.StringIO(text))))
     measure("regex 160 patterns", lambda: sum(re.search(p, "sensor-037:123") is not None
@@ -38,6 +39,8 @@ def main():
     measure("datetime iso", lambda: [instant.isoformat() for _ in range(5000)])
     measure("date ordinal", lambda: [instant.toordinal() for _ in range(5000)])
     measure("json bytes", lambda: json.loads(payload))
+    measure("json dumps ascii", lambda: json.dumps(rows))
+    measure("json dumps unicode", lambda: json.dumps(rows, ensure_ascii=False))
     measure("pathlib exists", lambda: [p.exists() for p in paths])
     measure("pathlib is_file", lambda: [p.is_file() for p in paths])
 

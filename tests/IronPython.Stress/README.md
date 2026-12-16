@@ -9,10 +9,12 @@ dotnet tests/IronPython.Stress/bin/Release/net10.0/IronPython.Stress.dll 900 500
 ```
 
 The positional arguments set engine count, calls per engine and maximum parallelism.
+An optional fourth argument sets the interval between expected exceptions.
+Use 0 for a run without Python exceptions or 10 for the default workload.
 The default is 20 engines with 50,000 calls each and up to 8 workers.
 
 Each batch starts a new engine, compiles one script and immediately drives it from
-parallel workers with separate scopes. One in ten calls must throw the expected
+parallel workers with separate scopes. By default, one in ten calls must throw the expected
 exception. Other calls must see the correct .NET array and return the expected
 value. Do not warm the script before starting the workers. The first invocation
 can expose a race where the delegate is visible before the traceback metadata.
@@ -21,7 +23,8 @@ The startup check also verifies that regex objects and cache purges are isolated
 between engines. Every batch shuts the runtime down and forces collection.
 The log reports managed and process-private bytes, process thread count, live
 engine weak references, and how many of those references predate the latest
-32 batches. Compare trends after warmup. A nonzero sample does not establish
+32 batches. The final line repeats the counts after another collection and
+finalizer drain. Compare trends after warmup. A nonzero sample does not establish
 a leak. The run includes forced GC and engine startup, so it is unsuitable for
 timing steady-state script invocation.
 
